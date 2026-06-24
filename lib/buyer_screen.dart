@@ -101,7 +101,7 @@ class _BuyerScreenState extends State<BuyerScreen> {
   final List<Map<String, dynamic>> _notifications = [
     {
       'id': 'fn-1',
-      'title': '🌾 Sourcing Interest Confirmed',
+      'title': 'Sourcing Interest Confirmed',
       'message':
           'Kuching Food Terminal has expressed interest in your Bario Red Rice list.',
       'time': 'Just now',
@@ -110,7 +110,7 @@ class _BuyerScreenState extends State<BuyerScreen> {
     },
     {
       'id': 'fn-2',
-      'title': '📈 Market demand is high',
+      'title': 'Market demand is high',
       'message':
           'Miri distributors are actively purchasing pesticide-free local tubers. Check current rates!',
       'time': '2 hours ago',
@@ -119,7 +119,7 @@ class _BuyerScreenState extends State<BuyerScreen> {
     },
     {
       'id': 'fn-4',
-      'title': '🛡️ Governor Link Hub Secure',
+      'title': 'Governor Link Hub Secure',
       'message':
           'Your MyKAD verification link is active with Sarawak Digital Identity ledger.',
       'time': '1 day ago',
@@ -128,7 +128,7 @@ class _BuyerScreenState extends State<BuyerScreen> {
     },
     {
       'id': 'fn-5',
-      'title': '🎉 Portal Account Verified',
+      'title': 'Portal Account Verified',
       'message':
           'Welcome to Sarawak Direct Harvest. Secure trading controls initialized.',
       'time': '2 days ago',
@@ -142,7 +142,7 @@ class _BuyerScreenState extends State<BuyerScreen> {
     {
       'id': 'l-1',
       'name': 'Bario Highland Red Rice',
-      'farmer': 'Abang Johari',
+      'farmer': 'Abang Ethan',
       'location': 'Bario / Limbang Division',
       'category': 'Grains',
       'price': 18.5,
@@ -168,7 +168,7 @@ class _BuyerScreenState extends State<BuyerScreen> {
     {
       'id': 'l-3',
       'name': 'Limbang Sweet Potatoes',
-      'farmer': 'Abang Johari',
+      'farmer': 'Abang Ethan',
       'location': 'Limbang Division',
       'category': 'Vegetables',
       'price': 6.20,
@@ -187,9 +187,10 @@ class _BuyerScreenState extends State<BuyerScreen> {
       'cropName': 'Bario Highland Red Rice',
       'quantity': 50,
       'price': 925.00,
-      'farmer': 'Abang Johari',
+      'farmer': 'Abang Ethan',
+      'phoneNumber': '012-3456789',
       'status': 'Preparing',
-      'address': 'Kuching Port Cold Warehouse, Block 12',
+      'address': '123, Example Street, Kuching',
       'date': 'Today',
     },
     {
@@ -198,8 +199,9 @@ class _BuyerScreenState extends State<BuyerScreen> {
       'quantity': 20,
       'price': 680.00,
       'farmer': 'Douglas Panyau',
+      'phoneNumber': '012-9876543',
       'status': 'Delivered',
-      'address': 'Sibu Wholesalers Depot, Lane 5',
+      'address': 'No. 23, Unknown example residences, Kuching',
       'date': '3 days ago',
     },
   ];
@@ -997,7 +999,7 @@ class _BuyerScreenState extends State<BuyerScreen> {
                                   builder: (context) => FeedbackDirectoryScreen(
                                     isFarmer: false,
                                     currentUserName: 'Evelyn Wong',
-                                    targetUserName: crop['farmer'] ?? 'Abang Johari',
+                                    targetUserName: crop['farmer'] ?? 'Abang Ethan',
                                   ),
                                 ),
                               );
@@ -1149,11 +1151,9 @@ class _BuyerScreenState extends State<BuyerScreen> {
     BuildContext context,
     Map<String, dynamic> crop,
   ) {
-    final qtyController = TextEditingController(text: '50');
-    final addressController = TextEditingController(
-      text: 'Kuching Port Cold Warehouse, Block 12',
-    );
-    final locationController = TextEditingController();
+    final qtyController = TextEditingController();
+    final addressController = TextEditingController();
+    final contactController = TextEditingController();
     final postcodeController = TextEditingController();
 
     showModalBottomSheet(
@@ -1403,10 +1403,10 @@ class _BuyerScreenState extends State<BuyerScreen> {
                     const SizedBox(height: 8),
 
                     TextField(
-                      controller: locationController,
+                      controller: contactController,
                       decoration: const InputDecoration(
-                        labelText: 'Location Address',
-                        hintText: 'Enter delivery location',
+                        labelText: 'Contact Number',
+                        hintText: 'e.g. 0123456789',
                         border: OutlineInputBorder(),
                         contentPadding: EdgeInsets.symmetric(
                           horizontal: 12,
@@ -1437,7 +1437,7 @@ class _BuyerScreenState extends State<BuyerScreen> {
                       controller: addressController,
                       maxLines: 2,
                       decoration: const InputDecoration(
-                        labelText: 'Detailed Address / Landmark',
+                        labelText: 'Address / Landmark',
                         hintText: 'House No, Road Name, Landmark',
                         border: OutlineInputBorder(),
                         contentPadding: EdgeInsets.symmetric(
@@ -1556,7 +1556,7 @@ class _BuyerScreenState extends State<BuyerScreen> {
                                 _notifications.insert(0, {
                                   'id':
                                       'sn-order-${DateTime.now().millisecondsSinceEpoch}',
-                                  'title': '📦 Sourcing Order Placed',
+                                  'title': 'Sourcing Order Placed',
                                   'message':
                                       'Successfully requested ${qty}kg of ${crop['name']} from farmer ${crop['farmer']} (RM ${totalPrice.toStringAsFixed(2)}).',
                                   'time': 'Just now',
@@ -1602,26 +1602,26 @@ class _BuyerScreenState extends State<BuyerScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-            color: const Color(0xFFEFF6FF),
-            child: Row(
-              children: const [
-                Icon(LucideIcons.info, size: 18, color: Color(0xFF2563EB)),
-                SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    'SOURCING POSTS: Broadcast exact produce requirements to active highland agricultural networks.',
-                    style: TextStyle(
-                      fontSize: 11,
-                      color: Color(0xFF1E40AF),
-                      fontWeight: FontWeight.w500,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
+          // Container(
+          //   padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+          //   color: const Color(0xFFEFF6FF),
+          //   child: Row(
+          //     children: const [
+          //       Icon(LucideIcons.info, size: 18, color: Color(0xFF2563EB)),
+          //       SizedBox(width: 8),
+          //       Expanded(
+          //         child: Text(
+          //           'SOURCING POSTS: Broadcast exact produce requirements to active highland agricultural networks.',
+          //           style: TextStyle(
+          //             fontSize: 11,
+          //             color: Color(0xFF1E40AF),
+          //             fontWeight: FontWeight.w500,
+          //           ),
+          //         ),
+          //       ),
+          //     ],
+          //   ),
+          // ),
 
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 12, 16, 6),
@@ -2518,7 +2518,7 @@ class _BuyerScreenState extends State<BuyerScreen> {
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
                           const Text(
-                            '📸 DELIVERY PROOF BY FARMER',
+                            'DELIVERY PROOF BY FARMER',
                             style: TextStyle(
                               fontSize: 10,
                               fontWeight: FontWeight.bold,
@@ -2604,7 +2604,7 @@ class _BuyerScreenState extends State<BuyerScreen> {
                                         ).showSnackBar(
                                           const SnackBar(
                                             content: Text(
-                                              '🎉 Delivery confirmed! Payment released to farmer successfully.',
+                                              'Delivery confirmed! Payment released to farmer successfully.',
                                             ),
                                           ),
                                         );
@@ -2651,13 +2651,13 @@ class _BuyerScreenState extends State<BuyerScreen> {
                             ScaffoldMessenger.of(context).showSnackBar(
                               const SnackBar(
                                 content: Text(
-                                  '⚙️ Simulated delivery proof received from Farmer.',
+                                  'Simulated delivery proof received from Farmer.',
                                 ),
                               ),
                             );
                           },
                           child: const Text(
-                            '💡 Click to simulate proof receipt',
+                            'Click to simulate proof receipt',
                             style: TextStyle(
                               fontSize: 9,
                               color: Colors.blueAccent,
@@ -2858,7 +2858,7 @@ class _BuyerScreenState extends State<BuyerScreen> {
         final double itemPrice = (ord['price'] as num).toDouble();
         final int qty = (ord['quantity'] as num).toInt();
         final double unitPrice = itemPrice / qty;
-        final String farmerName = ord['farmer'] ?? 'Abang Johari';
+        final String farmerName = ord['farmer'] ?? 'Abang Ethan';
         final String buyerName = 'Evelyn Wong';
         final String orderId = ord['id'] ?? 'SWK-0000';
         final String dateStr = ord['date'] ?? 'Today';
@@ -2972,7 +2972,7 @@ class _BuyerScreenState extends State<BuyerScreen> {
                             mainAxisAlignment: MainAxisAlignment.spaceBetween,
                             children: [
                               Expanded(child: Text(ord['cropName'] ?? '', style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w500))),
-                              Text('\${qty}kg', style: const TextStyle(fontSize: 10)),
+                              Text('${qty}kg', style: const TextStyle(fontSize: 10)),
                               SizedBox(width: 40, child: Text('RM${unitPrice.toStringAsFixed(2)}', textAlign: TextAlign.right, style: const TextStyle(fontSize: 10))),
                               SizedBox(width: 60, child: Text('RM${itemPrice.toStringAsFixed(2)}', textAlign: TextAlign.right, style: const TextStyle(fontSize: 10, fontWeight: FontWeight.bold))),
                             ],
@@ -3018,6 +3018,40 @@ class _BuyerScreenState extends State<BuyerScreen> {
                           style: TextStyle(fontSize: 8.5, fontWeight: FontWeight.bold, color: Color(0xFF1E40AF)),
                         ),
                       ],
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  SizedBox(
+                    width: double.infinity,
+                    child: ElevatedButton.icon(
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: const Color(0xFF059669),
+                        foregroundColor: Colors.white,
+                        padding: const EdgeInsets.symmetric(vertical: 10),
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
+                        elevation: 0,
+                      ),
+                      onPressed: () {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(
+                            backgroundColor: const Color(0xFF059669),
+                            content: const Row(
+                              children: [
+                                Icon(Icons.check_circle, color: Colors.white),
+                                SizedBox(width: 8),
+                                Expanded(
+                                  child: Text(
+                                    'PDF Invoice downloaded successfully!',
+                                    style: TextStyle(color: Colors.white),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        );
+                      },
+                      icon: const Icon(LucideIcons.download, size: 12),
+                      label: const Text('Save Offline Invoice (PDF)', style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold)),
                     ),
                   ),
                 ],
@@ -3076,7 +3110,7 @@ class _BuyerScreenState extends State<BuyerScreen> {
                   borderRadius: BorderRadius.circular(20),
                 ),
                 child: const Text(
-                  '🏢 Sourcing Partner',
+                  'Sourcing Partner',
                   style: TextStyle(
                     color: Color(0xFF059669),
                     fontWeight: FontWeight.bold,
@@ -3156,7 +3190,7 @@ class _BuyerScreenState extends State<BuyerScreen> {
           onPressed: _handleLogout,
           icon: const Icon(LucideIcons.logOut, size: 16, color: Colors.white),
           label: const Text(
-            'Sign Out from Sandbox',
+            'Sign Out',
             style: TextStyle(fontWeight: FontWeight.bold, color: Colors.white),
           ),
           style: ElevatedButton.styleFrom(
@@ -3218,26 +3252,26 @@ class _BuyerScreenState extends State<BuyerScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-            color: const Color(0xFFECFDF5),
-            child: Row(
-              children: const [
-                Icon(LucideIcons.store, size: 18, color: Color(0xFF059669)),
-                SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    'PEER-TO-PEER SALES: Liquidate overstock, secondary items, or contract surplus directly to agricultural hubs.',
-                    style: TextStyle(
-                      fontSize: 11,
-                      color: Color(0xFF047857),
-                      fontWeight: FontWeight.w500,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
+          // Container(
+          //   padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+          //   color: const Color(0xFFECFDF5),
+          //   child: Row(
+          //     children: const [
+          //       Icon(LucideIcons.store, size: 18, color: Color(0xFF059669)),
+          //       SizedBox(width: 8),
+          //       Expanded(
+          //         child: Text(
+          //           'PEER-TO-PEER SALES: Liquidate overstock, secondary items, or contract surplus directly to agricultural hubs.',
+          //           style: TextStyle(
+          //             fontSize: 11,
+          //             color: Color(0xFF047857),
+          //             fontWeight: FontWeight.w500,
+          //           ),
+          //         ),
+          //       ),
+          //     ],
+          //   ),
+          // ),
 
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 12, 16, 6),
@@ -4796,7 +4830,7 @@ class _FeedbackDirectoryScreenState extends State<FeedbackDirectoryScreen> {
     {
       'id': 'rev-1',
       'fromUser': 'Kuching Food Depot',
-      'toUser': 'Abang Johari',
+      'toUser': 'Abang Ethan',
       'role': 'sourcing_partner',
       'rating': 5,
       'comment': 'Exceptional highland Bario red rice cargo! Pristine packaging and swift delivery.',
@@ -4805,7 +4839,7 @@ class _FeedbackDirectoryScreenState extends State<FeedbackDirectoryScreen> {
     {
       'id': 'rev-2',
       'fromUser': 'Miri Organic Wholesalers',
-      'toUser': 'Abang Johari',
+      'toUser': 'Abang Ethan',
       'role': 'sourcing_partner',
       'rating': 4,
       'comment': 'Good fresh tubers supplied. Slightly delayed transit logistics, but high caliber crop as expected.',
@@ -4822,7 +4856,7 @@ class _FeedbackDirectoryScreenState extends State<FeedbackDirectoryScreen> {
     },
     {
       'id': 'rev-4',
-      'fromUser': 'Abang Johari',
+      'fromUser': 'Abang Ethan',
       'toUser': 'Kuching Food Terminal',
       'role': 'farmer',
       'rating': 5,
@@ -4840,7 +4874,7 @@ class _FeedbackDirectoryScreenState extends State<FeedbackDirectoryScreen> {
     },
     {
       'id': 'rev-6',
-      'fromUser': 'Abang Johari',
+      'fromUser': 'Abang Ethan',
       'toUser': 'Evelyn Wong',
       'role': 'farmer',
       'rating': 5,
@@ -4859,7 +4893,7 @@ class _FeedbackDirectoryScreenState extends State<FeedbackDirectoryScreen> {
     {
       'id': 'rev-8',
       'fromUser': 'Kuching Food Depot',
-      'toUser': 'Abang Johari',
+      'toUser': 'Abang Ethan',
       'role': 'sourcing_partner',
       'rating': 5,
       'comment': 'Premium white pepper of outstanding flavor density. Best organic source as certified by Sarawak Direct.',
@@ -4874,7 +4908,7 @@ class _FeedbackDirectoryScreenState extends State<FeedbackDirectoryScreen> {
         return rev['toUser'] == widget.targetUserName || rev['fromUser'] == widget.targetUserName;
       }
       if (widget.isFarmer) {
-        return rev['toUser'] == 'Abang Johari' || rev['role'] == 'sourcing_partner';
+        return rev['toUser'] == 'Abang Ethan' || rev['role'] == 'sourcing_partner';
       } else {
         return rev['toUser'] == 'Evelyn Wong' || rev['toUser'] == 'Kuching Food Terminal' || rev['role'] == 'farmer';
       }
