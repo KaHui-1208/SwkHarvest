@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:lucide_icons/lucide_icons.dart';
+import 'package:pdf/widgets.dart' as pw;
+import 'package:printing/printing.dart';
 import 'chat_screen.dart';
 import 'login_screen.dart';
 import 'notification_screen.dart';
@@ -20,6 +22,7 @@ class _BuyerScreenState extends State<BuyerScreen> {
   String _selectedCategory = 'All';
   String _selectedLocation = 'All Locations';
   String _selectedTag = 'All';
+  String _selectedRating = 'All Ratings';
 
   // Section tabs for Sourcing Partner (Buyer)
   int _partnerSubsectionIndex = 0; // 0: Browse Crops, 1: Sourcing Requests
@@ -563,6 +566,8 @@ class _BuyerScreenState extends State<BuyerScreen> {
       'Other',
     ];
 
+    final List<String> ratings = ['All Ratings', '4.0+', '4.5+', '4.8+'];
+
     final filteredCrops = _cropListings.where((crop) {
       final mq = _searchQuery.toLowerCase();
       final pTags = crop['tags'] is List
@@ -593,8 +598,18 @@ class _BuyerScreenState extends State<BuyerScreen> {
       final matchesTag =
           _selectedTag == 'All' ||
           pTags.any((t) => t == _selectedTag.toLowerCase());
+      final double cropRating = (crop['rating'] ?? 0).toDouble();
 
-      return matchesSearch && matchesCategory && matchesLocation && matchesTag;
+      final matchesRating =
+          _selectedRating == 'All Ratings' ||
+          (_selectedRating == '4.0+' && cropRating >= 4.0) ||
+          (_selectedRating == '4.5+' && cropRating >= 4.5) ||
+          (_selectedRating == '4.8+' && cropRating >= 4.8);
+      return matchesSearch &&
+          matchesCategory &&
+          matchesLocation &&
+          matchesTag &&
+          matchesRating;
     }).toList();
 
     return Column(
@@ -754,6 +769,40 @@ class _BuyerScreenState extends State<BuyerScreen> {
                     ),
                   ),
                   const SizedBox(width: 8),
+                  Expanded(
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 10),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFF8FAFC),
+                        borderRadius: BorderRadius.circular(8),
+                        border: Border.all(color: const Color(0xFFE2E8F0)),
+                      ),
+                      child: DropdownButtonHideUnderline(
+                        child: DropdownButton<String>(
+                          value: _selectedRating,
+                          isExpanded: true,
+                          icon: const Icon(
+                            Icons.star,
+                            color: Colors.amber,
+                            size: 16,
+                          ),
+                          items: ratings.map((rating) {
+                            return DropdownMenuItem(
+                              value: rating,
+                              child: Text(rating),
+                            );
+                          }).toList(),
+                          onChanged: (value) {
+                            if (value != null) {
+                              setState(() {
+                                _selectedRating = value;
+                              });
+                            }
+                          },
+                        ),
+                      ),
+                    ),
+                  ),
                   // Expanded(
                   //   child: Container(
                   //     padding: const EdgeInsets.symmetric(horizontal: 10),
@@ -999,25 +1048,39 @@ class _BuyerScreenState extends State<BuyerScreen> {
                                   builder: (context) => FeedbackDirectoryScreen(
                                     isFarmer: false,
                                     currentUserName: 'Evelyn Wong',
-                                    targetUserName: crop['farmer'] ?? 'Abang Ethan',
+                                    targetUserName:
+                                        crop['farmer'] ?? 'Abang Ethan',
                                   ),
                                 ),
                               );
                             },
                             child: Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 5,
+                                vertical: 2,
+                              ),
                               decoration: BoxDecoration(
                                 color: const Color(0xFFFEF3C7),
                                 borderRadius: BorderRadius.circular(4),
-                                border: Border.all(color: const Color(0xFFFDE68A)),
+                                border: Border.all(
+                                  color: const Color(0xFFFDE68A),
+                                ),
                               ),
                               child: Row(
                                 children: [
-                                  const Icon(Icons.star, color: Colors.amber, size: 10),
+                                  const Icon(
+                                    Icons.star,
+                                    color: Colors.amber,
+                                    size: 10,
+                                  ),
                                   const SizedBox(width: 2),
                                   Text(
                                     '${crop['rating'] ?? 4.8} ↗',
-                                    style: const TextStyle(color: Color(0xFF92400E), fontSize: 9, fontWeight: FontWeight.bold),
+                                    style: const TextStyle(
+                                      color: Color(0xFF92400E),
+                                      fontSize: 9,
+                                      fontWeight: FontWeight.bold,
+                                    ),
                                   ),
                                 ],
                               ),
@@ -1622,7 +1685,6 @@ class _BuyerScreenState extends State<BuyerScreen> {
           //     ],
           //   ),
           // ),
-
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 12, 16, 6),
             child: Row(
@@ -2485,21 +2547,63 @@ class _BuyerScreenState extends State<BuyerScreen> {
                 ),
 
                 const SizedBox(height: 10),
-                SizedBox(
-                  width: double.infinity,
-                  child: OutlinedButton.icon(
-                    onPressed: () => _showInvoiceDialog(context, ord),
-                    icon: const Icon(LucideIcons.fileText, size: 13, color: Color(0xFF0F172A)),
-                    label: const Text(
-                      'View Trade Invoice',
-                      style: TextStyle(fontSize: 11, color: Color(0xFF0F172A), fontWeight: FontWeight.bold),
+                Row(
+                  children: [
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        onPressed: () => _showInvoiceDialog(context, ord),
+                        icon: const Icon(
+                          LucideIcons.fileText,
+                          size: 13,
+                          color: Color(0xFF0F172A),
+                        ),
+                        label: const Text(
+                          'Trade Invoice',
+                          style: TextStyle(
+                            fontSize: 11,
+                            color: Color(0xFF0F172A),
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                        style: OutlinedButton.styleFrom(
+                          side: const BorderSide(color: Color(0xFFCBD5E1)),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                          padding: const EdgeInsets.symmetric(vertical: 8),
+                        ),
+                      ),
                     ),
-                    style: OutlinedButton.styleFrom(
-                      side: const BorderSide(color: Color(0xFFCBD5E1)),
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-                      padding: const EdgeInsets.symmetric(vertical: 8),
+
+                    const SizedBox(width: 8),
+
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        onPressed: () =>
+                            _showTransactionHistoryDialog(context, ord),
+                        icon: const Icon(
+                          LucideIcons.history,
+                          size: 13,
+                          color: Color(0xFF059669),
+                        ),
+                        label: const Text(
+                          'History',
+                          style: TextStyle(
+                            fontSize: 11,
+                            color: Color(0xFF059669),
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                        style: OutlinedButton.styleFrom(
+                          side: const BorderSide(color: Color(0xFF059669)),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                          padding: const EdgeInsets.symmetric(vertical: 8),
+                        ),
+                      ),
                     ),
-                  ),
+                  ],
                 ),
 
                 const SizedBox(height: 14),
@@ -2864,7 +2968,9 @@ class _BuyerScreenState extends State<BuyerScreen> {
         final String dateStr = ord['date'] ?? 'Today';
 
         return Dialog(
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(16),
+          ),
           child: Container(
             padding: const EdgeInsets.all(20),
             constraints: const BoxConstraints(maxWidth: 400),
@@ -2878,18 +2984,26 @@ class _BuyerScreenState extends State<BuyerScreen> {
                     children: [
                       Row(
                         children: [
-                          const Icon(LucideIcons.sprout, color: Color(0xFF059669), size: 20),
+                          const Icon(
+                            LucideIcons.sprout,
+                            color: Color(0xFF059669),
+                            size: 20,
+                          ),
                           const SizedBox(width: 6),
                           const Text(
                             'SwkHarvest',
-                            style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16, color: Color(0xFF059669)),
+                            style: TextStyle(
+                              fontWeight: FontWeight.w800,
+                              fontSize: 16,
+                              color: Color(0xFF059669),
+                            ),
                           ),
                         ],
                       ),
                       IconButton(
                         icon: const Icon(Icons.close, size: 18),
                         onPressed: () => Navigator.pop(context),
-                      )
+                      ),
                     ],
                   ),
                   const Divider(color: Color(0xFFE2E8F0)),
@@ -2897,7 +3011,12 @@ class _BuyerScreenState extends State<BuyerScreen> {
                   const Center(
                     child: Text(
                       'OFFICIAL DIGITAL TRADE INVOICE',
-                      style: TextStyle(fontWeight: FontWeight.w800, fontSize: 13, color: Color(0xFF1E293B), letterSpacing: 0.8),
+                      style: TextStyle(
+                        fontWeight: FontWeight.w800,
+                        fontSize: 13,
+                        color: Color(0xFF1E293B),
+                        letterSpacing: 0.8,
+                      ),
                     ),
                   ),
                   const SizedBox(height: 15),
@@ -2907,17 +3026,44 @@ class _BuyerScreenState extends State<BuyerScreen> {
                       Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          const Text('INVOICE NO', style: TextStyle(fontSize: 8, color: Colors.grey, fontWeight: FontWeight.bold)),
-                          Text(orderId, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 11, fontFamily: 'monospace')),
+                          const Text(
+                            'INVOICE NO',
+                            style: TextStyle(
+                              fontSize: 8,
+                              color: Colors.grey,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                          Text(
+                            orderId,
+                            style: const TextStyle(
+                              fontWeight: FontWeight.bold,
+                              fontSize: 11,
+                              fontFamily: 'monospace',
+                            ),
+                          ),
                         ],
                       ),
                       Column(
                         crossAxisAlignment: CrossAxisAlignment.end,
                         children: [
-                          const Text('DATE ISSUED', style: TextStyle(fontSize: 8, color: Colors.grey, fontWeight: FontWeight.bold)),
-                          Text(dateStr, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 11)),
+                          const Text(
+                            'DATE ISSUED',
+                            style: TextStyle(
+                              fontSize: 8,
+                              color: Colors.grey,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                          Text(
+                            dateStr,
+                            style: const TextStyle(
+                              fontWeight: FontWeight.bold,
+                              fontSize: 11,
+                            ),
+                          ),
                         ],
-                      )
+                      ),
                     ],
                   ),
                   const SizedBox(height: 15),
@@ -2931,20 +3077,62 @@ class _BuyerScreenState extends State<BuyerScreen> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        const Text('SUPPLIER (SENDER)', style: TextStyle(fontSize: 8, color: Color(0xFF059669), fontWeight: FontWeight.bold)),
+                        const Text(
+                          'SUPPLIER (SENDER)',
+                          style: TextStyle(
+                            fontSize: 8,
+                            color: Color(0xFF059669),
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
                         const SizedBox(height: 2),
-                        Text(farmerName, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 11)),
-                        const Text('Registered Highlands Farmer Hub', style: TextStyle(fontSize: 9, color: Colors.grey)),
+                        Text(
+                          farmerName,
+                          style: const TextStyle(
+                            fontWeight: FontWeight.bold,
+                            fontSize: 11,
+                          ),
+                        ),
+                        const Text(
+                          'Registered Highlands Farmer Hub',
+                          style: TextStyle(fontSize: 9, color: Colors.grey),
+                        ),
                         const Divider(height: 12),
-                        const Text('RECIPIENT (BUYER)', style: TextStyle(fontSize: 8, color: Color(0xFF1D4ED8), fontWeight: FontWeight.bold)),
+                        const Text(
+                          'RECIPIENT (BUYER)',
+                          style: TextStyle(
+                            fontSize: 8,
+                            color: Color(0xFF1D4ED8),
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
                         const SizedBox(height: 2),
-                        Text(buyerName, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 11)),
-                        Text(ord['address'] ?? 'Sarawak Agro Depot', style: const TextStyle(fontSize: 9, color: Colors.grey)),
+                        Text(
+                          buyerName,
+                          style: const TextStyle(
+                            fontWeight: FontWeight.bold,
+                            fontSize: 11,
+                          ),
+                        ),
+                        Text(
+                          ord['address'] ?? 'Sarawak Agro Depot',
+                          style: const TextStyle(
+                            fontSize: 9,
+                            color: Colors.grey,
+                          ),
+                        ),
                       ],
                     ),
                   ),
                   const SizedBox(height: 15),
-                  const Text('ORDERED ITEMS', style: TextStyle(fontSize: 9, fontWeight: FontWeight.bold, color: Colors.grey)),
+                  const Text(
+                    'ORDERED ITEMS',
+                    style: TextStyle(
+                      fontSize: 9,
+                      fontWeight: FontWeight.bold,
+                      color: Colors.grey,
+                    ),
+                  ),
                   const SizedBox(height: 6),
                   Container(
                     decoration: BoxDecoration(
@@ -2954,27 +3142,95 @@ class _BuyerScreenState extends State<BuyerScreen> {
                     child: Column(
                       children: [
                         Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 6,
+                          ),
                           color: const Color(0xFFF1F5F9),
                           child: Row(
                             mainAxisAlignment: MainAxisAlignment.spaceBetween,
                             children: const [
-                              Expanded(child: Text('Crop Produce', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 9))),
-                              Text('Qty', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 9)),
-                              SizedBox(width: 40, child: Text('Rate', textAlign: TextAlign.right, style: TextStyle(fontWeight: FontWeight.bold, fontSize: 9))),
-                              SizedBox(width: 60, child: Text('Subtotal', textAlign: TextAlign.right, style: TextStyle(fontWeight: FontWeight.bold, fontSize: 9))),
+                              Expanded(
+                                child: Text(
+                                  'Crop Produce',
+                                  style: TextStyle(
+                                    fontWeight: FontWeight.bold,
+                                    fontSize: 9,
+                                  ),
+                                ),
+                              ),
+                              Text(
+                                'Qty',
+                                style: TextStyle(
+                                  fontWeight: FontWeight.bold,
+                                  fontSize: 9,
+                                ),
+                              ),
+                              SizedBox(
+                                width: 40,
+                                child: Text(
+                                  'Rate',
+                                  textAlign: TextAlign.right,
+                                  style: TextStyle(
+                                    fontWeight: FontWeight.bold,
+                                    fontSize: 9,
+                                  ),
+                                ),
+                              ),
+                              SizedBox(
+                                width: 60,
+                                child: Text(
+                                  'Subtotal',
+                                  textAlign: TextAlign.right,
+                                  style: TextStyle(
+                                    fontWeight: FontWeight.bold,
+                                    fontSize: 9,
+                                  ),
+                                ),
+                              ),
                             ],
                           ),
                         ),
                         Padding(
-                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 8,
+                          ),
                           child: Row(
                             mainAxisAlignment: MainAxisAlignment.spaceBetween,
                             children: [
-                              Expanded(child: Text(ord['cropName'] ?? '', style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w500))),
-                              Text('${qty}kg', style: const TextStyle(fontSize: 10)),
-                              SizedBox(width: 40, child: Text('RM${unitPrice.toStringAsFixed(2)}', textAlign: TextAlign.right, style: const TextStyle(fontSize: 10))),
-                              SizedBox(width: 60, child: Text('RM${itemPrice.toStringAsFixed(2)}', textAlign: TextAlign.right, style: const TextStyle(fontSize: 10, fontWeight: FontWeight.bold))),
+                              Expanded(
+                                child: Text(
+                                  ord['cropName'] ?? '',
+                                  style: const TextStyle(
+                                    fontSize: 10,
+                                    fontWeight: FontWeight.w500,
+                                  ),
+                                ),
+                              ),
+                              Text(
+                                '${qty}kg',
+                                style: const TextStyle(fontSize: 10),
+                              ),
+                              SizedBox(
+                                width: 40,
+                                child: Text(
+                                  'RM${unitPrice.toStringAsFixed(2)}',
+                                  textAlign: TextAlign.right,
+                                  style: const TextStyle(fontSize: 10),
+                                ),
+                              ),
+                              SizedBox(
+                                width: 60,
+                                child: Text(
+                                  'RM${itemPrice.toStringAsFixed(2)}',
+                                  textAlign: TextAlign.right,
+                                  style: const TextStyle(
+                                    fontSize: 10,
+                                    fontWeight: FontWeight.bold,
+                                  ),
+                                ),
+                              ),
                             ],
                           ),
                         ),
@@ -2988,15 +3244,43 @@ class _BuyerScreenState extends State<BuyerScreen> {
                       Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          const Text('GOVERNMENT TAX', style: TextStyle(fontSize: 8, color: Colors.grey, fontWeight: FontWeight.bold)),
-                          const Text('SST 0% Exempted', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 10, color: Color(0xFF059669))),
+                          const Text(
+                            'GOVERNMENT TAX',
+                            style: TextStyle(
+                              fontSize: 8,
+                              color: Colors.grey,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                          const Text(
+                            'SST 0% Exempted',
+                            style: TextStyle(
+                              fontWeight: FontWeight.bold,
+                              fontSize: 10,
+                              color: Color(0xFF059669),
+                            ),
+                          ),
                         ],
                       ),
                       Column(
                         crossAxisAlignment: CrossAxisAlignment.end,
                         children: [
-                          const Text('TOTAL AMOUNT DUE', style: TextStyle(fontSize: 8, color: Colors.grey, fontWeight: FontWeight.bold)),
-                          Text('RM ${itemPrice.toStringAsFixed(2)}', style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14, color: Color(0xFF059669))),
+                          const Text(
+                            'TOTAL AMOUNT DUE',
+                            style: TextStyle(
+                              fontSize: 8,
+                              color: Colors.grey,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                          Text(
+                            'RM ${itemPrice.toStringAsFixed(2)}',
+                            style: const TextStyle(
+                              fontWeight: FontWeight.w800,
+                              fontSize: 14,
+                              color: Color(0xFF059669),
+                            ),
+                          ),
                         ],
                       ),
                     ],
@@ -3011,11 +3295,19 @@ class _BuyerScreenState extends State<BuyerScreen> {
                     child: Row(
                       mainAxisAlignment: MainAxisAlignment.center,
                       children: const [
-                        Icon(LucideIcons.shieldCheck, size: 12, color: Color(0xFF1D4ED8)),
+                        Icon(
+                          LucideIcons.shieldCheck,
+                          size: 12,
+                          color: Color(0xFF1D4ED8),
+                        ),
                         SizedBox(width: 4),
                         Text(
                           'Verified on Sarawak Agro Digital Trust Ledger',
-                          style: TextStyle(fontSize: 8.5, fontWeight: FontWeight.bold, color: Color(0xFF1E40AF)),
+                          style: TextStyle(
+                            fontSize: 8.5,
+                            fontWeight: FontWeight.bold,
+                            color: Color(0xFF1E40AF),
+                          ),
                         ),
                       ],
                     ),
@@ -3028,7 +3320,9 @@ class _BuyerScreenState extends State<BuyerScreen> {
                         backgroundColor: const Color(0xFF059669),
                         foregroundColor: Colors.white,
                         padding: const EdgeInsets.symmetric(vertical: 10),
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(6),
+                        ),
                         elevation: 0,
                       ),
                       onPressed: () {
@@ -3051,7 +3345,13 @@ class _BuyerScreenState extends State<BuyerScreen> {
                         );
                       },
                       icon: const Icon(LucideIcons.download, size: 12),
-                      label: const Text('Save Offline Invoice (PDF)', style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold)),
+                      label: const Text(
+                        'Save Offline Invoice (PDF)',
+                        style: TextStyle(
+                          fontSize: 10,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
                     ),
                   ),
                 ],
@@ -3061,6 +3361,209 @@ class _BuyerScreenState extends State<BuyerScreen> {
         );
       },
     );
+  }
+
+  void _showTransactionHistoryDialog(
+    BuildContext context,
+    Map<String, dynamic> order,
+  ) {
+    final transactions = [
+      {
+        'title': 'Order Created',
+        'time': order['date'],
+        'status': 'Completed',
+        'icon': LucideIcons.shoppingCart,
+      },
+      {
+        'title': 'Farmer Accepted Order',
+        'status': 'Completed',
+        'icon': LucideIcons.checkCircle,
+      },
+      {
+        'title': 'Preparing Produce',
+        'time': 'Today',
+        'status':
+            order['status'] == 'Preparing' || order['status'] == 'Delivered'
+            ? 'Completed'
+            : 'Pending',
+        'icon': LucideIcons.package,
+      },
+      {
+        'title': 'Out for Delivery',
+        'time': 'Pending',
+        'status': order['status'] == 'Delivered' ? 'Completed' : 'Pending',
+        'icon': LucideIcons.truck,
+      },
+      {
+        'title': 'Delivered',
+        'time': order['status'] == 'Delivered' ? 'Completed' : 'Pending',
+        'status': order['status'] == 'Delivered' ? 'Completed' : 'Pending',
+        'icon': LucideIcons.badgeCheck,
+      },
+      {
+        'title': 'Payment Received',
+        'status': 'Completed',
+        'icon': LucideIcons.wallet,
+      },
+    ];
+
+    showDialog(
+      context: context,
+      builder: (_) => AlertDialog(
+        title: const Text('Transaction History'),
+        content: SizedBox(
+          width: double.maxFinite,
+          child: ListView.separated(
+            shrinkWrap: true,
+            itemCount: transactions.length,
+            separatorBuilder: (_, __) => const Divider(),
+            itemBuilder: (context, index) {
+              final t = transactions[index];
+
+              final completed = t['status'] == 'Completed';
+
+              return ListTile(
+                onTap: t['title'] == 'Payment Received'
+                    ? () => _showPaymentReceipt(context, order)
+                    : null,
+                contentPadding: EdgeInsets.zero,
+                leading: CircleAvatar(
+                  backgroundColor: completed
+                      ? const Color(0xFFECFDF5)
+                      : Colors.grey.shade200,
+                  child: Icon(
+                    t['icon'] as IconData,
+                    color: completed ? const Color(0xFF059669) : Colors.grey,
+                    size: 18,
+                  ),
+                ),
+                title: Text(
+                  t['title'].toString(),
+                  style: const TextStyle(
+                    fontWeight: FontWeight.bold,
+                    fontSize: 13,
+                  ),
+                ),
+                subtitle: Text(t['time'].toString()),
+                trailing: Chip(
+                  label: Text(
+                    t['status'].toString(),
+                    style: const TextStyle(
+                      fontSize: 10,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                ),
+              );
+            },
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Close'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  void _showPaymentReceipt(BuildContext context, Map<String, dynamic> order) {
+    showDialog(
+      context: context,
+      builder: (_) => AlertDialog(
+        title: const Text("Payment Receipt"),
+        content: const Text("View the successful payment transaction receipt?"),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text("Close"),
+          ),
+          ElevatedButton(
+            onPressed: () {
+              _generatePaymentReceipt(order);
+            },
+            child: const Text("View Receipt"),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _generatePaymentReceipt(Map<String, dynamic> order) async {
+    final pdf = pw.Document();
+
+    pdf.addPage(
+      pw.Page(
+        build: (context) {
+          return pw.Padding(
+            padding: const pw.EdgeInsets.all(24),
+            child: pw.Column(
+              crossAxisAlignment: pw.CrossAxisAlignment.start,
+              children: [
+                pw.Text(
+                  'SWKHARVEST',
+                  style: pw.TextStyle(
+                    fontSize: 24,
+                    fontWeight: pw.FontWeight.bold,
+                  ),
+                ),
+
+                pw.Text(
+                  'PAYMENT RECEIPT',
+                  style: pw.TextStyle(
+                    fontSize: 18,
+                    fontWeight: pw.FontWeight.bold,
+                  ),
+                ),
+
+                pw.SizedBox(height: 20),
+
+                pw.Divider(),
+
+                pw.Text(
+                  'Transaction Status: SUCCESS',
+                  style: pw.TextStyle(fontWeight: pw.FontWeight.bold),
+                ),
+
+                pw.SizedBox(height: 10),
+
+                pw.Text(
+                  'Transaction ID: TXN-${DateTime.now().millisecondsSinceEpoch}',
+                ),
+
+                pw.Text('Order ID: ${order['id']}'),
+
+                pw.Text('Buyer: Evelyn Wong'),
+
+                pw.Text('Farmer: ${order['farmer']}'),
+
+                pw.Text('Crop: ${order['cropName']}'),
+
+                pw.Text('Quantity: ${order['quantity']} kg'),
+
+                pw.Text('Amount Paid: RM ${order['price'].toStringAsFixed(2)}'),
+
+                pw.Text('Payment Method: FPX Online Banking'),
+
+                pw.Text('Payment Date: ${DateTime.now()}'),
+
+                pw.Divider(),
+
+                pw.SizedBox(height: 20),
+
+                pw.Text(
+                  'Thank you for purchasing through SwkHarvest.',
+                  style: const pw.TextStyle(fontSize: 12),
+                ),
+              ],
+            ),
+          );
+        },
+      ),
+    );
+
+    await Printing.layoutPdf(onLayout: (format) async => pdf.save());
   }
 
   Widget _buildProfileScreen() {
@@ -3110,7 +3613,7 @@ class _BuyerScreenState extends State<BuyerScreen> {
                   borderRadius: BorderRadius.circular(20),
                 ),
                 child: const Text(
-                  'Sourcing Partner',
+                  'Business',
                   style: TextStyle(
                     color: Color(0xFF059669),
                     fontWeight: FontWeight.bold,
@@ -3170,17 +3673,28 @@ class _BuyerScreenState extends State<BuyerScreen> {
                     children: [
                       Text(
                         'View Feedback & Ratings Directory',
-                        style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFF166534)),
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.bold,
+                          color: Color(0xFF166534),
+                        ),
                       ),
                       SizedBox(height: 2),
                       Text(
                         'View and filter reviews given by trade partners',
-                        style: TextStyle(fontSize: 10, color: Color(0xFF15803D)),
+                        style: TextStyle(
+                          fontSize: 10,
+                          color: Color(0xFF15803D),
+                        ),
                       ),
                     ],
                   ),
                 ),
-                Icon(Icons.arrow_forward_ios, size: 14, color: Colors.green.shade700),
+                Icon(
+                  Icons.arrow_forward_ios,
+                  size: 14,
+                  color: Colors.green.shade700,
+                ),
               ],
             ),
           ),
@@ -3272,7 +3786,6 @@ class _BuyerScreenState extends State<BuyerScreen> {
           //     ],
           //   ),
           // ),
-
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 12, 16, 6),
             child: Row(
@@ -4819,7 +5332,8 @@ class FeedbackDirectoryScreen extends StatefulWidget {
   });
 
   @override
-  State<FeedbackDirectoryScreen> createState() => _FeedbackDirectoryScreenState();
+  State<FeedbackDirectoryScreen> createState() =>
+      _FeedbackDirectoryScreenState();
 }
 
 class _FeedbackDirectoryScreenState extends State<FeedbackDirectoryScreen> {
@@ -4833,7 +5347,8 @@ class _FeedbackDirectoryScreenState extends State<FeedbackDirectoryScreen> {
       'toUser': 'Abang Ethan',
       'role': 'sourcing_partner',
       'rating': 5,
-      'comment': 'Exceptional highland Bario red rice cargo! Pristine packaging and swift delivery.',
+      'comment':
+          'Exceptional highland Bario red rice cargo! Pristine packaging and swift delivery.',
       'date': '2026-06-22',
     },
     {
@@ -4842,7 +5357,8 @@ class _FeedbackDirectoryScreenState extends State<FeedbackDirectoryScreen> {
       'toUser': 'Abang Ethan',
       'role': 'sourcing_partner',
       'rating': 4,
-      'comment': 'Good fresh tubers supplied. Slightly delayed transit logistics, but high caliber crop as expected.',
+      'comment':
+          'Good fresh tubers supplied. Slightly delayed transit logistics, but high caliber crop as expected.',
       'date': '2026-06-18',
     },
     {
@@ -4851,7 +5367,8 @@ class _FeedbackDirectoryScreenState extends State<FeedbackDirectoryScreen> {
       'toUser': 'Douglas Panyau',
       'role': 'sourcing_partner',
       'rating': 5,
-      'comment': 'Superb midin ferns, extremely crisp. Highly dependable grower from Limbang.',
+      'comment':
+          'Superb midin ferns, extremely crisp. Highly dependable grower from Limbang.',
       'date': '2026-06-14',
     },
     {
@@ -4860,7 +5377,8 @@ class _FeedbackDirectoryScreenState extends State<FeedbackDirectoryScreen> {
       'toUser': 'Kuching Food Terminal',
       'role': 'farmer',
       'rating': 5,
-      'comment': 'Excellent prompt escrow release. Clear delivery terminal coordinates.',
+      'comment':
+          'Excellent prompt escrow release. Clear delivery terminal coordinates.',
       'date': '2026-06-22',
     },
     {
@@ -4878,7 +5396,8 @@ class _FeedbackDirectoryScreenState extends State<FeedbackDirectoryScreen> {
       'toUser': 'Evelyn Wong',
       'role': 'farmer',
       'rating': 5,
-      'comment': 'Very systematic trading partner. Escrow contract authorized instant verification.',
+      'comment':
+          'Very systematic trading partner. Escrow contract authorized instant verification.',
       'date': '2026-06-22',
     },
     {
@@ -4896,30 +5415,37 @@ class _FeedbackDirectoryScreenState extends State<FeedbackDirectoryScreen> {
       'toUser': 'Abang Ethan',
       'role': 'sourcing_partner',
       'rating': 5,
-      'comment': 'Premium white pepper of outstanding flavor density. Best organic source as certified by Sarawak Direct.',
+      'comment':
+          'Premium white pepper of outstanding flavor density. Best organic source as certified by Sarawak Direct.',
       'date': '2026-05-20',
-    }
+    },
   ];
 
   @override
   Widget build(BuildContext context) {
     final userReviews = _mockReviews.where((rev) {
       if (widget.targetUserName != null) {
-        return rev['toUser'] == widget.targetUserName || rev['fromUser'] == widget.targetUserName;
+        return rev['toUser'] == widget.targetUserName ||
+            rev['fromUser'] == widget.targetUserName;
       }
       if (widget.isFarmer) {
-        return rev['toUser'] == 'Abang Ethan' || rev['role'] == 'sourcing_partner';
+        return rev['toUser'] == 'Abang Ethan' ||
+            rev['role'] == 'sourcing_partner';
       } else {
-        return rev['toUser'] == 'Evelyn Wong' || rev['toUser'] == 'Kuching Food Terminal' || rev['role'] == 'farmer';
+        return rev['toUser'] == 'Evelyn Wong' ||
+            rev['toUser'] == 'Kuching Food Terminal' ||
+            rev['role'] == 'farmer';
       }
     }).toList();
 
     final now = DateTime(2026, 6, 22);
     final filteredReviews = userReviews.where((rev) {
       final revDate = DateTime.parse(rev['date']);
-      
+
       if (_timeFilter == 'today') {
-        return revDate.year == now.year && revDate.month == now.month && revDate.day == now.day;
+        return revDate.year == now.year &&
+            revDate.month == now.month &&
+            revDate.day == now.day;
       } else if (_timeFilter == 'week') {
         int diffDays = now.difference(revDate).inDays;
         return diffDays >= 0 && diffDays <= 7;
@@ -4927,9 +5453,9 @@ class _FeedbackDirectoryScreenState extends State<FeedbackDirectoryScreen> {
         int diffDays = now.difference(revDate).inDays;
         return diffDays >= 0 && diffDays <= 30;
       } else if (_timeFilter == 'selected' && _selectedDate != null) {
-        return revDate.year == _selectedDate!.year && 
-               revDate.month == _selectedDate!.month && 
-               revDate.day == _selectedDate!.day;
+        return revDate.year == _selectedDate!.year &&
+            revDate.month == _selectedDate!.month &&
+            revDate.day == _selectedDate!.day;
       }
       return true;
     }).toList();
@@ -4952,7 +5478,9 @@ class _FeedbackDirectoryScreenState extends State<FeedbackDirectoryScreen> {
         title: Text(
           widget.targetUserName != null
               ? 'Feedbacks: ${widget.targetUserName}'
-              : (widget.isFarmer ? 'Farm Reviews & Feedback' : 'Buyer Reviews Directory'),
+              : (widget.isFarmer
+                    ? 'Farm Reviews & Feedback'
+                    : 'Buyer Reviews Directory'),
           style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
         ),
         bottom: PreferredSize(
@@ -4969,7 +5497,10 @@ class _FeedbackDirectoryScreenState extends State<FeedbackDirectoryScreen> {
             child: filteredReviews.isEmpty
                 ? _buildEmptyState()
                 : ListView.builder(
-                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 16,
+                      vertical: 8,
+                    ),
                     itemCount: filteredReviews.length,
                     itemBuilder: (context, idx) {
                       return _buildReviewTile(filteredReviews[idx]);
@@ -4993,8 +5524,15 @@ class _FeedbackDirectoryScreenState extends State<FeedbackDirectoryScreen> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(
-                widget.isFarmer ? 'MY REPUTATION INDEX' : 'SOURCING TRUST INDEX',
-                style: const TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: Colors.grey, letterSpacing: 0.8),
+                widget.isFarmer
+                    ? 'MY REPUTATION INDEX'
+                    : 'SOURCING TRUST INDEX',
+                style: const TextStyle(
+                  fontSize: 10,
+                  fontWeight: FontWeight.bold,
+                  color: Colors.grey,
+                  letterSpacing: 0.8,
+                ),
               ),
               const SizedBox(height: 4),
               Row(
@@ -5003,7 +5541,11 @@ class _FeedbackDirectoryScreenState extends State<FeedbackDirectoryScreen> {
                 children: [
                   Text(
                     count > 0 ? avg.toStringAsFixed(1) : '5.0',
-                    style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w800, color: Color(0xFF0F172A)),
+                    style: const TextStyle(
+                      fontSize: 24,
+                      fontWeight: FontWeight.w800,
+                      color: Color(0xFF0F172A),
+                    ),
                   ),
                   const SizedBox(width: 4),
                   Row(
@@ -5016,7 +5558,7 @@ class _FeedbackDirectoryScreenState extends State<FeedbackDirectoryScreen> {
                     }),
                   ),
                 ],
-              )
+              ),
             ],
           ),
           Container(
@@ -5030,15 +5572,19 @@ class _FeedbackDirectoryScreenState extends State<FeedbackDirectoryScreen> {
               children: [
                 Text(
                   '$count Reviews',
-                  style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: Color(0xFF047857)),
+                  style: const TextStyle(
+                    fontWeight: FontWeight.bold,
+                    fontSize: 13,
+                    color: Color(0xFF047857),
+                  ),
                 ),
                 const Text(
                   '100% Legit Logs',
                   style: TextStyle(fontSize: 9, color: Color(0xFF059669)),
-                )
+                ),
               ],
             ),
-          )
+          ),
         ],
       ),
     );
@@ -5075,7 +5621,11 @@ class _FeedbackDirectoryScreenState extends State<FeedbackDirectoryScreen> {
         decoration: BoxDecoration(
           color: isSelected ? const Color(0xFF059669) : Colors.white,
           borderRadius: BorderRadius.circular(20),
-          border: Border.all(color: isSelected ? const Color(0xFF059669) : const Color(0xFFCBD5E1)),
+          border: Border.all(
+            color: isSelected
+                ? const Color(0xFF059669)
+                : const Color(0xFFCBD5E1),
+          ),
         ),
         child: Center(
           child: Text(
@@ -5094,7 +5644,8 @@ class _FeedbackDirectoryScreenState extends State<FeedbackDirectoryScreen> {
   Widget _buildSelectedTabButton(BuildContext context) {
     String label = 'Select Date...';
     if (_timeFilter == 'selected' && _selectedDate != null) {
-      label = '${_selectedDate!.year}-${_selectedDate!.month.toString().padLeft(2, '0')}-${_selectedDate!.day.toString().padLeft(2, '0')}';
+      label =
+          '${_selectedDate!.year}-${_selectedDate!.month.toString().padLeft(2, '0')}-${_selectedDate!.day.toString().padLeft(2, '0')}';
     }
     final isSelected = _timeFilter == 'selected';
 
@@ -5119,11 +5670,19 @@ class _FeedbackDirectoryScreenState extends State<FeedbackDirectoryScreen> {
         decoration: BoxDecoration(
           color: isSelected ? const Color(0xFF0284C7) : Colors.white,
           borderRadius: BorderRadius.circular(20),
-          border: Border.all(color: isSelected ? const Color(0xFF0284C7) : const Color(0xFFCBD5E1)),
+          border: Border.all(
+            color: isSelected
+                ? const Color(0xFF0284C7)
+                : const Color(0xFFCBD5E1),
+          ),
         ),
         child: Row(
           children: [
-            Icon(LucideIcons.calendar, size: 12, color: isSelected ? Colors.white : const Color(0xFF475569)),
+            Icon(
+              LucideIcons.calendar,
+              size: 12,
+              color: isSelected ? Colors.white : const Color(0xFF475569),
+            ),
             const SizedBox(width: 4),
             Text(
               label,
@@ -5148,7 +5707,11 @@ class _FeedbackDirectoryScreenState extends State<FeedbackDirectoryScreen> {
           const SizedBox(height: 12),
           const Text(
             'No reviews found for this time period',
-            style: TextStyle(fontWeight: FontWeight.bold, color: Colors.grey, fontSize: 13),
+            style: TextStyle(
+              fontWeight: FontWeight.bold,
+              color: Colors.grey,
+              fontSize: 13,
+            ),
           ),
           const SizedBox(height: 4),
           const Text(
@@ -5177,7 +5740,7 @@ class _FeedbackDirectoryScreenState extends State<FeedbackDirectoryScreen> {
             children: [
               Row(
                 children: [
-                   Container(
+                  Container(
                     width: 28,
                     height: 28,
                     decoration: const BoxDecoration(
@@ -5187,7 +5750,11 @@ class _FeedbackDirectoryScreenState extends State<FeedbackDirectoryScreen> {
                     alignment: Alignment.center,
                     child: Text(
                       rev['fromUser'][0].toString().toUpperCase(),
-                      style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 11, color: Color(0xFF475569)),
+                      style: const TextStyle(
+                        fontWeight: FontWeight.bold,
+                        fontSize: 11,
+                        color: Color(0xFF475569),
+                      ),
                     ),
                   ),
                   const SizedBox(width: 8),
@@ -5196,12 +5763,16 @@ class _FeedbackDirectoryScreenState extends State<FeedbackDirectoryScreen> {
                     children: [
                       Text(
                         rev['fromUser'] ?? 'Trade Partner',
-                        style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12, color: Color(0xFF0F172A)),
+                        style: const TextStyle(
+                          fontWeight: FontWeight.bold,
+                          fontSize: 12,
+                          color: Color(0xFF0F172A),
+                        ),
                       ),
                       Text(
                         'Role: ${rev['role'] == 'sourcing_partner' ? 'Buyer Terminal' : 'Local Grower'}',
                         style: const TextStyle(fontSize: 9, color: Colors.grey),
-                      )
+                      ),
                     ],
                   ),
                 ],
@@ -5209,18 +5780,25 @@ class _FeedbackDirectoryScreenState extends State<FeedbackDirectoryScreen> {
               Row(
                 children: List.generate(5, (index) {
                   return Icon(
-                    index < (rev['rating'] as int) ? Icons.star : Icons.star_border,
+                    index < (rev['rating'] as int)
+                        ? Icons.star
+                        : Icons.star_border,
                     color: Colors.amber,
                     size: 12,
                   );
                 }),
-              )
+              ),
             ],
           ),
           const SizedBox(height: 10),
           Text(
             '"${rev['comment']}"',
-            style: const TextStyle(fontSize: 11.5, fontStyle: FontStyle.italic, color: Color(0xFF334155), height: 1.45),
+            style: const TextStyle(
+              fontSize: 11.5,
+              fontStyle: FontStyle.italic,
+              color: Color(0xFF334155),
+              height: 1.45,
+            ),
           ),
           const SizedBox(height: 10),
           Row(
@@ -5235,15 +5813,24 @@ class _FeedbackDirectoryScreenState extends State<FeedbackDirectoryScreen> {
                 ),
                 child: const Text(
                   '✓ VERIFIED TRADE LOG',
-                  style: TextStyle(fontSize: 8, fontWeight: FontWeight.bold, color: Color(0xFF1D4ED8), letterSpacing: 0.3),
+                  style: TextStyle(
+                    fontSize: 8,
+                    fontWeight: FontWeight.bold,
+                    color: Color(0xFF1D4ED8),
+                    letterSpacing: 0.3,
+                  ),
                 ),
               ),
               Text(
                 rev['date'],
-                style: const TextStyle(fontSize: 9.5, color: Colors.grey, fontWeight: FontWeight.bold),
-              )
+                style: const TextStyle(
+                  fontSize: 9.5,
+                  color: Colors.grey,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
             ],
-          )
+          ),
         ],
       ),
     );

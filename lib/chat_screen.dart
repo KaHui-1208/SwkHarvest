@@ -24,7 +24,7 @@ class _ChatScreenState extends State<ChatScreen> {
   // Active WhatsApp thread lists
   final List<Map<String, dynamic>> _threads = [
     {
-      'name': 'Abang Johari',
+      'name': 'Ethan',
       'role': 'Bario Highland Rice Farmer',
       'lastMessage': 'Salam Evelyn! All red rice is vacuum packed inside Bario to preserve aroma.',
       'time': '10:12 AM',
@@ -53,7 +53,7 @@ class _ChatScreenState extends State<ChatScreen> {
   late Map<String, List<Map<String, dynamic>>> _messagesByContact;
 
   final Map<String, List<String>> _quickRepliesByContact = {
-    'Abang Johari': [
+    'Ethan': [
       "Is this crop fully certified organic?",
       "Can we arrange vacuum pack seal?",
       "How soon can dispatch go to civil airport?",
@@ -76,17 +76,17 @@ class _ChatScreenState extends State<ChatScreen> {
     _selectedUser = widget.initialSelectedUser;
 
     _messagesByContact = {
-      'Abang Johari': [
+      'Ethan': [
         {
           'sender': 'buyer',
           'senderName': 'Evelyn Wong',
-          'text': 'Hello Abang Johari! I noticed your Bario Highland Red Rice of A-Grade quality. Is it possible to arrange a direct shipping contract to Kuching with customized vacuum packaging?',
+          'text': 'Hello Ethan! I noticed your Bario Highland Red Rice of A-Grade quality. Is it possible to arrange a direct shipping contract to Kuching with customized vacuum packaging?',
           'time': '09:15 AM',
           'isRead': true,
         },
         {
           'sender': 'farmer',
-          'senderName': 'Abang Johari',
+          'senderName': 'Ethan',
           'text': 'Salam Evelyn! Yes, certainly. All our red rice is packed in sturdy food-grade bags in Bario. I can absolutely do vacuum seal packaging for you, which preserves the nutty aroma even longer! It will be ready in 2 days.',
           'time': '10:05 AM',
           'isRead': true,
@@ -177,7 +177,7 @@ class _ChatScreenState extends State<ChatScreen> {
       String reply = "Got it! Let me verify the harvest storage stocks and reply shortly on SwkHarvest platform.";
       final lower = originalText.toLowerCase();
 
-      if (contactName == 'Abang Johari') {
+      if (contactName == 'Ethan') {
         if (lower.contains('organic')) {
           reply = "Our highland fields use zero chemical sprays. Handpicked by local Bario cooperative families!";
         } else if (lower.contains('vacuum') || lower.contains('pack')) {
@@ -245,12 +245,12 @@ class _ChatScreenState extends State<ChatScreen> {
             ),
           ],
         ),
-        backgroundColor: Colors.white,
-        elevation: 0.5,
-        leading: IconButton(
-          icon: const Icon(LucideIcons.arrowLeft, color: Color(0xFF0F172A)),
-          onPressed: () => Navigator.pop(context),
-        ),
+        // backgroundColor: Colors.white,
+        // elevation: 0.5,
+        // leading: IconButton(
+        //   icon: const Icon(LucideIcons.arrowLeft, color: Color(0xFF0F172A)),
+        //   onPressed: () => Navigator.pop(context),
+        // ),
       ),
       body: Column(
         children: [
