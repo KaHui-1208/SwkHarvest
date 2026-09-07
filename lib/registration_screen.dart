@@ -11,8 +11,8 @@ class RegistrationScreen extends StatefulWidget {
 
 class _RegistrationScreenState extends State<RegistrationScreen> {
   int _step = 1;
-  String _role = 'farmer'; // 'farmer' or 'partner'
-  String _verificationType = 'ic'; // 'ic' or 'ssm'
+  String _role = 'personal'; // 'personal' or 'business'
+  String _verificationType = 'ic'; // 'ic' for personal, 'ssm' for business
   bool _icScanned = false;
   String? _icScanFileName;
   
@@ -51,7 +51,14 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
   void _handleRoleChange(String selectedRole) {
     setState(() {
       _role = selectedRole;
-      _verificationType = selectedRole == 'farmer' ? 'ic' : 'ssm';
+      // Enforce verification rule: personal uses IC, business uses SSM
+      if (selectedRole == 'personal' || selectedRole == 'farmer') {
+        _role = 'personal';
+        _verificationType = 'ic';
+      } else {
+        _role = 'business';
+        _verificationType = 'ssm';
+      }
       _idController.clear();
       _entityNameController.clear();
       _isVerified = false;
@@ -94,9 +101,9 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
   void _simulateVerification() {
     if (_idController.text.trim().isEmpty) {
       setState(() {
-        _errorMessage = _verificationType == 'ic'
-            ? 'Please enter your 12-digit Malaysian IC'
-            : 'Please enter your SSM Registration number';
+        _errorMessage = _role == 'personal'
+            ? 'Please enter your 12-digit Personal Malaysian IC'
+            : 'Please enter your Business SSM Registration number';
       });
       return;
     }
@@ -117,35 +124,35 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
 
   void _validateAndGoToStep3() {
     setState(() => _errorMessage = '');
-    if (_verificationType == 'ic') {
+    if (_role == 'personal' || _verificationType == 'ic') {
       if (!_icScanned) {
-        setState(() => _errorMessage = 'Please scan/upload your Malaysian IC document');
+        setState(() => _errorMessage = 'Please scan/upload your Personal Malaysian IC document');
         return;
       }
       if (_idController.text.trim().isEmpty) {
-        setState(() => _errorMessage = 'Please enter your Malaysian IC Number');
+        setState(() => _errorMessage = 'Please enter your Personal Malaysian IC Number');
         return;
       }
       final cleaned = _idController.text.replaceAll(RegExp(r'[^0-9]'), '');
       if (cleaned.length != 12) {
-        setState(() => _errorMessage = 'Malaysian IC format should be 12 digits');
+        setState(() => _errorMessage = 'Personal Malaysian IC format should be 12 digits');
         return;
       }
       if (!_isVerified) {
-        setState(() => _errorMessage = 'Please click "Verify ID" to validate your Malaysian IC');
+        setState(() => _errorMessage = 'Please click "Verify ID" to validate your Personal IC');
         return;
       }
-    } else { // ssm
+    } else { // Business SSM
       if (_idController.text.trim().isEmpty) {
         setState(() => _errorMessage = 'Please enter your SSM Business Registration Number');
         return;
       }
-      if (!_isVerified) {
-        setState(() => _errorMessage = 'Please click "Verify ID" to validate your SSM Number');
+      if (_entityNameController.text.trim().isEmpty) {
+        setState(() => _errorMessage = 'Please enter your Company / Business name');
         return;
       }
-      if (_entityNameController.text.trim().isEmpty) {
-        setState(() => _errorMessage = 'Please enter your Company name');
+      if (!_isVerified) {
+        setState(() => _errorMessage = 'Please click "Verify ID" to validate your SSM Business Number');
         return;
       }
     }
@@ -169,7 +176,8 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
     // Persist registration into UserStore so user logins route back correctly
     UserStore.users.add({
       'email': email,
-      'role': _role, // 'farmer' or 'partner'
+      'role': _role == 'personal' ? 'farmer' : 'partner',
+      'accountType': _role,
       'name': name,
     });
 
@@ -193,16 +201,16 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
             children: [
               Text('Congratulations ${_nameController.text}!'),
               const SizedBox(height: 8),
-              const Text('Your SwkHarvest account has been created successfully with state agricultural clearance.'),
+              Text('Your ${_role == "personal" ? "Personal (IC Verified)" : "Business (SSM Verified)"} SwkHarvest account has been created successfully.'),
             ],
           ),
           actions: [
             TextButton(
               onPressed: () {
-                Navigator.of(context).pop(); // Dismiss dialos
+                Navigator.of(context).pop(); // Dismiss dialog
                 Navigator.of(context).pop(); // Return to Login
               },
-              child: const Text('Back to Sign In', style: TextStyle(color: Color(0xFF039669), fontWeight: FontWeight.bold)),
+              child: const Text('Back to Sign In', style: TextStyle(color: Color(0xFF059669), fontWeight: FontWeight.bold)),
             ),
           ],
         );
@@ -353,11 +361,11 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
         const SizedBox(height: 6),
         TextFormField(
           controller: _nameController,
-          decoration: InputDecoration(
+          decoration: const InputDecoration(
             hintText: 'e.g. Douglas Panyau',
-            prefixIcon: const Icon(LucideIcons.user, size: 18),
+            prefixIcon: Icon(LucideIcons.user, size: 18),
             filled: true,
-            fillColor: const Color(0xFFF8FAFC),
+            fillColor: Color(0xFFF8FAFC),
           ),
         ),
         const SizedBox(height: 16),
@@ -366,37 +374,50 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
         TextFormField(
           controller: _emailController,
           keyboardType: TextInputType.emailAddress,
-          decoration: InputDecoration(
+          decoration: const InputDecoration(
             hintText: 'name@example.com',
-            prefixIcon: const Icon(LucideIcons.mail, size: 18),
+            prefixIcon: Icon(LucideIcons.mail, size: 18),
             filled: true,
-            fillColor: const Color(0xFFF8FAFC),
+            fillColor: Color(0xFFF8FAFC),
           ),
         ),
         const SizedBox(height: 20),
-        const Text('CHOOSE YOUR ROLE', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 11, color: Colors.grey)),
+        const Text('CHOOSE YOUR ROLE / ACCOUNT TYPE', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 11, color: Colors.grey)),
         const SizedBox(height: 10),
         Row(
           children: [
             Expanded(
               child: GestureDetector(
-                onTap: () => _handleRoleChange('farmer'),
+                onTap: () => _handleRoleChange('personal'),
                 child: Container(
                   padding: const EdgeInsets.all(12),
                   decoration: BoxDecoration(
-                    color: _role == 'farmer' ? const Color(0xFFECFDF5) : const Color(0xFFF8FAFC),
+                    color: _role == 'personal' ? const Color(0xFFECFDF5) : const Color(0xFFF8FAFC),
                     borderRadius: BorderRadius.circular(12),
                     border: Border.all(
-                      color: _role == 'farmer' ? const Color(0xFF059669) : const Color(0xFFE2E8F0),
-                      width: _role == 'farmer' ? 2 : 1,
+                      color: _role == 'personal' ? const Color(0xFF059669) : const Color(0xFFE2E8F0),
+                      width: _role == 'personal' ? 2 : 1,
                     ),
                   ),
                   child: Column(
                     children: [
-                      Icon(LucideIcons.userCheck, color: _role == 'farmer' ? const Color(0xFF059669) : Colors.grey, size: 24),
+                      Icon(LucideIcons.userCheck, color: _role == 'personal' ? const Color(0xFF059669) : Colors.grey, size: 24),
                       const SizedBox(height: 8),
-                      const Text('Local Farmer', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),
-                      const Text('Sells crops', style: TextStyle(fontSize: 10, color: Colors.grey), textAlign: TextAlign.center),
+                      const Text('Personal', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+                      const SizedBox(height: 2),
+                      const Text('Individual Farmer / Buyer', style: TextStyle(fontSize: 10, color: Colors.grey), textAlign: TextAlign.center),
+                      const SizedBox(height: 6),
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFD1FAE5),
+                          borderRadius: BorderRadius.circular(4),
+                        ),
+                        child: const Text(
+                          'Verify using IC',
+                          style: TextStyle(fontSize: 9, fontWeight: FontWeight.bold, color: Color(0xFF047857)),
+                        ),
+                      ),
                     ],
                   ),
                 ),
@@ -405,23 +426,36 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
             const SizedBox(width: 12),
             Expanded(
               child: GestureDetector(
-                onTap: () => _handleRoleChange('partner'),
+                onTap: () => _handleRoleChange('business'),
                 child: Container(
                   padding: const EdgeInsets.all(12),
                   decoration: BoxDecoration(
-                    color: _role == 'partner' ? const Color(0xFFECFDF5) : const Color(0xFFF8FAFC),
+                    color: _role == 'business' ? const Color(0xFFECFDF5) : const Color(0xFFF8FAFC),
                     borderRadius: BorderRadius.circular(12),
                     border: Border.all(
-                      color: _role == 'partner' ? const Color(0xFF059669) : const Color(0xFFE2E8F0),
-                      width: _role == 'partner' ? 2 : 1,
+                      color: _role == 'business' ? const Color(0xFF059669) : const Color(0xFFE2E8F0),
+                      width: _role == 'business' ? 2 : 1,
                     ),
                   ),
                   child: Column(
                     children: [
-                      Icon(LucideIcons.building, color: _role == 'partner' ? const Color(0xFF059669) : Colors.grey, size: 24),
+                      Icon(LucideIcons.building, color: _role == 'business' ? const Color(0xFF059669) : Colors.grey, size: 24),
                       const SizedBox(height: 8),
-                      const Text('Sourcing Partner', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12), textAlign: TextAlign.center),
-                      const Text('Buys bulk', style: TextStyle(fontSize: 10, color: Colors.grey), textAlign: TextAlign.center),
+                      const Text('Business', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13), textAlign: TextAlign.center),
+                      const SizedBox(height: 2),
+                      const Text('Company / Enterprise', style: TextStyle(fontSize: 10, color: Colors.grey), textAlign: TextAlign.center),
+                      const SizedBox(height: 6),
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFD1FAE5),
+                          borderRadius: BorderRadius.circular(4),
+                        ),
+                        child: const Text(
+                          'Verify using SSM',
+                          style: TextStyle(fontSize: 9, fontWeight: FontWeight.bold, color: Color(0xFF047857)),
+                        ),
+                      ),
                     ],
                   ),
                 ),
@@ -460,113 +494,27 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Row(
-          children: const [
-            Icon(LucideIcons.shieldCheck, color: Color(0xFF059669)),
-            SizedBox(width: 8),
-            Text('Identity & Credential Check', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
+          children: [
+            const Icon(LucideIcons.shieldCheck, color: Color(0xFF059669)),
+            const SizedBox(width: 8),
+            Text(
+              _role == 'personal' ? 'Personal Verification (IC)' : 'Business Verification (SSM)',
+              style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
+            ),
           ],
         ),
         const SizedBox(height: 8),
-        const Text(
-          "Choose your preferred method to verify identity on Sarawak's soil for secure trade.",
-          style: TextStyle(color: Colors.grey, fontSize: 11),
-        ),
-        const SizedBox(height: 12),
-        // Toggle selection tab
-        Container(
-          padding: const EdgeInsets.all(4),
-          decoration: BoxDecoration(
-            color: const Color(0xFFF1F5F9),
-            borderRadius: BorderRadius.circular(10),
-          ),
-          child: Row(
-            children: [
-              Expanded(
-                child: GestureDetector(
-                  onTap: () {
-                    setState(() {
-                      _verificationType = 'ic';
-                      _idController.clear();
-                      _isVerified = false;
-                      _icScanned = false;
-                      _icScanFileName = null;                      
-                    });
-                  },
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(vertical: 8),
-                    decoration: BoxDecoration(
-                      color: _verificationType == 'ic' ? Colors.white : Colors.transparent,
-                      borderRadius: BorderRadius.circular(8),
-                    ),
-                    child: Row(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        Icon(
-                          LucideIcons.userCheck,
-                          size: 14,
-                          color: _verificationType == 'ic' ? const Color(0xFF059669) : Colors.grey,
-                        ),
-                        const SizedBox(width: 6),
-                        Text(
-                          'IC Verification',
-                          style: TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.bold,
-                            color: _verificationType == 'ic' ? Colors.black87 : Colors.grey,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-              Expanded(
-                child: GestureDetector(
-                  onTap: () {
-                    setState(() {
-                      _verificationType = 'ssm';
-                      _idController.clear();
-                      _isVerified = false;
-                      _icScanned = false;
-                      _icScanFileName = null;
-                    });
-                  },
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(vertical: 8),
-                    decoration: BoxDecoration(
-                      color: _verificationType == 'ssm' ? Colors.white : Colors.transparent,
-                      borderRadius: BorderRadius.circular(8),
-                    ),
-                    child: Row(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        Icon(
-                          LucideIcons.building,
-                          size: 14,
-                          color: _verificationType == 'ssm' ? const Color(0xFF059669) : Colors.grey,
-                        ),
-                        const SizedBox(width: 6),
-                        Text(
-                          'Business (SSM)',
-                          style: TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.bold,
-                            color: _verificationType == 'ssm' ? Colors.black87 : Colors.grey,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-            ],
-          ),
+        Text(
+          _role == 'personal'
+              ? 'Personal account verification requires a valid 12-digit Malaysian IC (MyKAD).'
+              : 'Business account verification requires an official SSM Registration Number.',
+          style: const TextStyle(color: Colors.grey, fontSize: 11),
         ),
         const SizedBox(height: 16),
-        if (_verificationType == 'ic') ...[
-          // Option A: Scan IC first
+        if (_role == 'personal') ...[
+          // Option A: Scan Personal IC
           const Text(
-            'SCAN MALAYSIAN IC (MyKAD) *',
+            'SCAN PERSONAL MALAYSIAN IC (MyKAD) *',
             style: TextStyle(fontWeight: FontWeight.bold, fontSize: 11, color: Colors.grey),
           ),
           const SizedBox(height: 6),
@@ -591,7 +539,7 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
                   ),
                   const SizedBox(height: 4),
                   const Text(
-                    'Runs secure OCR checks and auto-fills fields',
+                    'Runs secure OCR checks for Personal IC validation',
                     style: TextStyle(color: Colors.grey, fontSize: 10),
                   ),
                   if (_icScanFileName != null) ...[
@@ -615,7 +563,7 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
           ),
           const SizedBox(height: 16),
           const Text(
-            'MYKAD IC NUMBER *',
+            'PERSONAL MYKAD IC NUMBER *',
             style: TextStyle(fontWeight: FontWeight.bold, fontSize: 11, color: Colors.grey),
           ),
           const SizedBox(height: 6),
@@ -652,8 +600,9 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
               ),
             ],
           ),
-        ] else ...[
-          // Option B: SSM Registration
+        ],
+        if (_role == 'business') ...[
+          // Option B: Business SSM Registration
           const Text(
             'SSM BUSINESS REGISTRATION NUMBER *',
             style: TextStyle(fontWeight: FontWeight.bold, fontSize: 11, color: Colors.grey),
@@ -728,10 +677,13 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
             padding: const EdgeInsets.all(12),
             decoration: BoxDecoration(color: const Color(0xFFECFDF5), borderRadius: BorderRadius.circular(10)),
             child: Row(
-              children: const [
-                Icon(LucideIcons.checkCircle2, color: Colors.green, size: 16),
-                SizedBox(width: 12),
-                Text('Verification passed successfully.', style: TextStyle(fontSize: 11, color: Color(0xFF047857), fontWeight: FontWeight.bold)),
+              children: [
+                const Icon(LucideIcons.checkCircle2, color: Colors.green, size: 16),
+                const SizedBox(width: 12),
+                Text(
+                  _role == 'personal' ? 'Personal IC verification passed.' : 'Business SSM verification passed.',
+                  style: const TextStyle(fontSize: 11, color: Color(0xFF047857), fontWeight: FontWeight.bold),
+                ),
               ],
             ),
           ),
@@ -837,7 +789,7 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
               const SizedBox(height: 4),
               Text('• Name: ${_nameController.text}', style: const TextStyle(fontSize: 11)),
               Text('• Base: $_selectedDivision Division', style: const TextStyle(fontSize: 11)),
-              Text('• Role: ${_role == "farmer" ? "Local Sarawakian Farmer" : "B2B Sourcing Partner"}', style: const TextStyle(fontSize: 11)),
+              Text('• Role: ${_role == "personal" ? "Personal Account (Verified via IC)" : "Business Account (Verified via SSM)"}', style: const TextStyle(fontSize: 11)),
             ],
           ),
         ),
