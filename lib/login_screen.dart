@@ -459,8 +459,9 @@ class _LoginScreenState extends State<LoginScreen> {
                       bottomRight: Radius.circular(20),
                     ),
                   ),
-                  child: Row(
-                    mainAxisAlignment: MainAxisAlignment.center,
+                  child: Wrap(
+                    alignment: WrapAlignment.center,
+                    crossAxisAlignment: WrapCrossAlignment.center,
                     children: [
                       const Text("Don't have an account?", style: TextStyle(color: Colors.grey, fontSize: 13)),
                       TextButton(
