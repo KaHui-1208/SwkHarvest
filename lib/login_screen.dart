@@ -1,7 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 import 'registration_screen.dart';
+<<<<<<< Updated upstream
 import 'buyer_screen.dart';
+=======
+// import 'buyer_screen.dart';
+import 'services/api_service.dart';
+>>>>>>> Stashed changes
 import 'farmer_screen.dart';
 
 // Shared User Store to persist registered options between registration and login screens in Flutter
@@ -340,6 +345,18 @@ class _LoginScreenState extends State<LoginScreen> {
                           style: TextStyle(color: Color(0xFF059669), fontWeight: FontWeight.bold),
                         ),
                       ),
+                  ElevatedButton(
+                    onPressed: () async {
+                      try {
+                        final result = await ApiService.testConnection();
+
+                        print(result);
+                      } catch (e) {
+                        print('API Error: $e');
+                      }
+                    },
+                    child: const Text('Test API Connection'),
+                  ),
                     ],
                   ),
                 ),

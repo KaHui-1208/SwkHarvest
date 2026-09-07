@@ -1,0 +1,47 @@
+I am developing my Final Year Project called SwkHarvest.
+
+SwkHarvest is a local produce sourcing platform for Sarawak.
+
+Technology stack:
+- Flutter for the mobile application
+- Node.js for the backend API
+- MongoDB Atlas for the database
+- GitHub for version control
+- Visual Studio Code as the IDE
+
+Main user roles:
+1. Farmer
+2. Sourcing Partner
+
+Main planned features:
+- User registration and login
+- User verification
+- Product management
+- Product search
+- Location/category/tag filtering
+- Buyer sourcing requests
+- In-app messaging
+- Rating and feedback
+- Free/low-cost surplus produce
+- Notifications
+- Transaction completion
+
+Your first task is ONLY to inspect and understand the existing codebase.
+
+Do NOT modify, create, delete, or rename any files.
+
+Please:
+1. Inspect the complete project structure.
+2. Identify the Flutter frontend structure.
+3. Identify the Node.js backend structure.
+4. Identify the MongoDB/database implementation.
+5. Identify the existing API endpoints.
+6. Identify the existing Flutter screens/features.
+7. Identify incomplete features.
+8. Identify potential errors or architectural problems.
+9. Explain how the frontend currently communicates with the backend.
+10. Explain how the backend currently communicates with MongoDB.
+
+After inspection, give me a clear report.
+
+Do not make any changes until I give you another instruction.
