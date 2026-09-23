@@ -1,6 +1,11 @@
+import 'dart:convert';
+import 'dart:typed_data';
+
 import 'package:flutter/material.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 import 'login_screen.dart';
+import 'services/api_service.dart';
 
 class RegistrationScreen extends StatefulWidget {
   const RegistrationScreen({super.key});
@@ -13,8 +18,22 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
   int _step = 1;
   String _role = 'personal'; // 'personal' or 'business'
   String _verificationType = 'ic'; // 'ic' for personal, 'ssm' for business
-  bool _icScanned = false;
-  String? _icScanFileName;
+  // MyKAD front upload
+  Uint8List? _icFrontBytes;
+  String? _icFrontDataUrl;
+  String? _icFrontName;
+  // MyKAD back upload
+  Uint8List? _icBackBytes;
+  String? _icBackDataUrl;
+  String? _icBackName;
+  // Business: SSM registration certificate upload
+  Uint8List? _bizCertBytes;
+  String? _bizCertDataUrl;
+  String? _bizCertName;
+  bool _isScanning = false; // OCR request in flight
+  bool _isSubmitting = false;
+
+  bool get _bothIcSidesUploaded => _icFrontBytes != null && _icBackBytes != null;
   
   // Step 1 Controllers
   final _nameController = TextEditingController();
@@ -62,8 +81,15 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
       _idController.clear();
       _entityNameController.clear();
       _isVerified = false;
-      _icScanned = false;
-      _icScanFileName = null;
+      _icFrontBytes = null;
+      _icFrontDataUrl = null;
+      _icFrontName = null;
+      _icBackBytes = null;
+      _icBackDataUrl = null;
+      _icBackName = null;
+      _bizCertBytes = null;
+      _bizCertDataUrl = null;
+      _bizCertName = null;
       _errorMessage = '';
     });
   }
@@ -81,52 +107,205 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
     setState(() => _step = 2);
   }
 
-  void _simulateICScan() {
+  final ImagePicker _picker = ImagePicker();
+
+  /// Opens the gallery, reads the picked image, and returns its bytes, a
+  /// `data:` URL and the file name. Returns null if the user cancelled or the
+  /// image failed the size check (an error message is set in that case).
+  Future<({Uint8List bytes, String dataUrl, String name})?> _readImage() async {
+    final XFile? picked = await _picker.pickImage(
+      source: ImageSource.gallery,
+      maxWidth: 1600,
+      imageQuality: 80,
+    );
+    if (picked == null) return null;
+
+    final bytes = await picked.readAsBytes();
+
+    // ~7MB raw cap keeps the base64 payload under the backend's 10MB limit
+    if (bytes.lengthInBytes > 7 * 1024 * 1024) {
+      setState(() => _errorMessage =
+          'Image is too large. Please choose one under 7 MB.');
+      return null;
+    }
+
+    final mime = picked.mimeType ??
+        (picked.name.toLowerCase().endsWith('.png')
+            ? 'image/png'
+            : 'image/jpeg');
+
+    return (
+      bytes: bytes,
+      dataUrl: 'data:$mime;base64,${base64Encode(bytes)}',
+      name: picked.name,
+    );
+  }
+
+  /// Picks one side (front/back) of the MyKAD and stores its bytes + data URL.
+  Future<void> _pickIcSide({required bool isFront}) async {
     setState(() {
       _isVerifying = true;
       _errorMessage = '';
     });
 
-    Future.delayed(const Duration(milliseconds: 1500), () {
+    try {
+      final img = await _readImage();
       setState(() {
         _isVerifying = false;
-        _icScanned = true;
-        _icScanFileName = 'sarawak_ic_scan_950212.jpg';
-        _idController.text = '950212-13-5819';
-        _isVerified = true; // Auto-verify on scan!
+        if (img == null) return;
+        // Re-uploading a side invalidates any previous verification
+        _isVerified = false;
+        if (isFront) {
+          _icFrontBytes = img.bytes;
+          _icFrontDataUrl = img.dataUrl;
+          _icFrontName = img.name;
+        } else {
+          _icBackBytes = img.bytes;
+          _icBackDataUrl = img.dataUrl;
+          _icBackName = img.name;
+        }
       });
-    });
+    } catch (e) {
+      setState(() {
+        _isVerifying = false;
+        _errorMessage = 'Could not read the selected image. Please try again.';
+      });
+    }
   }
 
-  void _simulateVerification() {
-    if (_idController.text.trim().isEmpty) {
+  /// Picks the SSM business registration certificate.
+  Future<void> _pickBusinessCertificate() async {
+    setState(() {
+      _isVerifying = true;
+      _errorMessage = '';
+    });
+
+    try {
+      final img = await _readImage();
       setState(() {
-        _errorMessage = _role == 'personal'
-            ? 'Please enter your 12-digit Personal Malaysian IC'
-            : 'Please enter your Business SSM Registration number';
+        _isVerifying = false;
+        if (img == null) return;
+        _isVerified = false; // re-uploading invalidates a prior check
+        _bizCertBytes = img.bytes;
+        _bizCertDataUrl = img.dataUrl;
+        _bizCertName = img.name;
       });
+    } catch (e) {
+      setState(() {
+        _isVerifying = false;
+        _errorMessage = 'Could not read the selected image. Please try again.';
+      });
+    }
+  }
+
+  /// Personal accounts: runs OCR on the uploaded MyKAD to detect the IC number
+  /// and auto-fills it. Both the front and back must be uploaded first.
+  Future<void> _scanAndVerifyIc() async {
+    if (!_bothIcSidesUploaded) {
+      setState(() => _errorMessage =
+          'Please upload both the front and back of your MyKAD first');
       return;
     }
 
     setState(() {
+      _isScanning = true;
       _errorMessage = '';
-      _isVerifying = true;
     });
 
-    // Simulate elite SarawakGov secure optical OCR API hub check
-    Future.delayed(const Duration(seconds: 2), () {
+    try {
+      final icNumber = await ApiService.scanIc(
+        _icFrontDataUrl!,
+        backDataUrl: _icBackDataUrl,
+      );
       setState(() {
-        _isVerifying = false;
+        _isScanning = false;
+        _idController.text = icNumber;
         _isVerified = true;
       });
+    } on ApiException catch (e) {
+      // OCR could not read it — fall back to manual entry + format check
+      final digits = _idController.text.replaceAll(RegExp(r'[^0-9]'), '');
+      if (digits.length == 12) {
+        setState(() {
+          _isScanning = false;
+          _isVerified = true;
+          _errorMessage = '';
+        });
+      } else {
+        setState(() {
+          _isScanning = false;
+          _errorMessage =
+              '${e.message} Enter the 12-digit number below, then tap Verify again.';
+        });
+      }
+    } catch (_) {
+      setState(() {
+        _isScanning = false;
+        _errorMessage = 'IC scan failed. Please try again.';
+      });
+    }
+  }
+
+  /// Business accounts: OCR the uploaded SSM certificate and confirm the
+  /// registration number printed on it matches the number the user entered.
+  Future<void> _verifyBusinessCertificate() async {
+    final entered = _idController.text.trim();
+    if (entered.isEmpty) {
+      setState(() =>
+          _errorMessage = 'Please enter your SSM Business Registration number');
+      return;
+    }
+    if (_bizCertBytes == null) {
+      setState(() =>
+          _errorMessage = 'Please upload your SSM registration certificate');
+      return;
+    }
+
+    setState(() {
+      _isScanning = true;
+      _errorMessage = '';
     });
+
+    try {
+      final result = await ApiService.verifySsmCertificate(
+        _bizCertDataUrl!,
+        expected: entered,
+      );
+      final match = result['match'] == true;
+      final detected = result['detected'] as String?;
+
+      if (match) {
+        setState(() {
+          _isScanning = false;
+          _isVerified = true;
+        });
+      } else {
+        setState(() {
+          _isScanning = false;
+          _errorMessage = detected != null
+              ? 'The certificate shows "$detected", which does not match the number you entered. Please check and try again.'
+              : 'The number you entered was not found on the certificate.';
+        });
+      }
+    } on ApiException catch (e) {
+      setState(() {
+        _isScanning = false;
+        _errorMessage = e.message;
+      });
+    } catch (_) {
+      setState(() {
+        _isScanning = false;
+        _errorMessage = 'Certificate check failed. Please try again.';
+      });
+    }
   }
 
   void _validateAndGoToStep3() {
     setState(() => _errorMessage = '');
     if (_role == 'personal' || _verificationType == 'ic') {
-      if (!_icScanned) {
-        setState(() => _errorMessage = 'Please scan/upload your Personal Malaysian IC document');
+      if (!_bothIcSidesUploaded) {
+        setState(() => _errorMessage =
+            'Please upload both the front and back of your MyKAD');
         return;
       }
       if (_idController.text.trim().isEmpty) {
@@ -139,7 +318,7 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
         return;
       }
       if (!_isVerified) {
-        setState(() => _errorMessage = 'Please click "Verify ID" to validate your Personal IC');
+        setState(() => _errorMessage = 'Please tap "Scan & Verify" to confirm your IC');
         return;
       }
     } else { // Business SSM
@@ -147,19 +326,23 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
         setState(() => _errorMessage = 'Please enter your SSM Business Registration Number');
         return;
       }
+      if (_bizCertBytes == null) {
+        setState(() => _errorMessage = 'Please upload your SSM registration certificate');
+        return;
+      }
       if (_entityNameController.text.trim().isEmpty) {
         setState(() => _errorMessage = 'Please enter your Company / Business name');
         return;
       }
       if (!_isVerified) {
-        setState(() => _errorMessage = 'Please click "Verify ID" to validate your SSM Business Number');
+        setState(() => _errorMessage = 'Please tap "Verify Against Certificate" to confirm your SSM number');
         return;
       }
     }
     setState(() => _step = 3);
   }
 
-  void _completeRegistration() {
+  Future<void> _completeRegistration() async {
     setState(() => _errorMessage = '');
     if (_passwordController.text.isEmpty || _passwordController.text.length < 6) {
       setState(() => _errorMessage = 'Password must be at least 6 characters');
@@ -172,11 +355,60 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
 
     final name = _nameController.text.trim();
     final email = _emailController.text.trim().toLowerCase();
+    final role = _role == 'personal' ? 'farmer' : 'partner';
+
+    final payload = <String, dynamic>{
+      'name': name,
+      'email': email,
+      'password': _passwordController.text,
+      'accountType': _role,
+      'role': role,
+      'verificationType': _verificationType,
+      'idNumber': _idController.text.trim(),
+      'entityName': _entityNameController.text.trim(),
+      'division': _selectedDivision,
+      'verified': _isVerified,
+      if (_icFrontDataUrl != null)
+        'identityCardFront': {
+          'data': _icFrontDataUrl,
+          'fileName': _icFrontName ?? 'mykad_front',
+        },
+      if (_icBackDataUrl != null)
+        'identityCardBack': {
+          'data': _icBackDataUrl,
+          'fileName': _icBackName ?? 'mykad_back',
+        },
+      if (_bizCertDataUrl != null)
+        'businessCertificate': {
+          'data': _bizCertDataUrl,
+          'fileName': _bizCertName ?? 'ssm_certificate',
+        },
+    };
+
+    setState(() => _isSubmitting = true);
+    try {
+      await ApiService.register(payload);
+    } on ApiException catch (e) {
+      setState(() {
+        _isSubmitting = false;
+        _errorMessage = e.message;
+      });
+      return;
+    } catch (e) {
+      setState(() {
+        _isSubmitting = false;
+        _errorMessage = 'Something went wrong. Please try again.';
+      });
+      return;
+    }
+
+    if (!mounted) return;
+    setState(() => _isSubmitting = false);
 
     // Persist registration into UserStore so user logins route back correctly
     UserStore.users.add({
       'email': email,
-      'role': _role == 'personal' ? 'farmer' : 'partner',
+      'role': role,
       'accountType': _role,
       'name': name,
     });
@@ -489,6 +721,87 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
     );
   }
 
+  /// One tappable upload tile for a single side of the MyKAD.
+  Widget _icUploadBox({
+    required String label,
+    required Uint8List? bytes,
+    required String? fileName,
+    required VoidCallback? onTap,
+  }) {
+    final hasImage = bytes != null;
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(12),
+      child: Container(
+        padding: const EdgeInsets.all(14),
+        width: double.infinity,
+        decoration: BoxDecoration(
+          color: const Color(0xFFF1F5F9).withValues(alpha: 0.4),
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(
+            color: hasImage ? const Color(0xFF059669) : Colors.grey.shade300,
+            width: hasImage ? 1.5 : 1,
+          ),
+        ),
+        child: Column(
+          children: [
+            Row(
+              children: [
+                Icon(
+                  hasImage ? LucideIcons.checkCircle2 : LucideIcons.upload,
+                  size: 18,
+                  color: hasImage ? const Color(0xFF059669) : Colors.grey,
+                ),
+                const SizedBox(width: 8),
+                Text(
+                  label,
+                  style: const TextStyle(
+                    fontWeight: FontWeight.bold,
+                    fontSize: 12,
+                    color: Color(0xFF1E293B),
+                  ),
+                ),
+                const Spacer(),
+                Text(
+                  hasImage ? 'Replace' : 'Tap to upload',
+                  style: const TextStyle(
+                    color: Color(0xFF059669),
+                    fontSize: 11,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+              ],
+            ),
+            if (hasImage) ...[
+              const SizedBox(height: 10),
+              ClipRRect(
+                borderRadius: BorderRadius.circular(8),
+                child: Image.memory(
+                  bytes,
+                  height: 110,
+                  width: double.infinity,
+                  fit: BoxFit.cover,
+                ),
+              ),
+              if (fileName != null) ...[
+                const SizedBox(height: 6),
+                Text(
+                  fileName,
+                  style: const TextStyle(
+                    fontSize: 10,
+                    color: Color(0xFF047857),
+                    fontFamily: 'monospace',
+                  ),
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ],
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget _buildStep2() {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -512,58 +825,37 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
         ),
         const SizedBox(height: 16),
         if (_role == 'personal') ...[
-          // Option A: Scan Personal IC
+          // Upload BOTH sides of the MyKAD, then OCR-detect the IC number
           const Text(
-            'SCAN PERSONAL MALAYSIAN IC (MyKAD) *',
+            'UPLOAD MALAYSIAN IC (MyKAD) — FRONT & BACK *',
             style: TextStyle(fontWeight: FontWeight.bold, fontSize: 11, color: Colors.grey),
           ),
-          const SizedBox(height: 6),
-          InkWell(
-            onTap: _isVerifying ? null : _simulateICScan,
-            borderRadius: BorderRadius.circular(10),
-            child: Container(
-              padding: const EdgeInsets.all(16),
-              width: double.infinity,
-              decoration: BoxDecoration(
-                color: const Color(0xFFF1F5F9).withOpacity(0.4),
-                borderRadius: BorderRadius.circular(12),
-                border: Border.all(color: Colors.grey.shade300, width: 1, style: BorderStyle.solid),
-              ),
-              child: Column(
-                children: [
-                  const Icon(LucideIcons.fileText, size: 28, color: Colors.grey),
-                  const SizedBox(height: 8),
-                  const Text(
-                    'Tap to Scan Front & Back of MyKAD',
-                    style: TextStyle(color: Color(0xFF059669), fontSize: 12, fontWeight: FontWeight.bold),
-                  ),
-                  const SizedBox(height: 4),
-                  const Text(
-                    'Runs secure OCR checks for Personal IC validation',
-                    style: TextStyle(color: Colors.grey, fontSize: 10),
-                  ),
-                  if (_icScanFileName != null) ...[
-                    const SizedBox(height: 10),
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                      decoration: BoxDecoration(color: const Color(0xFFECFDF5), borderRadius: BorderRadius.circular(6)),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          const Icon(LucideIcons.check, size: 12, color: Colors.green),
-                          const SizedBox(width: 4),
-                          Text(_icScanFileName!, style: const TextStyle(fontSize: 10, color: Color(0xFF047857), fontFamily: 'monospace')),
-                        ],
-                      ),
-                    ),
-                  ],
-                ],
-              ),
-            ),
+          const SizedBox(height: 4),
+          const Text(
+            'Both sides are required. We scan the front to detect your IC number automatically.',
+            style: TextStyle(color: Colors.grey, fontSize: 10),
+          ),
+          const SizedBox(height: 10),
+          _icUploadBox(
+            label: 'Front of MyKAD',
+            bytes: _icFrontBytes,
+            fileName: _icFrontName,
+            onTap: _isVerifying || _isScanning
+                ? null
+                : () => _pickIcSide(isFront: true),
+          ),
+          const SizedBox(height: 12),
+          _icUploadBox(
+            label: 'Back of MyKAD',
+            bytes: _icBackBytes,
+            fileName: _icBackName,
+            onTap: _isVerifying || _isScanning
+                ? null
+                : () => _pickIcSide(isFront: false),
           ),
           const SizedBox(height: 16),
           const Text(
-            'PERSONAL MYKAD IC NUMBER *',
+            'DETECTED IC NUMBER *',
             style: TextStyle(fontWeight: FontWeight.bold, fontSize: 11, color: Colors.grey),
           ),
           const SizedBox(height: 6),
@@ -572,8 +864,9 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
               Expanded(
                 child: TextFormField(
                   controller: _idController,
+                  readOnly: _isScanning,
                   decoration: const InputDecoration(
-                    hintText: 'e.g. 910213-13-5432',
+                    hintText: 'Auto-filled after scan, e.g. 910213-13-5432',
                     prefixIcon: Icon(LucideIcons.user, size: 18),
                     filled: true,
                     fillColor: Color(0xFFF8FAFC),
@@ -584,62 +877,108 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
               SizedBox(
                 height: 46,
                 child: OutlinedButton(
-                  onPressed: _isVerifying || _isVerified ? null : _simulateVerification,
+                  onPressed: (_bothIcSidesUploaded && !_isScanning && !_isVerified)
+                      ? _scanAndVerifyIc
+                      : null,
                   style: OutlinedButton.styleFrom(
                     side: BorderSide(color: _isVerified ? Colors.green : const Color(0xFF059669)),
                     backgroundColor: _isVerified ? const Color(0xFFECFDF5) : Colors.transparent,
                   ),
-                  child: Text(
-                    _isVerified ? 'Verified ✓' : 'Verify ID',
-                    style: TextStyle(
-                      fontWeight: FontWeight.bold,
-                      color: _isVerified ? Colors.green : const Color(0xFF059669),
-                    ),
-                  ),
+                  child: _isScanning
+                      ? const SizedBox(
+                          width: 16,
+                          height: 16,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: Color(0xFF059669),
+                          ),
+                        )
+                      : Text(
+                          _isVerified ? 'Verified ✓' : 'Scan & Verify',
+                          style: TextStyle(
+                            fontWeight: FontWeight.bold,
+                            color: _isVerified ? Colors.green : const Color(0xFF059669),
+                          ),
+                        ),
                 ),
               ),
             ],
           ),
         ],
         if (_role == 'business') ...[
-          // Option B: Business SSM Registration
+          // Business: enter the SSM number, upload the certificate, then the
+          // backend OCRs the certificate and checks the number matches.
           const Text(
             'SSM BUSINESS REGISTRATION NUMBER *',
             style: TextStyle(fontWeight: FontWeight.bold, fontSize: 11, color: Colors.grey),
           ),
           const SizedBox(height: 6),
-          Row(
-            children: [
-              Expanded(
-                child: TextFormField(
-                  controller: _idController,
-                  decoration: const InputDecoration(
-                    hintText: 'e.g. 202201048821',
-                    prefixIcon: Icon(LucideIcons.fileText, size: 18),
-                    filled: true,
-                    fillColor: Color(0xFFF8FAFC),
-                  ),
-                ),
+          TextFormField(
+            controller: _idController,
+            onChanged: (_) => setState(() {}), // keep the verify button in sync
+            decoration: const InputDecoration(
+              hintText: 'e.g. 202201048821 or 002567631-M',
+              prefixIcon: Icon(LucideIcons.hash, size: 18),
+              filled: true,
+              fillColor: Color(0xFFF8FAFC),
+            ),
+          ),
+          const SizedBox(height: 16),
+          const Text(
+            'UPLOAD SSM REGISTRATION CERTIFICATE *',
+            style: TextStyle(fontWeight: FontWeight.bold, fontSize: 11, color: Colors.grey),
+          ),
+          const SizedBox(height: 4),
+          const Text(
+            'We read the number off the certificate and check it against what you typed above.',
+            style: TextStyle(color: Colors.grey, fontSize: 10),
+          ),
+          const SizedBox(height: 10),
+          _icUploadBox(
+            label: 'SSM Certificate',
+            bytes: _bizCertBytes,
+            fileName: _bizCertName,
+            onTap: _isVerifying || _isScanning
+                ? null
+                : _pickBusinessCertificate,
+          ),
+          const SizedBox(height: 12),
+          SizedBox(
+            width: double.infinity,
+            height: 46,
+            child: OutlinedButton(
+              onPressed: (_bizCertBytes != null &&
+                      _idController.text.trim().isNotEmpty &&
+                      !_isScanning &&
+                      !_isVerified)
+                  ? _verifyBusinessCertificate
+                  : null,
+              style: OutlinedButton.styleFrom(
+                side: BorderSide(
+                    color: _isVerified ? Colors.green : const Color(0xFF059669)),
+                backgroundColor:
+                    _isVerified ? const Color(0xFFECFDF5) : Colors.transparent,
               ),
-              const SizedBox(width: 8),
-              SizedBox(
-                height: 46,
-                child: OutlinedButton(
-                  onPressed: _isVerifying || _isVerified ? null : _simulateVerification,
-                  style: OutlinedButton.styleFrom(
-                    side: BorderSide(color: _isVerified ? Colors.green : const Color(0xFF059669)),
-                    backgroundColor: _isVerified ? const Color(0xFFECFDF5) : Colors.transparent,
-                  ),
-                  child: Text(
-                    _isVerified ? 'Verified ✓' : 'Verify ID',
-                    style: TextStyle(
-                      fontWeight: FontWeight.bold,
-                      color: _isVerified ? Colors.green : const Color(0xFF059669),
+              child: _isScanning
+                  ? const SizedBox(
+                      width: 16,
+                      height: 16,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        color: Color(0xFF059669),
+                      ),
+                    )
+                  : Text(
+                      _isVerified
+                          ? 'Certificate Verified ✓'
+                          : 'Verify Against Certificate',
+                      style: TextStyle(
+                        fontWeight: FontWeight.bold,
+                        color:
+                            _isVerified ? Colors.green : const Color(0xFF059669),
+                      ),
                     ),
-                  ),
-                ),
-              ),
-            ],
+            ),
           ),
           const SizedBox(height: 16),
           const Text(
@@ -800,7 +1139,7 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
               child: SizedBox(
                 height: 48,
                 child: OutlinedButton(
-                  onPressed: () => setState(() => _step = 2),
+                  onPressed: _isSubmitting ? null : () => setState(() => _step = 2),
                   child: const Text('Back'),
                 ),
               ),
@@ -810,12 +1149,21 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
               child: SizedBox(
                 height: 48,
                 child: ElevatedButton(
-                  onPressed: _completeRegistration,
+                  onPressed: _isSubmitting ? null : _completeRegistration,
                   style: ElevatedButton.styleFrom(
                     backgroundColor: const Color(0xFF059669),
                     foregroundColor: Colors.white,
                   ),
-                  child: const Text('Complete & Register'),
+                  child: _isSubmitting
+                      ? const SizedBox(
+                          height: 20,
+                          width: 20,
+                          child: CircularProgressIndicator(
+                            color: Colors.white,
+                            strokeWidth: 2,
+                          ),
+                        )
+                      : const Text('Complete & Register'),
                 ),
               ),
             ),

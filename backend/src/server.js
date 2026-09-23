@@ -5,15 +5,18 @@ const cors = require('cors');
 
 const connectDatabase = require('./config/database');
 const testRoutes = require('./routes/testRoutes');
+const authRoutes = require('./routes/authRoutes');
 
 const app = express();
 
 app.use(cors());
-app.use(express.json());
+// Larger limit so base64 identity-card images fit in the JSON body
+app.use(express.json({ limit: '10mb' }));
 
 connectDatabase();
 
 app.use('/api', testRoutes);
+app.use('/api/auth', authRoutes);
 
 app.get('/', (req, res) => {
   res.json({
