@@ -56,83 +56,103 @@ class _LoginScreenState extends State<LoginScreen> {
   final _passwordController = TextEditingController();
   bool _obscurePassword = true;
   bool _isLoading = false;
-  String _selectedRole = 'personal'; // 'personal' or 'business'
 
-  void _handleLogin() {
-    if (_formKey.currentState!.validate()) {
-      setState(() => _isLoading = true);
-      
-      // Simulate login delay
-      Future.delayed(const Duration(milliseconds: 1200), () {
-        setState(() => _isLoading = false);
+  Future<void> _handleLogin() async {
+    if (!_formKey.currentState!.validate()) return;
 
-        final email = _emailController.text.trim();
-        
-        // Match user with UserStore database if previously registered
-        final matchedUser = UserStore.users.firstWhere(
-          (u) => u['email']!.toLowerCase() == email.toLowerCase(),
-          orElse: () => <String, String>{},
-        );
+    setState(() => _isLoading = true);
 
-        String accountType;
-        String profileName;
-        String userLocation;
-        String verificationCode;
-        String userEmail = email.isNotEmpty ? email : (_selectedRole == 'business' ? 'business@swkharvest.com' : 'personal@swkharvest.com');
-
-        if (matchedUser.isNotEmpty) {
-          accountType = matchedUser['accountType'] ?? _selectedRole;
-          profileName = matchedUser['name'] ?? (_selectedRole == 'business' ? 'ProRestaurantXXX' : 'Ethan');
-          userLocation = matchedUser['location'] ?? (accountType == 'business' ? 'Kuching Commercial Hub' : 'Bario / Limbang Division');
-          verificationCode = matchedUser['verificationCode'] ?? (accountType == 'business' ? 'SSM Reg: 202401009876 (1543210-X)' : 'MY-IC: 750412-13-5891');
-          if (matchedUser['email'] != null && matchedUser['email']!.isNotEmpty) {
-            userEmail = matchedUser['email']!;
-          }
-        } else {
-          // New/manual email entered by user -> use currently selected role
-          accountType = _selectedRole;
-          if (_selectedRole == 'business') {
-            profileName = 'ProRestaurantXXX';
-            userLocation = 'Kuching Commercial Hub';
-            verificationCode = 'SSM Reg: 202401009876 (1543210-X)';
-          } else {
-            profileName = 'Ethan';
-            userLocation = 'Bario / Limbang Division';
-            verificationCode = 'MY-IC: 750412-13-5891';
-          }
-        }
-
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Row(
-              children: [
-                const Icon(LucideIcons.checkCircle2, color: Colors.green, size: 20),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text('Welcome back, $profileName!'),
-                ),
-              ],
-            ),
-            backgroundColor: const Color(0xFF0F172A), // Slate-900
-            behavior: SnackBarBehavior.floating,
-          ),
-        );
-
-        // Direct user to FarmerScreen passing personal or business profile parameters
-        Navigator.pushReplacement(
-          context,
-          MaterialPageRoute(
-            builder: (context) => FarmerScreen(
-              accountType: accountType,
-              userName: profileName,
-              userEmail: userEmail,
-              userLoc: userLocation,
-              verificationCode: verificationCode,
-            ),
-          ),
-        );
-      });
+    Map<String, dynamic> result;
+    try {
+      result = await ApiService.login(
+        _emailController.text.trim(),
+        _passwordController.text,
+      );
+    } on ApiException catch (e) {
+      if (!mounted) return;
+      setState(() => _isLoading = false);
+      _showErrorDialog(e.message);
+      return;
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _isLoading = false);
+      _showErrorDialog('Something went wrong. Please try again.');
+      return;
     }
+
+    if (!mounted) return;
+    setState(() => _isLoading = false);
+
+    final user = (result['user'] as Map?)?.cast<String, dynamic>() ?? {};
+    final name = (user['name'] as String?)?.trim();
+    final email = (user['email'] as String?)?.trim() ?? _emailController.text.trim();
+    final accountType = user['accountType'] as String?;
+    final division = (user['division'] as String?)?.trim() ?? '';
+    final idNumber = (user['idNumber'] as String?)?.trim() ?? '';
+    final verificationType = user['verificationType'] as String?;
+    final verificationCode = idNumber.isEmpty
+        ? ''
+        : (verificationType == 'ssm'
+            ? 'SSM Reg: $idNumber'
+            : 'MY-IC: $idNumber');
+
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Row(
+          children: [
+            const Icon(LucideIcons.checkCircle2, color: Colors.green, size: 20),
+            const SizedBox(width: 8),
+            Expanded(child: Text('Welcome back, ${name ?? email}!')),
+          ],
+        ),
+        backgroundColor: const Color(0xFF0F172A), // Slate-900
+        behavior: SnackBarBehavior.floating,
+      ),
+    );
+
+    Navigator.pushReplacement(
+      context,
+      MaterialPageRoute(
+        builder: (context) => FarmerScreen(
+          accountType: accountType,
+          userName: name,
+          userEmail: email,
+          userLoc: division.isEmpty ? null : '$division Division',
+          verificationCode: verificationCode.isEmpty ? null : verificationCode,
+        ),
+      ),
+    );
+  }
+
+  void _showErrorDialog(String message) {
+    showDialog(
+      context: context,
+      builder: (BuildContext context) {
+        return AlertDialog(
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+          title: Row(
+            children: const [
+              Icon(LucideIcons.alertCircle, color: Colors.red),
+              SizedBox(width: 8),
+              Text('Login Failed'),
+            ],
+          ),
+          content: Text(message),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(context).pop(),
+              child: const Text(
+                'Try Again',
+                style: TextStyle(
+                  color: Color(0xFF059669),
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+            ),
+          ],
+        );
+      },
+    );
   }
 
   @override
@@ -208,123 +228,6 @@ class _LoginScreenState extends State<LoginScreen> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        // Account Role Selector Segment (Personal vs Business)
-                        const Text(
-                          'LOGIN ROLE',
-                          style: TextStyle(
-                            fontSize: 11,
-                            fontWeight: FontWeight.bold,
-                            color: Colors.grey,
-                            letterSpacing: 1.1,
-                          ),
-                        ),
-                        const SizedBox(height: 6),
-                        Container(
-                          margin: const EdgeInsets.only(bottom: 16),
-                          padding: const EdgeInsets.all(3),
-                          decoration: BoxDecoration(
-                            color: const Color(0xFFF1F5F9),
-                            borderRadius: BorderRadius.circular(10),
-                            border: Border.all(color: const Color(0xFFE2E8F0)),
-                          ),
-                          child: Row(
-                            children: [
-                              Expanded(
-                                child: InkWell(
-                                  borderRadius: BorderRadius.circular(8),
-                                  onTap: () {
-                                    setState(() {
-                                      _selectedRole = 'personal';
-                                    });
-                                  },
-                                  child: AnimatedContainer(
-                                    duration: const Duration(milliseconds: 150),
-                                    padding: const EdgeInsets.symmetric(vertical: 8),
-                                    decoration: BoxDecoration(
-                                      color: _selectedRole == 'personal' ? Colors.white : Colors.transparent,
-                                      borderRadius: BorderRadius.circular(8),
-                                      boxShadow: _selectedRole == 'personal'
-                                          ? [
-                                              BoxShadow(
-                                                color: Colors.black.withOpacity(0.05),
-                                                blurRadius: 3,
-                                                offset: const Offset(0, 1),
-                                              )
-                                            ]
-                                          : [],
-                                    ),
-                                    child: Row(
-                                      mainAxisAlignment: MainAxisAlignment.center,
-                                      children: [
-                                        Icon(
-                                          LucideIcons.user,
-                                          size: 14,
-                                          color: _selectedRole == 'personal' ? const Color(0xFF059669) : const Color(0xFF64748B),
-                                        ),
-                                        const SizedBox(width: 6),
-                                        Text(
-                                          'Personal Role',
-                                          style: TextStyle(
-                                            fontSize: 12,
-                                            fontWeight: _selectedRole == 'personal' ? FontWeight.bold : FontWeight.w600,
-                                            color: _selectedRole == 'personal' ? const Color(0xFF059669) : const Color(0xFF64748B),
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                  ),
-                                ),
-                              ),
-                              Expanded(
-                                child: InkWell(
-                                  borderRadius: BorderRadius.circular(8),
-                                  onTap: () {
-                                    setState(() {
-                                      _selectedRole = 'business';
-                                    });
-                                  },
-                                  child: AnimatedContainer(
-                                    duration: const Duration(milliseconds: 150),
-                                    padding: const EdgeInsets.symmetric(vertical: 8),
-                                    decoration: BoxDecoration(
-                                      color: _selectedRole == 'business' ? Colors.white : Colors.transparent,
-                                      borderRadius: BorderRadius.circular(8),
-                                      boxShadow: _selectedRole == 'business'
-                                          ? [
-                                              BoxShadow(
-                                                color: Colors.black.withOpacity(0.05),
-                                                blurRadius: 3,
-                                                offset: const Offset(0, 1),
-                                              )
-                                            ]
-                                          : [],
-                                    ),
-                                    child: Row(
-                                      mainAxisAlignment: MainAxisAlignment.center,
-                                      children: [
-                                        Icon(
-                                          LucideIcons.building2,
-                                          size: 14,
-                                          color: _selectedRole == 'business' ? const Color(0xFF059669) : const Color(0xFF64748B),
-                                        ),
-                                        const SizedBox(width: 6),
-                                        Text(
-                                          'Business Role',
-                                          style: TextStyle(
-                                            fontSize: 12,
-                                            fontWeight: _selectedRole == 'business' ? FontWeight.bold : FontWeight.w600,
-                                            color: _selectedRole == 'business' ? const Color(0xFF059669) : const Color(0xFF64748B),
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-
                         const Text(
                           'EMAIL ADDRESS',
                           style: TextStyle(
