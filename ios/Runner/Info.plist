@@ -66,5 +66,7 @@
 		<string>UIInterfaceOrientationLandscapeLeft</string>
 		<string>UIInterfaceOrientationLandscapeRight</string>
 	</array>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>SwkHarvest needs access to your photo library so you can attach photos to your harvest listings and identity documents.</string>
 </dict>
 </plist>

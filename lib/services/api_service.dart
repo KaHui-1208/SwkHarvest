@@ -182,6 +182,159 @@ class ApiService {
           'Could not read the certificate (${response.statusCode})',
     );
   }
+
+  /// Posts a new harvest listing to the backend / MongoDB listings collection.
+  ///
+  /// Returns the decoded response body (`{ success, message, listing }`) on
+  /// success. Throws [ApiException] with a readable message otherwise.
+  static Future<Map<String, dynamic>> createListing(
+    Map<String, dynamic> payload,
+  ) async {
+    final http.Response response;
+    try {
+      response = await http
+          .post(
+            Uri.parse('$baseUrl/listings'),
+            headers: {'Content-Type': 'application/json'},
+            body: jsonEncode(payload),
+          )
+          .timeout(const Duration(seconds: 20));
+    } catch (e) {
+      throw ApiException('Could not reach the server. Is the backend running?');
+    }
+
+    Map<String, dynamic> body;
+    try {
+      body = jsonDecode(response.body) as Map<String, dynamic>;
+    } catch (_) {
+      body = {};
+    }
+
+    if (response.statusCode >= 200 && response.statusCode < 300) {
+      return body;
+    }
+
+    throw ApiException(
+      (body['message'] as String?) ??
+          'Failed to post listing (${response.statusCode})',
+    );
+  }
+
+  /// Fetches every harvest listing owned by [farmerEmail] from the backend.
+  ///
+  /// Returns the list of listings. Throws [ApiException] with a readable
+  /// message when the request fails.
+  static Future<List<Map<String, dynamic>>> getMyListings(
+    String farmerEmail,
+  ) async {
+    final http.Response response;
+    try {
+      response = await http
+          .get(
+            Uri.parse(
+              '$baseUrl/listings/mine?email=${Uri.encodeQueryComponent(farmerEmail)}',
+            ),
+          )
+          .timeout(const Duration(seconds: 20));
+    } catch (e) {
+      throw ApiException('Could not reach the server. Is the backend running?');
+    }
+
+    Map<String, dynamic> body;
+    try {
+      body = jsonDecode(response.body) as Map<String, dynamic>;
+    } catch (_) {
+      body = {};
+    }
+
+    if (response.statusCode >= 200 && response.statusCode < 300) {
+      final listings = body['listings'];
+      if (listings is List) {
+        return listings.whereType<Map<String, dynamic>>().toList();
+      }
+      return <Map<String, dynamic>>[];
+    }
+
+    throw ApiException(
+      (body['message'] as String?) ??
+          'Failed to load listings (${response.statusCode})',
+    );
+  }
+
+  /// Updates an existing harvest listing (name, price, stock, tags, photo, …).
+  ///
+  /// Returns the decoded response body (`{ success, message, listing }`) on
+  /// success. Throws [ApiException] with a readable message otherwise.
+  static Future<Map<String, dynamic>> updateListing(
+    String id,
+    Map<String, dynamic> payload,
+  ) async {
+    final http.Response response;
+    try {
+      response = await http
+          .put(
+            Uri.parse('$baseUrl/listings/$id'),
+            headers: {'Content-Type': 'application/json'},
+            body: jsonEncode(payload),
+          )
+          .timeout(const Duration(seconds: 20));
+    } catch (e) {
+      throw ApiException('Could not reach the server. Is the backend running?');
+    }
+
+    Map<String, dynamic> body;
+    try {
+      body = jsonDecode(response.body) as Map<String, dynamic>;
+    } catch (_) {
+      body = {};
+    }
+
+    if (response.statusCode >= 200 && response.statusCode < 300) {
+      return body;
+    }
+
+    throw ApiException(
+      (body['message'] as String?) ??
+          'Failed to update listing (${response.statusCode})',
+    );
+  }
+
+  /// Deletes a harvest listing owned by [farmerEmail].
+  ///
+  /// Throws [ApiException] with a readable message when the request fails.
+  static Future<void> deleteListing(
+    String id, {
+    required String farmerEmail,
+  }) async {
+    final http.Response response;
+    try {
+      response = await http
+          .delete(
+            Uri.parse(
+              '$baseUrl/listings/$id?email=${Uri.encodeQueryComponent(farmerEmail)}',
+            ),
+          )
+          .timeout(const Duration(seconds: 20));
+    } catch (e) {
+      throw ApiException('Could not reach the server. Is the backend running?');
+    }
+
+    if (response.statusCode >= 200 && response.statusCode < 300) {
+      return;
+    }
+
+    Map<String, dynamic> body;
+    try {
+      body = jsonDecode(response.body) as Map<String, dynamic>;
+    } catch (_) {
+      body = {};
+    }
+
+    throw ApiException(
+      (body['message'] as String?) ??
+          'Failed to delete listing (${response.statusCode})',
+    );
+  }
 }
 
 class ApiException implements Exception {

@@ -6,6 +6,7 @@ const cors = require('cors');
 const connectDatabase = require('./config/database');
 const testRoutes = require('./routes/testRoutes');
 const authRoutes = require('./routes/authRoutes');
+const listingRoutes = require('./routes/listingRoutes');
 
 const app = express();
 
@@ -17,6 +18,7 @@ connectDatabase();
 
 app.use('/api', testRoutes);
 app.use('/api/auth', authRoutes);
+app.use('/api/listings', listingRoutes);
 
 app.get('/', (req, res) => {
   res.json({
