@@ -1,0 +1,77 @@
+const mongoose = require('mongoose');
+
+const listingSchema = new mongoose.Schema(
+  {
+    name: {
+      type: String,
+      required: true,
+      trim: true,
+    },
+    price: {
+      type: Number,
+      required: true,
+      default: 0,
+    },
+    stock: {
+      type: Number,
+      required: true,
+      default: 0,
+    },
+    category: {
+      type: String,
+      trim: true,
+      default: '',
+    },
+    location: {
+      type: String,
+      trim: true,
+      default: '',
+    },
+    tags: {
+      type: [String],
+      default: [],
+    },
+    // Display photo for the listing, stored as a URL or base64 data URL.
+    imageUrl: {
+      type: String,
+      default: '',
+    },
+    isFree: {
+      type: Boolean,
+      default: false,
+    },
+    isLimitedTime: {
+      type: Boolean,
+      default: false,
+    },
+    durationValue: {
+      type: Number,
+      default: null,
+    },
+    durationUnit: {
+      type: String,
+      enum: ['Hours', 'Days'],
+      default: 'Hours',
+    },
+    rating: {
+      type: Number,
+      default: 5.0,
+    },
+    // Owner of the listing. No auth/session tokens exist yet, so the farmer
+    // is identified by the account fields already known to the app.
+    farmerName: {
+      type: String,
+      required: true,
+      trim: true,
+    },
+    farmerEmail: {
+      type: String,
+      required: true,
+      lowercase: true,
+      trim: true,
+    },
+  },
+  { timestamps: true }
+);
+
+module.exports = mongoose.model('Listing', listingSchema);

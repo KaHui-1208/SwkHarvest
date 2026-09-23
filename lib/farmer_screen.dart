@@ -1,8 +1,12 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 import 'chat_screen.dart';
 import 'login_screen.dart';
 import 'notification_screen.dart';
+import 'services/api_service.dart';
 
 class FarmerScreen extends StatefulWidget {
   final String? accountType; // 'personal' or 'business'
@@ -32,6 +36,11 @@ class _FarmerScreenState extends State<FarmerScreen> {
   int _farmerSubsectionIndex = 0; // 0: My Harvest Listings, 1: Browse Crops, 2: Sourcing Requests
   int _requestFilterIndex = 0; // 0: All Requests, 1: Buyer Demands, 2: My Sourcing Requests
   int _contractsSubTabNavIndex = 0; // 0: My Contracts (Sales), 1: My Orders (Farmer Purchases)
+
+  // Farmer's own harvest listings, loaded from the backend database — no mock data.
+  List<Map<String, dynamic>> _myListings = [];
+  bool _isLoadingMyListings = true;
+  String? _myListingsError;
 
   // Buyer search and filter parameters for Marketplace Browse Crops
   String _searchQuery = '';
@@ -262,6 +271,165 @@ class _FarmerScreenState extends State<FarmerScreen> {
       'date': '3 days ago'
     }
   ];
+
+  @override
+  void initState() {
+    super.initState();
+    _loadMyListings();
+  }
+
+  // Loads this farmer's harvest listings from the backend database.
+  Future<void> _loadMyListings() async {
+    final email = widget.userEmail;
+    if (email == null || email.isEmpty) {
+      setState(() => _isLoadingMyListings = false);
+      return;
+    }
+
+    setState(() {
+      _isLoadingMyListings = true;
+      _myListingsError = null;
+    });
+
+    try {
+      final listings = await ApiService.getMyListings(email);
+      if (!mounted) return;
+      setState(() {
+        _myListings = listings;
+        _isLoadingMyListings = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _myListingsError = e.toString();
+        _isLoadingMyListings = false;
+      });
+    }
+  }
+
+  final ImagePicker _picker = ImagePicker();
+
+  /// Opens the device's photo gallery, reads the picked image, and returns
+  /// it as a `data:` URL (base64) along with the original file name. Returns
+  /// null if the user cancelled the picker or the image was too large.
+  Future<({String dataUrl, String name})?> _pickListingImage() async {
+    try {
+      final XFile? picked = await _picker.pickImage(
+        source: ImageSource.gallery,
+        maxWidth: 1600,
+        imageQuality: 80,
+      );
+      if (picked == null) return null;
+
+      final bytes = await picked.readAsBytes();
+
+      // ~7MB raw cap keeps the base64 payload under the backend's 10MB limit
+      if (bytes.lengthInBytes > 7 * 1024 * 1024) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text('Image is too large. Please choose one under 7 MB.'),
+              backgroundColor: Colors.red,
+            ),
+          );
+        }
+        return null;
+      }
+
+      final mime = picked.mimeType ??
+          (picked.name.toLowerCase().endsWith('.png') ? 'image/png' : 'image/jpeg');
+
+      return (
+        dataUrl: 'data:$mime;base64,${base64Encode(bytes)}',
+        name: picked.name,
+      );
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Could not open the photo picker: $e'),
+            backgroundColor: Colors.red,
+          ),
+        );
+      }
+      return null;
+    }
+  }
+
+  /// Resolves a listing's stored image (an http(s) URL from the marketplace
+  /// mock data, or a `data:` base64 URL from a real device upload) into an
+  /// [ImageProvider], or null when there is no image to show.
+  ImageProvider? _listingImageProvider(String? value) {
+    if (value == null || value.isEmpty) return null;
+    if (value.startsWith('data:')) {
+      final comma = value.indexOf(',');
+      final base64Part = comma != -1 ? value.substring(comma + 1) : value;
+      try {
+        return MemoryImage(base64Decode(base64Part));
+      } catch (_) {
+        return null;
+      }
+    }
+    return NetworkImage(value);
+  }
+
+  /// Confirms with the farmer, then deletes a harvest listing from the
+  /// backend database and removes it from the on-screen list.
+  Future<void> _confirmDeleteListing(Map<String, dynamic> crop) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+        title: const Text('Delete Listing?', style: TextStyle(fontWeight: FontWeight.bold)),
+        content: Text('This will permanently remove "${crop['name']}" from your harvest listings.'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('Cancel', style: TextStyle(color: Color(0xFF64748B))),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('Delete', style: TextStyle(color: Colors.red, fontWeight: FontWeight.bold)),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+
+    final id = crop['id']?.toString();
+    final email = widget.userEmail;
+    if (id == null || email == null || email.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Could not identify this listing. Please refresh and try again.'),
+          backgroundColor: Colors.red,
+        ),
+      );
+      return;
+    }
+
+    try {
+      await ApiService.deleteListing(id, farmerEmail: email);
+      if (!mounted) return;
+      setState(() {
+        _myListings.removeWhere((c) => c['id'] == crop['id']);
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('"${crop['name']}" listing deleted.'),
+          backgroundColor: Colors.red,
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(e is ApiException ? e.message : 'Failed to delete listing. Please try again.'),
+          backgroundColor: Colors.red,
+        ),
+      );
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -1405,7 +1573,29 @@ class _FarmerScreenState extends State<FarmerScreen> {
           ],
         ),
         const SizedBox(height: 12),
-        ..._cropListings.where((c) => c['farmer'].contains('My Farm') || c['farmer'].contains('Ethan')).map((myCrop) {
+        if (_isLoadingMyListings)
+          const Padding(
+            padding: EdgeInsets.symmetric(vertical: 24),
+            child: Center(child: CircularProgressIndicator(color: Color(0xFF059669))),
+          )
+        else if (_myListingsError != null)
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 16),
+            child: Text(
+              'Could not load your listings: $_myListingsError',
+              style: const TextStyle(color: Colors.red, fontSize: 12),
+            ),
+          )
+        else if (_myListings.isEmpty)
+          const Padding(
+            padding: EdgeInsets.symmetric(vertical: 16),
+            child: Text(
+              'No harvest listings yet. Tap "New Listing" to post your first produce.',
+              style: TextStyle(color: Colors.grey, fontSize: 12),
+            ),
+          )
+        else
+          ..._myListings.map((myCrop) {
           return Container(
             margin: const EdgeInsets.only(bottom: 12),
             padding: const EdgeInsets.all(16),
@@ -1419,22 +1609,25 @@ class _FarmerScreenState extends State<FarmerScreen> {
               children: [
                 Row(
                   children: [
-                    Container(
-                      width: 50,
-                      height: 50,
-                      margin: const EdgeInsets.only(right: 12),
-                      decoration: BoxDecoration(
-                        borderRadius: BorderRadius.circular(8),
-                        color: const Color(0xFFECFDF5),
-                        image: myCrop['imageUrl'] != null
-                            ? DecorationImage(
-                                image: NetworkImage(myCrop['imageUrl']),
-                                fit: BoxFit.cover,
-                              )
-                            : null,
-                      ),
-                      child: myCrop['imageUrl'] == null ? const Icon(LucideIcons.leaf, color: Color(0xFF059669)) : null,
-                    ),
+                    Builder(builder: (context) {
+                      final thumb = _listingImageProvider(myCrop['imageUrl'] as String?);
+                      return Container(
+                        width: 50,
+                        height: 50,
+                        margin: const EdgeInsets.only(right: 12),
+                        decoration: BoxDecoration(
+                          borderRadius: BorderRadius.circular(8),
+                          color: const Color(0xFFECFDF5),
+                          image: thumb != null
+                              ? DecorationImage(
+                                  image: thumb,
+                                  fit: BoxFit.cover,
+                                )
+                              : null,
+                        ),
+                        child: thumb == null ? const Icon(LucideIcons.leaf, color: Color(0xFF059669)) : null,
+                      );
+                    }),
                     Expanded(
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
@@ -1529,17 +1722,7 @@ class _FarmerScreenState extends State<FarmerScreen> {
                     const SizedBox(width: 8),
                     Expanded(
                       child: OutlinedButton.icon(
-                        onPressed: () {
-                          setState(() {
-                            _cropListings.removeWhere((c) => c['id'] == myCrop['id']);
-                          });
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            SnackBar(
-                              content: Text('"${myCrop['name']}" listing deleted.'),
-                              backgroundColor: Colors.red,
-                            ),
-                          );
-                        },
+                        onPressed: () => _confirmDeleteListing(myCrop),
                         icon: const Icon(LucideIcons.trash2, size: 14, color: Colors.red),
                         label: const Text('Delete', style: TextStyle(fontSize: 11, color: Colors.red, fontWeight: FontWeight.bold)),
                         style: OutlinedButton.styleFrom(
@@ -2509,6 +2692,8 @@ class _FarmerScreenState extends State<FarmerScreen> {
     
     String selectedImageUrl = crop['imageUrl'] ?? '';
     bool isCustomImageUploaded = selectedImageUrl.isNotEmpty;
+    String pickedFileName = '';
+    bool isSubmitting = false;
 
     showModalBottomSheet(
       context: context,
@@ -2736,17 +2921,14 @@ class _FarmerScreenState extends State<FarmerScreen> {
                     ),
                     const SizedBox(height: 8),
                     InkWell(
-                      onTap: () {
+                      onTap: () async {
+                        final img = await _pickListingImage();
+                        if (img == null) return;
                         setStateState(() {
                           isCustomImageUploaded = true;
-                          selectedImageUrl = 'https://images.unsplash.com/photo-1596547609652-9cf5d8d76921?auto=format&fit=crop&w=400&q=80';
+                          selectedImageUrl = img.dataUrl;
+                          pickedFileName = img.name;
                         });
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          const SnackBar(
-                            content: Text('📷 Image uploaded successfully from phone gallery! (Simulated)'),
-                            backgroundColor: Color(0xFF059669),
-                          ),
-                        );
                       },
                       child: Container(
                         height: isCustomImageUploaded ? 140 : null,
@@ -2756,7 +2938,7 @@ class _FarmerScreenState extends State<FarmerScreen> {
                           borderRadius: BorderRadius.circular(12),
                           border: Border.all(color: const Color(0xFFCBD5E1), style: BorderStyle.solid),
                           image: isCustomImageUploaded && selectedImageUrl.isNotEmpty
-                              ? DecorationImage(image: NetworkImage(selectedImageUrl), fit: BoxFit.cover)
+                              ? DecorationImage(image: _listingImageProvider(selectedImageUrl)!, fit: BoxFit.cover)
                               : null,
                         ),
                         child: isCustomImageUploaded
@@ -2768,9 +2950,9 @@ class _FarmerScreenState extends State<FarmerScreen> {
                                     color: const Color(0xFF059669),
                                     borderRadius: BorderRadius.circular(6),
                                   ),
-                                  child: const Text(
-                                    '✓ custom_crop_photo.jpg selected!',
-                                    style: TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.bold),
+                                  child: Text(
+                                    pickedFileName.isNotEmpty ? '✓ $pickedFileName selected!' : '✓ Current photo',
+                                    style: const TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.bold),
                                   ),
                                 ),
                               )
@@ -2788,7 +2970,7 @@ class _FarmerScreenState extends State<FarmerScreen> {
                                     ),
                                   ),
                                   const Text(
-                                    'Tap to mock files-picker dialog',
+                                    'Tap to choose a photo from your device',
                                     style: TextStyle(fontSize: 9, color: Colors.grey),
                                   ),
                                 ],
@@ -2803,7 +2985,9 @@ class _FarmerScreenState extends State<FarmerScreen> {
                         padding: const EdgeInsets.symmetric(vertical: 14),
                         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
                       ),
-                      onPressed: () {
+                      onPressed: isSubmitting
+                          ? null
+                          : () async {
                         if (nameController.text.trim().isEmpty) return;
                         final double price = isFree ? 0.0 : (double.tryParse(priceController.text) ?? crop['price']);
                         final int stock = int.tryParse(stockController.text) ?? crop['stock'];
@@ -2812,26 +2996,34 @@ class _FarmerScreenState extends State<FarmerScreen> {
                             .split(' ')
                             .where((t) => t.trim().isNotEmpty)
                             .toList();
+                        final String imageUrl = selectedImageUrl.isNotEmpty
+                            ? selectedImageUrl
+                            : (crop['imageUrl'] ?? '');
+                        final String listingId = crop['id'].toString();
 
-                        setState(() {
-                          final idx = _cropListings.indexWhere((c) => c['id'] == crop['id']);
-                          if (idx != -1) {
-                            _cropListings[idx] = {
-                              'id': crop['id'],
-                              'name': nameController.text,
-                              'farmer': crop['farmer'],
-                              'location': crop['location'] ?? 'Kuching Division',
-                              'price': price,
-                              'stock': stock,
-                              'rating': crop['rating'] ?? 5.0,
-                              'tags': tags,
-                              'imageUrl': selectedImageUrl.isNotEmpty ? selectedImageUrl : crop['imageUrl'],
-                              'isFree': isFree,
-                              'isLimitedTime': isLimitedTime,
-                              'durationValue': durVal,
-                              'durationUnit': durationUnit,
-                            };
+                        setStateState(() => isSubmitting = true);
+                        try {
+                          final response = await ApiService.updateListing(listingId, {
+                            'name': nameController.text.trim(),
+                            'price': price,
+                            'stock': stock,
+                            'tags': tags,
+                            'imageUrl': imageUrl,
+                            'isFree': isFree,
+                            'isLimitedTime': isLimitedTime,
+                            'durationValue': durVal,
+                            'durationUnit': durationUnit,
+                            'farmerEmail': widget.userEmail ?? '',
+                          });
 
+                          final listing = (response['listing'] as Map?)?.cast<String, dynamic>() ?? {};
+
+                          if (!mounted) return;
+                          setState(() {
+                            final idx = _myListings.indexWhere((c) => c['id'] == crop['id']);
+                            if (idx != -1) {
+                              _myListings[idx] = listing;
+                            }
                             _notifications.insert(0, {
                               'id': 'fn-edit-${DateTime.now().millisecondsSinceEpoch}',
                               'title': 'Listing Updated',
@@ -2840,17 +3032,32 @@ class _FarmerScreenState extends State<FarmerScreen> {
                               'isRead': false,
                               'type': 'success'
                             });
-                          }
-                        });
-                        Navigator.pop(bc);
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          SnackBar(
-                            content: Text('"${nameController.text}" updated successfully!'),
-                            backgroundColor: const Color(0xFF059669),
-                          ),
-                        );
+                          });
+                          Navigator.pop(bc);
+                          ScaffoldMessenger.of(this.context).showSnackBar(
+                            SnackBar(
+                              content: Text('"${nameController.text}" updated successfully!'),
+                              backgroundColor: const Color(0xFF059669),
+                            ),
+                          );
+                        } catch (e) {
+                          if (!mounted) return;
+                          setStateState(() => isSubmitting = false);
+                          ScaffoldMessenger.of(this.context).showSnackBar(
+                            SnackBar(
+                              content: Text(e is ApiException ? e.message : 'Failed to update listing. Please try again.'),
+                              backgroundColor: Colors.red,
+                            ),
+                          );
+                        }
                       },
-                      child: const Text('Save Changes', style: TextStyle(fontWeight: FontWeight.bold)),
+                      child: isSubmitting
+                          ? const SizedBox(
+                              height: 18,
+                              width: 18,
+                              child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                            )
+                          : const Text('Save Changes', style: TextStyle(fontWeight: FontWeight.bold)),
                     ),
                     const SizedBox(height: 20),
                   ],
@@ -2875,6 +3082,8 @@ class _FarmerScreenState extends State<FarmerScreen> {
     String durationUnit = 'Hours';
     String selectedImageUrl = '';
     bool isCustomImageUploaded = false;
+    String pickedFileName = '';
+    bool isSubmitting = false;
 
     showModalBottomSheet(
       context: context,
@@ -3106,17 +3315,14 @@ class _FarmerScreenState extends State<FarmerScreen> {
                     ),
                     const SizedBox(height: 8),
                     InkWell(
-                      onTap: () {
+                      onTap: () async {
+                        final img = await _pickListingImage();
+                        if (img == null) return;
                         setStateState(() {
                           isCustomImageUploaded = true;
-                          selectedImageUrl = 'https://images.unsplash.com/photo-1596547609652-9cf5d8d76921?auto=format&fit=crop&w=400&q=80';
+                          selectedImageUrl = img.dataUrl;
+                          pickedFileName = img.name;
                         });
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          const SnackBar(
-                            content: Text('📷 Image uploaded successfully from phone gallery! (Simulated)'),
-                            backgroundColor: Color(0xFF059669),
-                          ),
-                        );
                       },
                       child: Container(
                         height: isCustomImageUploaded ? 140 : null,
@@ -3126,7 +3332,7 @@ class _FarmerScreenState extends State<FarmerScreen> {
                           borderRadius: BorderRadius.circular(12),
                           border: Border.all(color: const Color(0xFFCBD5E1), style: BorderStyle.solid),
                           image: isCustomImageUploaded && selectedImageUrl.isNotEmpty
-                              ? DecorationImage(image: NetworkImage(selectedImageUrl), fit: BoxFit.cover)
+                              ? DecorationImage(image: _listingImageProvider(selectedImageUrl)!, fit: BoxFit.cover)
                               : null,
                         ),
                         child: isCustomImageUploaded
@@ -3138,9 +3344,9 @@ class _FarmerScreenState extends State<FarmerScreen> {
                                     color: const Color(0xFF059669),
                                     borderRadius: BorderRadius.circular(6),
                                   ),
-                                  child: const Text(
-                                    '✓ custom_crop_photo.jpg selected!',
-                                    style: TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.bold),
+                                  child: Text(
+                                    '✓ $pickedFileName selected!',
+                                    style: const TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.bold),
                                   ),
                                 ),
                               )
@@ -3158,7 +3364,7 @@ class _FarmerScreenState extends State<FarmerScreen> {
                                     ),
                                   ),
                                   const Text(
-                                    'Tap to mock files-picker dialog',
+                                    'Tap to choose a photo from your device',
                                     style: TextStyle(fontSize: 9, color: Colors.grey),
                                   ),
                                 ],
@@ -3173,7 +3379,9 @@ class _FarmerScreenState extends State<FarmerScreen> {
                         padding: const EdgeInsets.symmetric(vertical: 14),
                         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
                       ),
-                      onPressed: () {
+                      onPressed: isSubmitting
+                          ? null
+                          : () async {
                         if (nameController.text.trim().isEmpty) return;
                         final double price = isFree ? 0.0 : (double.tryParse(priceController.text) ?? 10.0);
                         final int stock = int.tryParse(stockController.text) ?? 200;
@@ -3182,43 +3390,79 @@ class _FarmerScreenState extends State<FarmerScreen> {
                             .split(' ')
                             .where((t) => t.trim().isNotEmpty)
                             .toList();
+                        final String imageUrl = selectedImageUrl.isNotEmpty
+                            ? selectedImageUrl
+                            : 'https://images.unsplash.com/photo-1596547609652-9cf5d8d76921?auto=format&fit=crop&w=400&q=80';
+                        final String farmerEmail = widget.userEmail ?? '';
+                        final String farmerName = widget.userName ?? 'My Farm (You)';
 
-                        setState(() {
-                          _cropListings.insert(0, {
-                            'id': 'l-${_cropListings.length + 1}',
-                            'name': nameController.text,
-                            'farmer': 'My Farm (You)',
-                            'location': 'Kuching Division',
+                        if (farmerEmail.isEmpty) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(
+                              content: Text('Could not identify your account. Please log in again.'),
+                              backgroundColor: Colors.red,
+                            ),
+                          );
+                          return;
+                        }
+
+                        setStateState(() => isSubmitting = true);
+                        try {
+                          final response = await ApiService.createListing({
+                            'name': nameController.text.trim(),
                             'price': price,
                             'stock': stock,
-                            'rating': 5.0,
                             'tags': tags,
-                            'imageUrl': selectedImageUrl.isNotEmpty
-                                ? selectedImageUrl
-                                : 'https://images.unsplash.com/photo-1596547609652-9cf5d8d76921?auto=format&fit=crop&w=400&q=80',
+                            'imageUrl': imageUrl,
                             'isFree': isFree,
                             'isLimitedTime': isLimitedTime,
                             'durationValue': durVal,
                             'durationUnit': durationUnit,
+                            'farmerName': farmerName,
+                            'farmerEmail': farmerEmail,
                           });
-                          _notifications.insert(0, {
-                            'id': 'fn-add-${DateTime.now().millisecondsSinceEpoch}',
-                            'title': 'Listing Registered',
-                             'message': 'Successfully listed ${nameController.text} (${isFree ? "FREE" : "RM " + price.toStringAsFixed(2) + "/kg"}${isLimitedTime ? ", $durVal $durationUnit deal" : ""}).',
-                            'time': 'Just now',
-                            'isRead': false,
-                            'type': 'success'
+
+                          final listing = (response['listing'] as Map?)?.cast<String, dynamic>() ?? {};
+                          final dealSuffix = isLimitedTime ? ', $durVal $durationUnit deal' : '';
+                          final priceLabel = isFree ? 'FREE' : 'RM ${price.toStringAsFixed(2)}/kg';
+
+                          if (!mounted) return;
+                          setState(() {
+                            _myListings.insert(0, listing);
+                            _notifications.insert(0, {
+                              'id': 'fn-add-${DateTime.now().millisecondsSinceEpoch}',
+                              'title': 'Listing Registered',
+                              'message': 'Successfully listed ${nameController.text} ($priceLabel$dealSuffix).',
+                              'time': 'Just now',
+                              'isRead': false,
+                              'type': 'success'
+                            });
                           });
-                        });
-                        Navigator.pop(bc);
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          SnackBar(
-                            content: Text('${nameController.text} posted successfully!'),
-                            backgroundColor: const Color(0xFF059669),
-                          ),
-                        );
+                          Navigator.pop(bc);
+                          ScaffoldMessenger.of(this.context).showSnackBar(
+                            SnackBar(
+                              content: Text('${nameController.text} posted successfully!'),
+                              backgroundColor: const Color(0xFF059669),
+                            ),
+                          );
+                        } catch (e) {
+                          if (!mounted) return;
+                          setStateState(() => isSubmitting = false);
+                          ScaffoldMessenger.of(this.context).showSnackBar(
+                            SnackBar(
+                              content: Text(e is ApiException ? e.message : 'Failed to post listing. Please try again.'),
+                              backgroundColor: Colors.red,
+                            ),
+                          );
+                        }
                       },
-                      child: const Text('Post New Produce', style: TextStyle(fontWeight: FontWeight.bold)),
+                      child: isSubmitting
+                          ? const SizedBox(
+                              height: 18,
+                              width: 18,
+                              child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                            )
+                          : const Text('Post New Produce', style: TextStyle(fontWeight: FontWeight.bold)),
                     ),
                     const SizedBox(height: 20),
                   ],
