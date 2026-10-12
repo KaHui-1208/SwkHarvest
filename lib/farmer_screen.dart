@@ -1100,7 +1100,108 @@ class _FarmerScreenState extends State<FarmerScreen> {
     );
   }
 
+  // Whether a listing offers buyer self-pickup / seller delivery. Listings
+  // saved before these options existed count as self-pickup only.
+  bool _offersSelfPickup(Map<String, dynamic> crop) => crop['offersSelfPickup'] != false;
+  bool _offersDelivery(Map<String, dynamic> crop) => crop['offersDelivery'] == true;
+
+  // Small badges showing how the buyer can receive the produce.
+  Widget _buildFulfillmentChips(Map<String, dynamic> crop) {
+    Widget chip(IconData icon, String label) => Container(
+          margin: const EdgeInsets.only(right: 6),
+          padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+          decoration: BoxDecoration(
+            color: const Color(0xFFEFF6FF),
+            borderRadius: BorderRadius.circular(6),
+            border: Border.all(color: const Color(0xFFBFDBFE)),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(icon, size: 11, color: const Color(0xFF1D4ED8)),
+              const SizedBox(width: 4),
+              Text(label, style: const TextStyle(fontSize: 9.5, fontWeight: FontWeight.bold, color: Color(0xFF1E40AF))),
+            ],
+          ),
+        );
+
+    return Wrap(
+      runSpacing: 4,
+      children: [
+        if (_offersSelfPickup(crop)) chip(LucideIcons.store, 'Self-pickup'),
+        if (_offersDelivery(crop)) chip(LucideIcons.truck, 'Seller delivers'),
+      ],
+    );
+  }
+
+  // Checkbox pair used by the add / edit listing forms.
+  Widget _buildFulfillmentSelector({
+    required bool selfPickup,
+    required bool delivery,
+    required void Function(bool selfPickup, bool delivery) onChanged,
+  }) {
+    final noneSelected = !selfPickup && !delivery;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
+      decoration: BoxDecoration(
+        color: const Color(0xFFF8FAFC),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: noneSelected ? Colors.red : const Color(0xFFE2E8F0)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Padding(
+            padding: EdgeInsets.fromLTRB(12, 4, 12, 0),
+            child: Text(
+              'How can buyers receive this produce?',
+              style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12, color: Color(0xFF334155)),
+            ),
+          ),
+          CheckboxListTile(
+            dense: true,
+            contentPadding: const EdgeInsets.symmetric(horizontal: 4),
+            controlAffinity: ListTileControlAffinity.leading,
+            activeColor: const Color(0xFF059669),
+            value: selfPickup,
+            onChanged: (v) => onChanged(v ?? false, delivery),
+            title: const Text('Self-pickup', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
+            subtitle: const Text('Buyer collects from your farm', style: TextStyle(fontSize: 10)),
+            secondary: const Icon(LucideIcons.store, size: 18, color: Color(0xFF64748B)),
+          ),
+          CheckboxListTile(
+            dense: true,
+            contentPadding: const EdgeInsets.symmetric(horizontal: 4),
+            controlAffinity: ListTileControlAffinity.leading,
+            activeColor: const Color(0xFF059669),
+            value: delivery,
+            onChanged: (v) => onChanged(selfPickup, v ?? false),
+            title: const Text('Delivery by seller', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
+            subtitle: const Text('You deliver to the buyer', style: TextStyle(fontSize: 10)),
+            secondary: const Icon(LucideIcons.truck, size: 18, color: Color(0xFF64748B)),
+          ),
+          if (noneSelected)
+            const Padding(
+              padding: EdgeInsets.fromLTRB(12, 0, 12, 6),
+              child: Text(
+                'Select at least one option.',
+                style: TextStyle(fontSize: 10, color: Colors.red, fontWeight: FontWeight.w600),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  // True when the listing was posted by the logged-in farmer.
+  bool _isOwnListing(Map<String, dynamic> crop) {
+    final me = (widget.userEmail ?? '').toLowerCase().trim();
+    final owner = (crop['farmerEmail'] ?? '').toString().toLowerCase().trim();
+    return me.isNotEmpty && owner == me;
+  }
+
   Widget _buildMarketplaceCropCard(Map<String, dynamic> crop) {
+    final isOwn = _isOwnListing(crop);
     return Container(
       margin: const EdgeInsets.only(bottom: 12),
       decoration: BoxDecoration(
@@ -1151,6 +1252,20 @@ class _FarmerScreenState extends State<FarmerScreen> {
                               style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13.5, color: Color(0xFF0F172A)),
                             ),
                           ),
+                          if (isOwn)
+                            Container(
+                              margin: const EdgeInsets.only(left: 4),
+                              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                              decoration: BoxDecoration(
+                                color: const Color(0xFFDBEAFE),
+                                borderRadius: BorderRadius.circular(4),
+                                border: Border.all(color: const Color(0xFF93C5FD)),
+                              ),
+                              child: const Text(
+                                'YOUR POST',
+                                style: TextStyle(color: Color(0xFF1D4ED8), fontSize: 9, fontWeight: FontWeight.bold),
+                              ),
+                            ),
                           if (crop['tags'] != null && crop['tags'] is List)
                             ...((crop['tags'] as List).take(2).map((tag) => Container(
                               margin: const EdgeInsets.only(left: 4),
@@ -1168,7 +1283,10 @@ class _FarmerScreenState extends State<FarmerScreen> {
                         children: [
                           const Icon(LucideIcons.user, size: 12, color: Colors.grey),
                           const SizedBox(width: 4),
-                          Text(crop['farmer'], style: const TextStyle(color: Colors.grey, fontSize: 11)),
+                          Text(
+                            isOwn ? '${crop['farmer'] ?? 'Farmer'} (You)' : (crop['farmer'] ?? 'Farmer'),
+                            style: const TextStyle(color: Colors.grey, fontSize: 11),
+                          ),
                           const SizedBox(width: 6),
                           InkWell(
                             onTap: () {
@@ -1252,6 +1370,8 @@ class _FarmerScreenState extends State<FarmerScreen> {
                           Text('• ${crop['stock']}kg in reserve', style: const TextStyle(color: Colors.grey, fontSize: 11)),
                         ],
                       ),
+                      const SizedBox(height: 6),
+                      _buildFulfillmentChips(crop),
                       if (crop['isLimitedTime'] == true) ...[
                         const SizedBox(height: 6),
                         Container(
@@ -1281,6 +1401,31 @@ class _FarmerScreenState extends State<FarmerScreen> {
             ),
           ),
           const Divider(height: 1, color: Color(0xFFE2E8F0)),
+          // Own posts are view-only: no ordering from or messaging yourself.
+          if (isOwn)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 8, 8, 8),
+              child: Row(
+                children: [
+                  const Icon(LucideIcons.eye, size: 14, color: Color(0xFF64748B)),
+                  const SizedBox(width: 6),
+                  const Expanded(
+                    child: Text(
+                      'This is your listing — view only',
+                      style: TextStyle(fontSize: 11, color: Color(0xFF64748B), fontWeight: FontWeight.w600),
+                    ),
+                  ),
+                  TextButton(
+                    onPressed: () => setState(() => _farmerSubsectionIndex = 0),
+                    child: const Text(
+                      'Manage in My Listings',
+                      style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Color(0xFF059669)),
+                    ),
+                  ),
+                ],
+              ),
+            )
+          else
           Padding(
             padding: const EdgeInsets.all(12.0),
             child: Row(
@@ -1657,6 +1802,8 @@ class _FarmerScreenState extends State<FarmerScreen> {
                           ),
                           const SizedBox(height: 6),
                           Text('Stock remaining: ${myCrop['stock']} kg (Drying / Storage silos)', style: const TextStyle(color: Colors.grey, fontSize: 11)),
+                          const SizedBox(height: 6),
+                          _buildFulfillmentChips(myCrop),
                            if (myCrop['isLimitedTime'] == true) ...[
                             const SizedBox(height: 4),
                             Container(
@@ -2682,6 +2829,8 @@ class _FarmerScreenState extends State<FarmerScreen> {
     bool isLimitedTime = crop['isLimitedTime'] == true;
     final durationController = TextEditingController(text: (crop['durationValue'] ?? 24).toString());
     String durationUnit = crop['durationUnit'] ?? 'Hours';
+    bool offersSelfPickup = _offersSelfPickup(crop);
+    bool offersDelivery = _offersDelivery(crop);
     const categoryOptions = ['Grains', 'Spices', 'Vegetables', 'Fruits', 'Other'];
     String selectedCategory = categoryOptions.contains(crop['category']) ? crop['category'] : 'Vegetables';
 
@@ -2922,6 +3071,15 @@ class _FarmerScreenState extends State<FarmerScreen> {
                       ),
                     ),
                     const SizedBox(height: 16),
+                    _buildFulfillmentSelector(
+                      selfPickup: offersSelfPickup,
+                      delivery: offersDelivery,
+                      onChanged: (pickup, delivery) => setStateState(() {
+                        offersSelfPickup = pickup;
+                        offersDelivery = delivery;
+                      }),
+                    ),
+                    const SizedBox(height: 16),
                     TextField(
                       controller: tagsController,
                       decoration: const InputDecoration(
@@ -3005,6 +3163,15 @@ class _FarmerScreenState extends State<FarmerScreen> {
                           ? null
                           : () async {
                         if (nameController.text.trim().isEmpty) return;
+                        if (!offersSelfPickup && !offersDelivery) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(
+                              content: Text('Choose at least one option: self-pickup or delivery.'),
+                              backgroundColor: Colors.red,
+                            ),
+                          );
+                          return;
+                        }
                         final double price = isFree ? 0.0 : (double.tryParse(priceController.text) ?? crop['price']);
                         final int stock = int.tryParse(stockController.text) ?? crop['stock'];
                         final int durVal = int.tryParse(durationController.text) ?? 24;
@@ -3030,6 +3197,8 @@ class _FarmerScreenState extends State<FarmerScreen> {
                             'isLimitedTime': isLimitedTime,
                             'durationValue': durVal,
                             'durationUnit': durationUnit,
+                            'offersSelfPickup': offersSelfPickup,
+                            'offersDelivery': offersDelivery,
                             'farmerEmail': widget.userEmail ?? '',
                           });
 
@@ -3098,6 +3267,8 @@ class _FarmerScreenState extends State<FarmerScreen> {
     bool isFree = false;
     bool isLimitedTime = false;
     String durationUnit = 'Hours';
+    bool offersSelfPickup = true;
+    bool offersDelivery = false;
     String selectedCategory = 'Vegetables';
     String selectedImageUrl = '';
     bool isCustomImageUploaded = false;
@@ -3333,6 +3504,15 @@ class _FarmerScreenState extends State<FarmerScreen> {
                       ),
                     ),
                     const SizedBox(height: 16),
+                    _buildFulfillmentSelector(
+                      selfPickup: offersSelfPickup,
+                      delivery: offersDelivery,
+                      onChanged: (pickup, delivery) => setStateState(() {
+                        offersSelfPickup = pickup;
+                        offersDelivery = delivery;
+                      }),
+                    ),
+                    const SizedBox(height: 16),
                     TextField(
                       controller: tagsController,
                       decoration: const InputDecoration(
@@ -3417,6 +3597,15 @@ class _FarmerScreenState extends State<FarmerScreen> {
                           ? null
                           : () async {
                         if (nameController.text.trim().isEmpty) return;
+                        if (!offersSelfPickup && !offersDelivery) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(
+                              content: Text('Choose at least one option: self-pickup or delivery.'),
+                              backgroundColor: Colors.red,
+                            ),
+                          );
+                          return;
+                        }
                         final double price = isFree ? 0.0 : (double.tryParse(priceController.text) ?? 10.0);
                         final int stock = int.tryParse(stockController.text) ?? 200;
                         final int durVal = int.tryParse(durationController.text) ?? 24;
@@ -3453,6 +3642,8 @@ class _FarmerScreenState extends State<FarmerScreen> {
                             'isLimitedTime': isLimitedTime,
                             'durationValue': durVal,
                             'durationUnit': durationUnit,
+                            'offersSelfPickup': offersSelfPickup,
+                            'offersDelivery': offersDelivery,
                             'farmerName': farmerName,
                             'farmerEmail': farmerEmail,
                           });

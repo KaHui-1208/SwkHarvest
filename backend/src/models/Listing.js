@@ -53,6 +53,15 @@ const listingSchema = new mongoose.Schema(
       enum: ['Hours', 'Days'],
       default: 'Hours',
     },
+    // How the buyer can receive the produce — at least one must be offered.
+    offersSelfPickup: {
+      type: Boolean,
+      default: true,
+    },
+    offersDelivery: {
+      type: Boolean,
+      default: false,
+    },
     // Null until the listing has received a real review/rating — new
     // listings should never appear pre-rated.
     rating: {
