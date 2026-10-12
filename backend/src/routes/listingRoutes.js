@@ -24,6 +24,25 @@ const publicListing = (listing) => ({
   createdAt: listing.createdAt,
 });
 
+// GET /api/listings
+// Returns every published listing across all farmers, newest first, for the
+// marketplace / Browse Crops view (a farmer's own posts are included).
+router.get('/', async (req, res) => {
+  try {
+    const listings = await Listing.find({}).sort({ createdAt: -1 });
+
+    return res.json({
+      success: true,
+      listings: listings.map(publicListing),
+    });
+  } catch (error) {
+    console.error('Fetch marketplace listings failed:', error.message);
+    return res
+      .status(500)
+      .json({ success: false, message: 'Failed to load marketplace listings, please try again' });
+  }
+});
+
 // POST /api/listings
 // Creates a new harvest listing for a farmer.
 router.post('/', async (req, res) => {
