@@ -43,6 +43,12 @@ class _FarmerScreenState extends State<FarmerScreen> {
   bool _isLoadingMyListings = true;
   String? _myListingsError;
 
+  // Every farmer's published listings (Browse Crops marketplace), loaded from
+  // the backend database — includes the current farmer's own posts too.
+  List<Map<String, dynamic>> _marketplaceListings = [];
+  bool _isLoadingMarketplace = true;
+  String? _marketplaceError;
+
   // Buyer search and filter parameters for Marketplace Browse Crops
   String _searchQuery = '';
   String _selectedCategory = 'All';
@@ -125,82 +131,6 @@ class _FarmerScreenState extends State<FarmerScreen> {
       'time': '2 days ago',
       'isRead': true,
       'type': 'success'
-    }
-  ];
-
-  // Mock database mirroring the web platform with display images
-  final List<Map<String, dynamic>> _cropListings = [
-    {
-      'id': 'l-1',
-      'name': 'Bario Highland Red Rice',
-      'farmer': 'Ethan',
-      'location': 'Bario / Limbang Division',
-      'category': 'Grains',
-      'price': 18.5,
-      'stock': 450,
-      'rating': 4.9,
-      'tags': ['#organicharvest', '#heritage', '#bario'],
-      'imageUrl': 'https://images.unsplash.com/photo-1586201375761-83865001e31c?auto=format&fit=crop&w=400&q=80',
-    },
-    {
-      'id': 'l-2',
-      'name': 'Genting Highlands Premium Pepper',
-      'farmer': 'Douglas Panyau',
-      'location': 'Serian Division',
-      'category': 'Spices',
-      'price': 34.0,
-      'stock': 120,
-      'rating': 4.8,
-      'tags': ['#premium', '#blackpepper', '#handpicked'],
-      'imageUrl': 'https://images.unsplash.com/photo-1615485290382-441e4d049cb5?auto=format&fit=crop&w=400&q=80',
-    },
-    {
-      'id': 'l-3',
-      'name': 'Limbang Sweet Potatoes',
-      'farmer': 'Ethan',
-      'location': 'Limbang Division',
-      'category': 'Vegetables',
-      'price': 6.20,
-      'stock': 900,
-      'rating': 4.6,
-      'tags': ['#localgrow', '#sweetpotato'],
-      'imageUrl': 'https://images.unsplash.com/photo-1596003903067-bf5762a5c08e?auto=format&fit=crop&w=400&q=80',
-    },
-    {
-      'id': 'l-4',
-      'name': 'Bintulu Golden Sweet Corn',
-      'farmer': 'Chong Wei Min',
-      'location': 'Bintulu Division',
-      'category': 'Vegetables',
-      'price': 4.50,
-      'stock': 600,
-      'rating': 4.2,
-      'tags': ['#sweetcorn', '#fresh', '#bintulu'],
-      'imageUrl': 'https://images.unsplash.com/photo-1551754655-cd27e38d2076?auto=format&fit=crop&w=400&q=80',
-    },
-    {
-      'id': 'l-5',
-      'name': 'Samarahan Local Tapioca Roots',
-      'farmer': 'Ahmad Razak',
-      'location': 'Samarahan Division',
-      'category': 'Vegetables',
-      'price': 3.20,
-      'stock': 1200,
-      'rating': 3.8,
-      'tags': ['#tapioca', '#local', '#bulk'],
-      'imageUrl': 'https://images.unsplash.com/photo-1590005354167-6da97870c757?auto=format&fit=crop&w=400&q=80',
-    },
-    {
-      'id': 'l-6',
-      'name': 'Raw Wild Ginger Roots',
-      'farmer': 'Miri Traders Co',
-      'location': 'Miri Division',
-      'category': 'Spices',
-      'price': 5.00,
-      'stock': 300,
-      'rating': 2.7,
-      'tags': ['#ginger', '#raw', '#wild'],
-      'imageUrl': 'https://images.unsplash.com/photo-1615485290382-441e4d049cb5?auto=format&fit=crop&w=400&q=80',
     }
   ];
 
@@ -348,6 +278,30 @@ class _FarmerScreenState extends State<FarmerScreen> {
     }
   }
 
+  // Loads every farmer's published listings (Browse Crops marketplace) from
+  // the backend database — the current farmer's own posts are included.
+  Future<void> _loadMarketplaceListings() async {
+    setState(() {
+      _isLoadingMarketplace = true;
+      _marketplaceError = null;
+    });
+
+    try {
+      final listings = await ApiService.getAllListings();
+      if (!mounted) return;
+      setState(() {
+        _marketplaceListings = listings;
+        _isLoadingMarketplace = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _marketplaceError = e.toString();
+        _isLoadingMarketplace = false;
+      });
+    }
+  }
+
   final ImagePicker _picker = ImagePicker();
 
   /// Opens the device's photo gallery, reads the picked image, and returns
@@ -459,6 +413,7 @@ class _FarmerScreenState extends State<FarmerScreen> {
       setState(() {
         _myListings.removeWhere((c) => c['id'] == crop['id']);
       });
+      _loadMarketplaceListings();
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text('"${crop['name']}" listing deleted.'),
@@ -750,7 +705,7 @@ class _FarmerScreenState extends State<FarmerScreen> {
 
   Widget _buildMarketplaceBrowseCrops() {
     final List<String> allTags = ['All'];
-    for (var crop in _cropListings) {
+    for (var crop in _marketplaceListings) {
       if (crop['tags'] is List) {
         for (var t in crop['tags']) {
           final tStr = t.toString();
@@ -779,7 +734,7 @@ class _FarmerScreenState extends State<FarmerScreen> {
 
     final List<String> categories = ['All', 'Grains', 'Spices', 'Vegetables', 'Fruits', 'Other'];
 
-    final filteredCrops = _cropListings.where((crop) {
+    final filteredCrops = _marketplaceListings.where((crop) {
       final mq = _searchQuery.toLowerCase();
       final pTags = crop['tags'] is List ? (crop['tags'] as List).map((t) => t.toString().toLowerCase()).toList() : <String>[];
       
@@ -1123,7 +1078,37 @@ class _FarmerScreenState extends State<FarmerScreen> {
         ),
 
         Expanded(
-          child: filteredCrops.isEmpty
+          child: _isLoadingMarketplace
+              ? const Center(child: CircularProgressIndicator(color: Color(0xFF059669)))
+              : _marketplaceError != null
+                  ? Center(
+                      child: Padding(
+                        padding: const EdgeInsets.all(32.0),
+                        child: Column(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            const Icon(LucideIcons.wifiOff, size: 36, color: Color(0xFF94A3B8)),
+                            const SizedBox(height: 16),
+                            const Text(
+                              'Could not load the marketplace',
+                              style: TextStyle(fontSize: 14, fontWeight: FontWeight.bold, color: Color(0xFF475569)),
+                            ),
+                            const SizedBox(height: 6),
+                            Text(
+                              _marketplaceError!,
+                              style: const TextStyle(fontSize: 11, color: Color(0xFF94A3B8)),
+                              textAlign: TextAlign.center,
+                            ),
+                            const SizedBox(height: 16),
+                            OutlinedButton(
+                              onPressed: _loadMarketplaceListings,
+                              child: const Text('Retry'),
+                            ),
+                          ],
+                        ),
+                      ),
+                    )
+                  : filteredCrops.isEmpty
               ? Center(
                   child: Padding(
                     padding: const EdgeInsets.all(32.0),
@@ -1306,6 +1291,7 @@ class _FarmerScreenState extends State<FarmerScreen> {
   }
 
   Widget _buildMarketplaceCropCard(Map<String, dynamic> crop) {
+    final isOwn = _isOwnListing(crop);
     return Container(
       margin: const EdgeInsets.only(bottom: 12),
       decoration: BoxDecoration(
@@ -1321,25 +1307,28 @@ class _FarmerScreenState extends State<FarmerScreen> {
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Container(
-                  width: 55,
-                  height: 55,
-                  decoration: BoxDecoration(
-                    color: const Color(0xFFECFDF5),
-                    borderRadius: BorderRadius.circular(12),
-                    image: crop['imageUrl'] != null
-                        ? DecorationImage(
-                            image: NetworkImage(crop['imageUrl']),
-                            fit: BoxFit.cover,
+                Builder(builder: (context) {
+                  final thumb = _listingImageProvider(crop['imageUrl'] as String?);
+                  return Container(
+                    width: 55,
+                    height: 55,
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFECFDF5),
+                      borderRadius: BorderRadius.circular(12),
+                      image: thumb != null
+                          ? DecorationImage(
+                              image: thumb,
+                              fit: BoxFit.cover,
+                            )
+                          : null,
+                    ),
+                    child: thumb == null
+                        ? const Center(
+                            child: Icon(LucideIcons.leaf, color: Color(0xFF059669), size: 24),
                           )
                         : null,
-                  ),
-                  child: crop['imageUrl'] == null
-                      ? const Center(
-                          child: Icon(LucideIcons.leaf, color: Color(0xFF059669), size: 24),
-                        )
-                      : null,
-                ),
+                  );
+                }),
                 const SizedBox(width: 12),
                 Expanded(
                   child: Column(
@@ -1353,6 +1342,20 @@ class _FarmerScreenState extends State<FarmerScreen> {
                               style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13.5, color: Color(0xFF0F172A)),
                             ),
                           ),
+                          if (isOwn)
+                            Container(
+                              margin: const EdgeInsets.only(left: 4),
+                              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                              decoration: BoxDecoration(
+                                color: const Color(0xFFDBEAFE),
+                                borderRadius: BorderRadius.circular(4),
+                                border: Border.all(color: const Color(0xFF93C5FD)),
+                              ),
+                              child: const Text(
+                                'YOUR POST',
+                                style: TextStyle(color: Color(0xFF1D4ED8), fontSize: 9, fontWeight: FontWeight.bold),
+                              ),
+                            ),
                           if (crop['tags'] != null && crop['tags'] is List)
                             ...((crop['tags'] as List).take(2).map((tag) => Container(
                               margin: const EdgeInsets.only(left: 4),
@@ -1370,7 +1373,10 @@ class _FarmerScreenState extends State<FarmerScreen> {
                         children: [
                           const Icon(LucideIcons.user, size: 12, color: Colors.grey),
                           const SizedBox(width: 4),
-                          Text(crop['farmer'], style: const TextStyle(color: Colors.grey, fontSize: 11)),
+                          Text(
+                            isOwn ? '${crop['farmer'] ?? 'Farmer'} (You)' : (crop['farmer'] ?? 'Farmer'),
+                            style: const TextStyle(color: Colors.grey, fontSize: 11),
+                          ),
                           const SizedBox(width: 6),
                           InkWell(
                             onTap: () {
@@ -1388,17 +1394,27 @@ class _FarmerScreenState extends State<FarmerScreen> {
                             child: Container(
                               padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
                               decoration: BoxDecoration(
-                                color: const Color(0xFFFEF3C7),
+                                color: crop['rating'] is num ? const Color(0xFFFEF3C7) : const Color(0xFFF1F5F9),
                                 borderRadius: BorderRadius.circular(4),
-                                border: Border.all(color: const Color(0xFFFDE68A)),
+                                border: Border.all(
+                                  color: crop['rating'] is num ? const Color(0xFFFDE68A) : const Color(0xFFE2E8F0),
+                                ),
                               ),
                               child: Row(
                                 children: [
-                                  const Icon(Icons.star, color: Colors.amber, size: 10),
+                                  Icon(
+                                    crop['rating'] is num ? Icons.star : Icons.star_border,
+                                    color: crop['rating'] is num ? Colors.amber : const Color(0xFF94A3B8),
+                                    size: 10,
+                                  ),
                                   const SizedBox(width: 2),
                                   Text(
-                                    '${crop['rating'] ?? 4.8} ↗',
-                                    style: const TextStyle(color: Color(0xFF92400E), fontSize: 9, fontWeight: FontWeight.bold),
+                                    crop['rating'] is num ? '${crop['rating']} ↗' : 'No ratings yet',
+                                    style: TextStyle(
+                                      color: crop['rating'] is num ? const Color(0xFF92400E) : const Color(0xFF64748B),
+                                      fontSize: 9,
+                                      fontWeight: FontWeight.bold,
+                                    ),
                                   ),
                                 ],
                               ),
@@ -1444,6 +1460,8 @@ class _FarmerScreenState extends State<FarmerScreen> {
                           Text('• ${crop['stock']}kg in reserve', style: const TextStyle(color: Colors.grey, fontSize: 11)),
                         ],
                       ),
+                      const SizedBox(height: 6),
+                      _buildFulfillmentChips(crop),
                       if (crop['isLimitedTime'] == true) ...[
                         const SizedBox(height: 6),
                         Container(
@@ -1473,6 +1491,31 @@ class _FarmerScreenState extends State<FarmerScreen> {
             ),
           ),
           const Divider(height: 1, color: Color(0xFFE2E8F0)),
+          // Own posts are view-only: no ordering from or messaging yourself.
+          if (isOwn)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 8, 8, 8),
+              child: Row(
+                children: [
+                  const Icon(LucideIcons.eye, size: 14, color: Color(0xFF64748B)),
+                  const SizedBox(width: 6),
+                  const Expanded(
+                    child: Text(
+                      'This is your listing — view only',
+                      style: TextStyle(fontSize: 11, color: Color(0xFF64748B), fontWeight: FontWeight.w600),
+                    ),
+                  ),
+                  TextButton(
+                    onPressed: () => setState(() => _farmerSubsectionIndex = 0),
+                    child: const Text(
+                      'Manage in My Listings',
+                      style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Color(0xFF059669)),
+                    ),
+                  ),
+                ],
+              ),
+            )
+          else
           Padding(
             padding: const EdgeInsets.all(12.0),
             child: Row(
@@ -1590,9 +1633,9 @@ class _FarmerScreenState extends State<FarmerScreen> {
                             decoration: BoxDecoration(
                               color: const Color(0xFFECFDF5),
                               borderRadius: BorderRadius.circular(8),
-                              image: crop['imageUrl'] != null
+                              image: _listingImageProvider(crop['imageUrl'] as String?) != null
                                   ? DecorationImage(
-                                      image: NetworkImage(crop['imageUrl']),
+                                      image: _listingImageProvider(crop['imageUrl'] as String?)!,
                                       fit: BoxFit.cover,
                                     )
                                   : null,
@@ -1839,6 +1882,8 @@ class _FarmerScreenState extends State<FarmerScreen> {
                           ),
                           const SizedBox(height: 6),
                           Text('Stock remaining: ${myCrop['stock']} kg (Drying / Storage silos)', style: const TextStyle(color: Colors.grey, fontSize: 11)),
+                          const SizedBox(height: 6),
+                          _buildFulfillmentChips(myCrop),
                            if (myCrop['isLimitedTime'] == true) ...[
                             const SizedBox(height: 4),
                             Container(
@@ -2867,6 +2912,10 @@ class _FarmerScreenState extends State<FarmerScreen> {
     bool isLimitedTime = crop['isLimitedTime'] == true;
     final durationController = TextEditingController(text: (crop['durationValue'] ?? 24).toString());
     String durationUnit = crop['durationUnit'] ?? 'Hours';
+    bool offersSelfPickup = _offersSelfPickup(crop);
+    bool offersDelivery = _offersDelivery(crop);
+    const categoryOptions = ['Grains', 'Spices', 'Vegetables', 'Fruits', 'Other'];
+    String selectedCategory = categoryOptions.contains(crop['category']) ? crop['category'] : 'Vegetables';
 
     String initialTags = '';
     if (crop['tags'] is List) {
@@ -2923,6 +2972,21 @@ class _FarmerScreenState extends State<FarmerScreen> {
                         border: OutlineInputBorder(),
                         isDense: true,
                       ),
+                    ),
+                    const SizedBox(height: 12),
+                    DropdownButtonFormField<String>(
+                      value: selectedCategory,
+                      decoration: const InputDecoration(
+                        labelText: 'Category',
+                        border: OutlineInputBorder(),
+                        isDense: true,
+                      ),
+                      items: categoryOptions
+                          .map((cat) => DropdownMenuItem(value: cat, child: Text(cat)))
+                          .toList(),
+                      onChanged: (val) {
+                        if (val != null) setStateState(() => selectedCategory = val);
+                      },
                     ),
                     const SizedBox(height: 12),
                     Row(
@@ -3090,6 +3154,15 @@ class _FarmerScreenState extends State<FarmerScreen> {
                       ),
                     ),
                     const SizedBox(height: 16),
+                    _buildFulfillmentSelector(
+                      selfPickup: offersSelfPickup,
+                      delivery: offersDelivery,
+                      onChanged: (pickup, delivery) => setStateState(() {
+                        offersSelfPickup = pickup;
+                        offersDelivery = delivery;
+                      }),
+                    ),
+                    const SizedBox(height: 16),
                     TextField(
                       controller: tagsController,
                       decoration: const InputDecoration(
@@ -3173,6 +3246,15 @@ class _FarmerScreenState extends State<FarmerScreen> {
                           ? null
                           : () async {
                         if (nameController.text.trim().isEmpty) return;
+                        if (!offersSelfPickup && !offersDelivery) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(
+                              content: Text('Choose at least one option: self-pickup or delivery.'),
+                              backgroundColor: Colors.red,
+                            ),
+                          );
+                          return;
+                        }
                         final double price = isFree ? 0.0 : (double.tryParse(priceController.text) ?? crop['price']);
                         final int stock = int.tryParse(stockController.text) ?? crop['stock'];
                         final int durVal = int.tryParse(durationController.text) ?? 24;
@@ -3189,6 +3271,7 @@ class _FarmerScreenState extends State<FarmerScreen> {
                         try {
                           final response = await ApiService.updateListing(listingId, {
                             'name': nameController.text.trim(),
+                            'category': selectedCategory,
                             'price': price,
                             'stock': stock,
                             'tags': tags,
@@ -3197,6 +3280,8 @@ class _FarmerScreenState extends State<FarmerScreen> {
                             'isLimitedTime': isLimitedTime,
                             'durationValue': durVal,
                             'durationUnit': durationUnit,
+                            'offersSelfPickup': offersSelfPickup,
+                            'offersDelivery': offersDelivery,
                             'farmerEmail': widget.userEmail ?? '',
                           });
 
@@ -3217,6 +3302,7 @@ class _FarmerScreenState extends State<FarmerScreen> {
                               'type': 'success'
                             });
                           });
+                          _loadMarketplaceListings();
                           Navigator.pop(bc);
                           ScaffoldMessenger.of(this.context).showSnackBar(
                             SnackBar(
@@ -3264,6 +3350,9 @@ class _FarmerScreenState extends State<FarmerScreen> {
     bool isFree = false;
     bool isLimitedTime = false;
     String durationUnit = 'Hours';
+    bool offersSelfPickup = true;
+    bool offersDelivery = false;
+    String selectedCategory = 'Vegetables';
     String selectedImageUrl = '';
     bool isCustomImageUploaded = false;
     String pickedFileName = '';
@@ -3314,6 +3403,21 @@ class _FarmerScreenState extends State<FarmerScreen> {
                         border: OutlineInputBorder(),
                         isDense: true,
                       ),
+                    ),
+                    const SizedBox(height: 12),
+                    DropdownButtonFormField<String>(
+                      value: selectedCategory,
+                      decoration: const InputDecoration(
+                        labelText: 'Category',
+                        border: OutlineInputBorder(),
+                        isDense: true,
+                      ),
+                      items: const ['Grains', 'Spices', 'Vegetables', 'Fruits', 'Other']
+                          .map((cat) => DropdownMenuItem(value: cat, child: Text(cat)))
+                          .toList(),
+                      onChanged: (val) {
+                        if (val != null) setStateState(() => selectedCategory = val);
+                      },
                     ),
                     const SizedBox(height: 12),
                     Row(
@@ -3483,6 +3587,15 @@ class _FarmerScreenState extends State<FarmerScreen> {
                       ),
                     ),
                     const SizedBox(height: 16),
+                    _buildFulfillmentSelector(
+                      selfPickup: offersSelfPickup,
+                      delivery: offersDelivery,
+                      onChanged: (pickup, delivery) => setStateState(() {
+                        offersSelfPickup = pickup;
+                        offersDelivery = delivery;
+                      }),
+                    ),
+                    const SizedBox(height: 16),
                     TextField(
                       controller: tagsController,
                       decoration: const InputDecoration(
@@ -3567,6 +3680,15 @@ class _FarmerScreenState extends State<FarmerScreen> {
                           ? null
                           : () async {
                         if (nameController.text.trim().isEmpty) return;
+                        if (!offersSelfPickup && !offersDelivery) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(
+                              content: Text('Choose at least one option: self-pickup or delivery.'),
+                              backgroundColor: Colors.red,
+                            ),
+                          );
+                          return;
+                        }
                         final double price = isFree ? 0.0 : (double.tryParse(priceController.text) ?? 10.0);
                         final int stock = int.tryParse(stockController.text) ?? 200;
                         final int durVal = int.tryParse(durationController.text) ?? 24;
@@ -3594,6 +3716,7 @@ class _FarmerScreenState extends State<FarmerScreen> {
                         try {
                           final response = await ApiService.createListing({
                             'name': nameController.text.trim(),
+                            'category': selectedCategory,
                             'price': price,
                             'stock': stock,
                             'tags': tags,
@@ -3602,6 +3725,8 @@ class _FarmerScreenState extends State<FarmerScreen> {
                             'isLimitedTime': isLimitedTime,
                             'durationValue': durVal,
                             'durationUnit': durationUnit,
+                            'offersSelfPickup': offersSelfPickup,
+                            'offersDelivery': offersDelivery,
                             'farmerName': farmerName,
                             'farmerEmail': farmerEmail,
                           });
@@ -3622,6 +3747,7 @@ class _FarmerScreenState extends State<FarmerScreen> {
                               'type': 'success'
                             });
                           });
+                          _loadMarketplaceListings();
                           Navigator.pop(bc);
                           ScaffoldMessenger.of(this.context).showSnackBar(
                             SnackBar(

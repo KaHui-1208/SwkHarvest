@@ -21,7 +21,28 @@ const publicListing = (listing) => ({
   isLimitedTime: listing.isLimitedTime,
   durationValue: listing.durationValue,
   durationUnit: listing.durationUnit,
+  offersSelfPickup: listing.offersSelfPickup !== false,
+  offersDelivery: listing.offersDelivery === true,
   createdAt: listing.createdAt,
+});
+
+// GET /api/listings
+// Returns every published listing across all farmers, newest first, for the
+// marketplace / Browse Crops view (a farmer's own posts are included).
+router.get('/', async (req, res) => {
+  try {
+    const listings = await Listing.find({}).sort({ createdAt: -1 });
+
+    return res.json({
+      success: true,
+      listings: listings.map(publicListing),
+    });
+  } catch (error) {
+    console.error('Fetch marketplace listings failed:', error.message);
+    return res
+      .status(500)
+      .json({ success: false, message: 'Failed to load marketplace listings, please try again' });
+  }
 });
 
 // POST /api/listings
@@ -40,6 +61,8 @@ router.post('/', async (req, res) => {
       isLimitedTime,
       durationValue,
       durationUnit,
+      offersSelfPickup,
+      offersDelivery,
       farmerName,
       farmerEmail,
     } = req.body;
@@ -48,6 +71,15 @@ router.post('/', async (req, res) => {
       return res
         .status(400)
         .json({ success: false, message: 'Produce name and farmer account are required' });
+    }
+
+    // Older clients that don't send these fields fall back to self-pickup only.
+    const pickup = offersSelfPickup === undefined ? true : Boolean(offersSelfPickup);
+    const delivery = Boolean(offersDelivery);
+    if (!pickup && !delivery) {
+      return res
+        .status(400)
+        .json({ success: false, message: 'Choose at least one option: self-pickup or delivery' });
     }
 
     const listing = await Listing.create({
@@ -62,6 +94,8 @@ router.post('/', async (req, res) => {
       isLimitedTime: Boolean(isLimitedTime),
       durationValue: isLimitedTime ? Number(durationValue) || 24 : null,
       durationUnit: durationUnit === 'Days' ? 'Days' : 'Hours',
+      offersSelfPickup: pickup,
+      offersDelivery: delivery,
       farmerName: farmerName ? String(farmerName).trim() : 'Farmer',
       farmerEmail: String(farmerEmail).toLowerCase().trim(),
     });
@@ -119,6 +153,8 @@ router.put('/:id', async (req, res) => {
       isLimitedTime,
       durationValue,
       durationUnit,
+      offersSelfPickup,
+      offersDelivery,
       farmerEmail,
     } = req.body;
 
@@ -148,6 +184,13 @@ router.put('/:id', async (req, res) => {
     listing.isLimitedTime = Boolean(isLimitedTime);
     listing.durationValue = isLimitedTime ? Number(durationValue) || 24 : null;
     listing.durationUnit = durationUnit === 'Days' ? 'Days' : 'Hours';
+    if (offersSelfPickup !== undefined) listing.offersSelfPickup = Boolean(offersSelfPickup);
+    if (offersDelivery !== undefined) listing.offersDelivery = Boolean(offersDelivery);
+    if (!listing.offersSelfPickup && !listing.offersDelivery) {
+      return res
+        .status(400)
+        .json({ success: false, message: 'Choose at least one option: self-pickup or delivery' });
+    }
 
     await listing.save();
 

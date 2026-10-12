@@ -220,6 +220,42 @@ class ApiService {
     );
   }
 
+  /// Fetches every published listing across all farmers, for the
+  /// marketplace / Browse Crops view.
+  ///
+  /// Returns the list of listings. Throws [ApiException] with a readable
+  /// message when the request fails.
+  static Future<List<Map<String, dynamic>>> getAllListings() async {
+    final http.Response response;
+    try {
+      response = await http
+          .get(Uri.parse('$baseUrl/listings'))
+          .timeout(const Duration(seconds: 20));
+    } catch (e) {
+      throw ApiException('Could not reach the server. Is the backend running?');
+    }
+
+    Map<String, dynamic> body;
+    try {
+      body = jsonDecode(response.body) as Map<String, dynamic>;
+    } catch (_) {
+      body = {};
+    }
+
+    if (response.statusCode >= 200 && response.statusCode < 300) {
+      final listings = body['listings'];
+      if (listings is List) {
+        return listings.whereType<Map<String, dynamic>>().toList();
+      }
+      return <Map<String, dynamic>>[];
+    }
+
+    throw ApiException(
+      (body['message'] as String?) ??
+          'Failed to load marketplace listings (${response.statusCode})',
+    );
+  }
+
   /// Fetches every harvest listing owned by [farmerEmail] from the backend.
   ///
   /// Returns the list of listings. Throws [ApiException] with a readable

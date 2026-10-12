@@ -53,9 +53,20 @@ const listingSchema = new mongoose.Schema(
       enum: ['Hours', 'Days'],
       default: 'Hours',
     },
+    // How the buyer can receive the produce — at least one must be offered.
+    offersSelfPickup: {
+      type: Boolean,
+      default: true,
+    },
+    offersDelivery: {
+      type: Boolean,
+      default: false,
+    },
+    // Null until the listing has received a real review/rating — new
+    // listings should never appear pre-rated.
     rating: {
       type: Number,
-      default: 5.0,
+      default: null,
     },
     // Owner of the listing. No auth/session tokens exist yet, so the farmer
     // is identified by the account fields already known to the app.
