@@ -247,6 +247,7 @@ class _FarmerScreenState extends State<FarmerScreen> {
     super.initState();
     _loadMyListings();
     _loadMyProfilePhoto();
+    _loadMarketplaceListings();
   }
 
   // Loads this farmer's harvest listings from the backend database.
