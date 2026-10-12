@@ -7,6 +7,7 @@ import 'chat_screen.dart';
 import 'login_screen.dart';
 import 'notification_screen.dart';
 import 'services/api_service.dart';
+import 'user_profile_screen.dart';
 
 class FarmerScreen extends StatefulWidget {
   final String? accountType; // 'personal' or 'business'
@@ -202,11 +203,50 @@ class _FarmerScreenState extends State<FarmerScreen> {
     }
   ];
 
+  // Logged-in user's profile photo (data URL), shown on the Profile tab.
+  String _myProfilePhoto = '';
+  bool _isUploadingPhoto = false;
+
+  Future<void> _loadMyProfilePhoto() async {
+    final email = widget.userEmail ?? '';
+    if (email.isEmpty) return;
+    final profile = await ProfileCache.get(email);
+    if (!mounted) return;
+    setState(() => _myProfilePhoto = profile['profilePhoto']?.toString() ?? '');
+  }
+
+  Future<void> _changeProfilePhoto() async {
+    final email = widget.userEmail ?? '';
+    if (email.isEmpty || _isUploadingPhoto) return;
+
+    // Small square-ish picture keeps chats and profile loads fast.
+    final img = await _pickListingImage(maxWidth: 400, imageQuality: 75);
+    if (img == null) return;
+
+    setState(() => _isUploadingPhoto = true);
+    try {
+      await ApiService.updateProfilePhoto(email, img.dataUrl);
+      ProfileCache.invalidate(email);
+      if (!mounted) return;
+      setState(() => _myProfilePhoto = img.dataUrl);
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Profile photo updated'), backgroundColor: Color(0xFF059669)),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(e.toString()), backgroundColor: Colors.red),
+      );
+    } finally {
+      if (mounted) setState(() => _isUploadingPhoto = false);
+    }
+  }
+
   @override
   void initState() {
     super.initState();
     _loadMyListings();
-    _loadMarketplaceListings();
+    _loadMyProfilePhoto();
   }
 
   // Loads this farmer's harvest listings from the backend database.
@@ -267,12 +307,16 @@ class _FarmerScreenState extends State<FarmerScreen> {
   /// Opens the device's photo gallery, reads the picked image, and returns
   /// it as a `data:` URL (base64) along with the original file name. Returns
   /// null if the user cancelled the picker or the image was too large.
-  Future<({String dataUrl, String name})?> _pickListingImage() async {
+  Future<({String dataUrl, String name})?> _pickListingImage({
+    double maxWidth = 1600,
+    int imageQuality = 80,
+  }) async {
     try {
       final XFile? picked = await _picker.pickImage(
         source: ImageSource.gallery,
-        maxWidth: 1600,
-        imageQuality: 80,
+        maxWidth: maxWidth,
+        maxHeight: maxWidth,
+        imageQuality: imageQuality,
       );
       if (picked == null) return null;
 
@@ -494,7 +538,10 @@ class _FarmerScreenState extends State<FarmerScreen> {
               : _bottomNavIndex == 1
                   ? _buildOrderHistory()
                   : _bottomNavIndex == 2
-                      ? const ChatScreen(initialSelectedUser: '')
+                      ? ChatScreen(
+                          currentUserEmail: widget.userEmail,
+                          currentUserName: widget.userName,
+                        )
                       : _buildProfileScreen(),
           if (_showNotifications) ...[
             GestureDetector(
@@ -1193,6 +1240,49 @@ class _FarmerScreenState extends State<FarmerScreen> {
     );
   }
 
+  // Opens the in-app chat with another user.
+  void _openChatWith({
+    required String contactEmail,
+    required String contactName,
+    String? initialMessage,
+  }) {
+    final me = widget.userEmail ?? '';
+    if (me.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Please log in to send messages.'), backgroundColor: Colors.red),
+      );
+      return;
+    }
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (context) => ChatConversationScreen(
+          currentUserEmail: me,
+          currentUserName: widget.userName ?? me,
+          contactEmail: contactEmail,
+          contactName: contactName,
+          initialMessage: initialMessage,
+        ),
+      ),
+    );
+  }
+
+  // Chat button on a marketplace listing: message the farmer who posted it.
+  void _openListingChat(Map<String, dynamic> crop) {
+    final farmerEmail = crop['farmerEmail']?.toString() ?? '';
+    if (farmerEmail.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('This seller cannot be contacted.')),
+      );
+      return;
+    }
+    _openChatWith(
+      contactEmail: farmerEmail,
+      contactName: crop['farmer']?.toString() ?? '',
+      initialMessage: "Hi ${crop['farmer'] ?? ''}, I saw your marketplace listing for ${crop['name']}. Is it still available?",
+    );
+  }
+
   // True when the listing was posted by the logged-in farmer.
   bool _isOwnListing(Map<String, dynamic> crop) {
     final me = (widget.userEmail ?? '').toLowerCase().trim();
@@ -1449,17 +1539,7 @@ class _FarmerScreenState extends State<FarmerScreen> {
                 Expanded(
                   flex: 1,
                   child: OutlinedButton(
-                    onPressed: () {
-                      Navigator.push(
-                        context,
-                        MaterialPageRoute(
-                          builder: (context) => ChatScreen(
-                            initialSelectedUser: crop['farmer'],
-                            initialMessage: "Hi ${crop['farmer']}, I saw your marketplace listing for ${crop['name']}. Let's discuss transit/supply!",
-                          ),
-                        ),
-                      );
-                    },
+                    onPressed: () => _openListingChat(crop),
                     style: OutlinedButton.styleFrom(
                       foregroundColor: const Color(0xFF059669),
                       side: const BorderSide(color: Color(0xFFCBD5E1)),
@@ -2295,14 +2375,17 @@ class _FarmerScreenState extends State<FarmerScreen> {
                                 height: 38,
                                 child: ElevatedButton.icon(
                                   onPressed: () {
-                                    Navigator.push(
-                                      context,
-                                      MaterialPageRoute(
-                                        builder: (context) => ChatScreen(
-                                          initialSelectedUser: req['buyerName'] ?? 'Kuching Food Terminal',
-                                          initialMessage: "Hi ${req['buyerName'] ?? 'Partner'}, I saw your active Sarawak Sourcing Request for '${req['title']}'. We have high-quality, fully sun-dried stocks available for logistics transit. Let's arrange dispatch!",
-                                        ),
-                                      ),
+                                    final buyerEmail = req['buyerEmail']?.toString() ?? '';
+                                    if (buyerEmail.isEmpty) {
+                                      ScaffoldMessenger.of(context).showSnackBar(
+                                        const SnackBar(content: Text('This buyer does not have an account to chat with yet.')),
+                                      );
+                                      return;
+                                    }
+                                    _openChatWith(
+                                      contactEmail: buyerEmail,
+                                      contactName: req['buyerName']?.toString() ?? '',
+                                      initialMessage: "Hi ${req['buyerName'] ?? 'Partner'}, I saw your active Sarawak Sourcing Request for '${req['title']}'. We have high-quality, fully sun-dried stocks available for logistics transit. Let's arrange dispatch!",
                                     );
                                   },
                                   icon: const Icon(LucideIcons.messageSquare, size: 14, color: Colors.white),
@@ -5423,24 +5506,52 @@ class _FarmerScreenState extends State<FarmerScreen> {
         Center(
           child: Column(
             children: [
-              Container(
-                width: 100,
-                height: 100,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  color: isBusiness ? const Color(0xFFEFF6FF) : const Color(0xFFECFDF5),
-                  border: Border.all(
-                    color: isBusiness ? const Color(0xFF2563EB) : const Color(0xFF059669),
-                    width: 3,
-                  ),
-                  image: DecorationImage(
-                    image: NetworkImage(
-                      isBusiness
-                          ? 'https://images.unsplash.com/photo-1517248135467-4c7edcad34c4?auto=format&fit=crop&w=150&q=80'
-                          : 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?auto=format&fit=crop&w=150&q=80',
+              // Tap to upload / change the profile photo shown in chats.
+              GestureDetector(
+                onTap: _changeProfilePhoto,
+                child: Stack(
+                  children: [
+                    Builder(builder: (context) {
+                      final photo = profilePhotoProvider(_myProfilePhoto);
+                      return Container(
+                        width: 100,
+                        height: 100,
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: photo != null
+                              ? const Color(0xFFE2E8F0)
+                              : avatarColorFor(widget.userEmail ?? userName),
+                          border: Border.all(
+                            color: isBusiness ? const Color(0xFF2563EB) : const Color(0xFF059669),
+                            width: 3,
+                          ),
+                          image: photo != null ? DecorationImage(image: photo, fit: BoxFit.cover) : null,
+                        ),
+                        alignment: Alignment.center,
+                        child: _isUploadingPhoto
+                            ? const CircularProgressIndicator(color: Colors.white)
+                            : photo == null
+                                ? Text(
+                                    initialsOf(userName),
+                                    style: const TextStyle(fontSize: 32, fontWeight: FontWeight.bold, color: Colors.white),
+                                  )
+                                : null,
+                      );
+                    }),
+                    Positioned(
+                      right: 0,
+                      bottom: 0,
+                      child: Container(
+                        padding: const EdgeInsets.all(7),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFF059669),
+                          shape: BoxShape.circle,
+                          border: Border.all(color: Colors.white, width: 2),
+                        ),
+                        child: const Icon(LucideIcons.camera, size: 14, color: Colors.white),
+                      ),
                     ),
-                    fit: BoxFit.cover,
-                  ),
+                  ],
                 ),
               ),
               const SizedBox(height: 16),
