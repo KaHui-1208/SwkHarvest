@@ -53,9 +53,11 @@ const listingSchema = new mongoose.Schema(
       enum: ['Hours', 'Days'],
       default: 'Hours',
     },
+    // Null until the listing has received a real review/rating — new
+    // listings should never appear pre-rated.
     rating: {
       type: Number,
-      default: 5.0,
+      default: null,
     },
     // Owner of the listing. No auth/session tokens exist yet, so the farmer
     // is identified by the account fields already known to the app.
