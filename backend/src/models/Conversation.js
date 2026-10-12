@@ -1,0 +1,42 @@
+const mongoose = require('mongoose');
+
+// A one-to-one chat thread between two users, identified by email.
+const conversationSchema = new mongoose.Schema(
+  {
+    // Exactly two emails, sorted, so a pair of users always maps to one thread.
+    participants: {
+      type: [String],
+      required: true,
+      validate: (v) => Array.isArray(v) && v.length === 2,
+    },
+    // Display name for each participant, keyed by email.
+    names: {
+      type: Map,
+      of: String,
+      default: {},
+    },
+    lastMessage: {
+      type: String,
+      default: '',
+    },
+    lastSenderEmail: {
+      type: String,
+      default: '',
+    },
+    lastMessageAt: {
+      type: Date,
+      default: null,
+    },
+    // Unread message count for each participant, keyed by email.
+    unread: {
+      type: Map,
+      of: Number,
+      default: {},
+    },
+  },
+  { timestamps: true }
+);
+
+conversationSchema.index({ participants: 1 });
+
+module.exports = mongoose.model('Conversation', conversationSchema);

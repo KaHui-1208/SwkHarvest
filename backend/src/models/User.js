@@ -69,6 +69,12 @@ const userSchema = new mongoose.Schema(
       data: { type: String, default: '' },
       fileName: { type: String, default: '' },
     },
+    // Profile picture shown in chats and on the public profile, stored as a
+    // small base64 data URL (the app downsizes it before upload).
+    profilePhoto: {
+      type: String,
+      default: '',
+    },
     verified: {
       type: Boolean,
       default: false,

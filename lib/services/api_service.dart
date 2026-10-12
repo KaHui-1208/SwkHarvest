@@ -335,6 +335,148 @@ class ApiService {
           'Failed to delete listing (${response.statusCode})',
     );
   }
+
+  // ---------------------------------------------------------------------------
+  // In-app chat
+  // ---------------------------------------------------------------------------
+
+  /// Sends a chat request and returns the decoded body, or throws
+  /// [ApiException] with the backend's message (or [fallbackError]).
+  static Future<Map<String, dynamic>> _chatRequest(
+    Future<http.Response> Function() send,
+    String fallbackError,
+  ) async {
+    final http.Response response;
+    try {
+      response = await send().timeout(const Duration(seconds: 20));
+    } catch (e) {
+      throw ApiException('Could not reach the server. Is the backend running?');
+    }
+
+    Map<String, dynamic> body;
+    try {
+      body = jsonDecode(response.body) as Map<String, dynamic>;
+    } catch (_) {
+      body = {};
+    }
+
+    if (response.statusCode >= 200 && response.statusCode < 300) {
+      return body;
+    }
+
+    throw ApiException(
+      (body['message'] as String?) ?? '$fallbackError (${response.statusCode})',
+    );
+  }
+
+  /// Public profile of another user (name, role, division, photo, …).
+  static Future<Map<String, dynamic>> getUserProfile(String email) async {
+    final body = await _chatRequest(
+      () => http.get(Uri.parse('$baseUrl/users/profile?email=${Uri.encodeQueryComponent(email)}')),
+      'Failed to load profile',
+    );
+    return (body['user'] as Map?)?.cast<String, dynamic>() ?? {};
+  }
+
+  /// Sets the user's profile photo (a `data:image/...` URL, or '' to remove).
+  static Future<void> updateProfilePhoto(String email, String photo) async {
+    await _chatRequest(
+      () => http.put(
+        Uri.parse('$baseUrl/users/photo'),
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode({'email': email, 'photo': photo}),
+      ),
+      'Failed to update photo',
+    );
+  }
+
+  /// Lists every chat the user takes part in, most recent first.
+  static Future<List<Map<String, dynamic>>> getConversations(String email) async {
+    final body = await _chatRequest(
+      () => http.get(Uri.parse('$baseUrl/chats?email=${Uri.encodeQueryComponent(email)}')),
+      'Failed to load chats',
+    );
+    final list = body['conversations'];
+    return list is List ? list.whereType<Map<String, dynamic>>().toList() : [];
+  }
+
+  /// Opens (or creates) the chat between [email] and [otherEmail].
+  static Future<Map<String, dynamic>> startConversation({
+    required String email,
+    required String name,
+    required String otherEmail,
+    String? otherName,
+  }) async {
+    final body = await _chatRequest(
+      () => http.post(
+        Uri.parse('$baseUrl/chats/start'),
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode({
+          'email': email,
+          'name': name,
+          'otherEmail': otherEmail,
+          'otherName': ?otherName,
+        }),
+      ),
+      'Failed to open chat',
+    );
+    return (body['conversation'] as Map?)?.cast<String, dynamic>() ?? {};
+  }
+
+  /// Loads a chat's messages (oldest first) and marks incoming ones as read.
+  static Future<List<Map<String, dynamic>>> getMessages(
+    String conversationId,
+    String email,
+  ) async {
+    final body = await _chatRequest(
+      () => http.get(Uri.parse(
+        '$baseUrl/chats/$conversationId/messages?email=${Uri.encodeQueryComponent(email)}',
+      )),
+      'Failed to load messages',
+    );
+    final list = body['messages'];
+    return list is List ? list.whereType<Map<String, dynamic>>().toList() : [];
+  }
+
+  /// Sends a text message and returns the saved message.
+  static Future<Map<String, dynamic>> sendMessage(
+    String conversationId,
+    String email,
+    String text,
+  ) async {
+    final body = await _chatRequest(
+      () => http.post(
+        Uri.parse('$baseUrl/chats/$conversationId/messages'),
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode({'email': email, 'text': text}),
+      ),
+      'Failed to send message',
+    );
+    return (body['message'] as Map?)?.cast<String, dynamic>() ?? {};
+  }
+
+  /// Sends a map location (e.g. a pickup point) and returns the saved message.
+  static Future<Map<String, dynamic>> sendLocation(
+    String conversationId,
+    String email, {
+    required double lat,
+    required double lng,
+    String label = '',
+  }) async {
+    final body = await _chatRequest(
+      () => http.post(
+        Uri.parse('$baseUrl/chats/$conversationId/messages'),
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode({
+          'email': email,
+          'type': 'location',
+          'location': {'lat': lat, 'lng': lng, 'label': label},
+        }),
+      ),
+      'Failed to send location',
+    );
+    return (body['message'] as Map?)?.cast<String, dynamic>() ?? {};
+  }
 }
 
 class ApiException implements Exception {

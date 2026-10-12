@@ -1,13 +1,80 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 
+import 'location_picker_screen.dart';
+import 'services/api_service.dart';
+import 'user_profile_screen.dart';
+
+const _green = Color(0xFF059669);
+const _darkGreen = Color(0xFF075E54);
+const _navbarColor = Color(0xFFEDFAEA);
+
+// ---------------------------------------------------------------------------
+// Shared helpers
+// ---------------------------------------------------------------------------
+
+DateTime? _parseTime(dynamic value) =>
+    value == null ? null : DateTime.tryParse(value.toString())?.toLocal();
+
+String _two(int n) => n.toString().padLeft(2, '0');
+
+String _clock(DateTime t) => '${_two(t.hour)}:${_two(t.minute)}';
+
+bool _sameDay(DateTime a, DateTime b) =>
+    a.year == b.year && a.month == b.month && a.day == b.day;
+
+/// "14:05" today, "Yesterday", otherwise "12/10/2026" — like WhatsApp's inbox.
+String _inboxTime(DateTime? t) {
+  if (t == null) return '';
+  final now = DateTime.now();
+  if (_sameDay(t, now)) return _clock(t);
+  if (_sameDay(t, now.subtract(const Duration(days: 1)))) return 'Yesterday';
+  return '${_two(t.day)}/${_two(t.month)}/${t.year}';
+}
+
+/// Label for the date separator between messages.
+String _dayLabel(DateTime t) {
+  final now = DateTime.now();
+  if (_sameDay(t, now)) return 'Today';
+  if (_sameDay(t, now.subtract(const Duration(days: 1)))) return 'Yesterday';
+  const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  return '${t.day} ${months[t.month - 1]} ${t.year}';
+}
+
+Widget _loginRequired() => const Scaffold(
+      body: Center(
+        child: Padding(
+          padding: EdgeInsets.all(32),
+          child: Text(
+            'Log in to send and receive messages.',
+            textAlign: TextAlign.center,
+            style: TextStyle(color: Colors.grey),
+          ),
+        ),
+      ),
+    );
+
+// ---------------------------------------------------------------------------
+// Inbox — list of chats
+// ---------------------------------------------------------------------------
+
 class ChatScreen extends StatefulWidget {
-  final String initialSelectedUser;
+  /// Logged-in user. Without an email the inbox shows a log-in message.
+  final String? currentUserEmail;
+  final String? currentUserName;
+
+  /// Accepted only so the mock screens (buyer_screen.dart, marketplace.dart)
+  /// keep compiling; the real inbox ignores them.
+  final String? initialSelectedUser;
   final String? initialMessage;
 
   const ChatScreen({
     super.key,
-    required this.initialSelectedUser,
+    this.currentUserEmail,
+    this.currentUserName,
+    this.initialSelectedUser,
     this.initialMessage,
   });
 
@@ -16,228 +83,137 @@ class ChatScreen extends StatefulWidget {
 }
 
 class _ChatScreenState extends State<ChatScreen> {
-  final TextEditingController _msgController = TextEditingController();
-  final ScrollController _scrollController = ScrollController();
-  
-  late String _selectedUser;
+  List<Map<String, dynamic>> _conversations = [];
+  bool _isLoading = true;
+  String? _error;
+  String _search = '';
+  Timer? _poller;
 
-  // Active WhatsApp thread lists
-  final List<Map<String, dynamic>> _threads = [
-    {
-      'name': 'Ethan',
-      'role': 'Bario Highland Rice Farmer',
-      'lastMessage': 'Salam Evelyn! All red rice is vacuum packed inside Bario to preserve aroma.',
-      'time': '10:12 AM',
-      'unreadCount': 0,
-      'color': 0xFF059669,
-    },
-    {
-      'name': 'Douglas Panyau',
-      'role': 'Serian Pepper Grower',
-      'lastMessage': 'Salam! The Organic Pepper Hill lot has cleared state inspector checks.',
-      'time': 'Yesterday',
-      'unreadCount': 1,
-      'color': 0xFF0284C7,
-    },
-    {
-      'name': 'Fatimah binti Hassan',
-      'role': 'Sourcing Partner (Buyer)',
-      'lastMessage': 'Hi! Do you have fresh sweet potatoes available for bulk logistics dispatch?',
-      'time': '3 days ago',
-      'unreadCount': 3,
-      'color': 0xFF7C3AED,
-    },
-  ];
-
-  // Map messages by contact
-  late Map<String, List<Map<String, dynamic>>> _messagesByContact;
-
-  final Map<String, List<String>> _quickRepliesByContact = {
-    'Ethan': [
-      "Is this crop fully certified organic?",
-      "Can we arrange vacuum pack seal?",
-      "How soon can dispatch go to civil airport?",
-    ],
-    'Douglas Panyau': [
-      "What is the certificate number?",
-      "Are bulk discounts for 200kg+ eligible?",
-      "Can we schedule sample delivery?",
-    ],
-    'Fatimah binti Hassan': [
-      "Yes, 400kg is ready for transport.",
-      "Are your transit cold boxes sterilized?",
-      "Let's sign the wholesale contract.",
-    ]
-  };
+  String get _me => (widget.currentUserEmail ?? '').toLowerCase().trim();
 
   @override
   void initState() {
     super.initState();
-    _selectedUser = widget.initialSelectedUser;
-
-    _messagesByContact = {
-      'Ethan': [
-        {
-          'sender': 'buyer',
-          'senderName': 'Evelyn Wong',
-          'text': 'Hello Ethan! I noticed your Bario Highland Red Rice of A-Grade quality. Is it possible to arrange a direct shipping contract to Kuching with customized vacuum packaging?',
-          'time': '09:15 AM',
-          'isRead': true,
-        },
-        {
-          'sender': 'farmer',
-          'senderName': 'Ethan',
-          'text': 'Salam Evelyn! Yes, certainly. All our red rice is packed in sturdy food-grade bags in Bario. I can absolutely do vacuum seal packaging for you, which preserves the nutty aroma even longer! It will be ready in 2 days.',
-          'time': '10:05 AM',
-          'isRead': true,
-        },
-        {
-          'sender': 'buyer',
-          'senderName': 'Evelyn Wong',
-          'text': 'Excellent! I have placed an initial trial order of 50kg. Let me know once dispatch is confirmed. Terima kasih!',
-          'time': '10:12 AM',
-          'isRead': true,
-        }
-      ],
-      'Douglas Panyau': [
-        {
-          'sender': 'buyer',
-          'senderName': 'Evelyn Wong',
-          'text': 'Hi Mr. Douglas! Is the premium panyau pepper from Serian lot fully pesticide-free?',
-          'time': 'Yesterday',
-          'isRead': true,
-        },
-        {
-          'sender': 'farmer',
-          'senderName': 'Douglas Panyau',
-          'text': 'Yes, 100% of the Pepper Hill fields use zero chemical sprays. Checked and cleared by state eco inspectors!',
-          'time': 'Yesterday',
-          'isRead': false,
-        }
-      ],
-      'Fatimah binti Hassan': [
-        {
-          'sender': 'farmer',
-          'senderName': 'Fatimah binti Hassan',
-          'text': 'Hi! Do you have fresh sweet potatoes available for bulk logistics dispatch? Sourcing 300kg for regional hypermarket chain.',
-          'time': '3 days ago',
-          'isRead': false,
-        }
-      ]
-    };
-
-    // If initial selected user is specified, but not in our default maps, populate empty list
-    if (_selectedUser.isNotEmpty && !_messagesByContact.containsKey(_selectedUser)) {
-      _messagesByContact[_selectedUser] = [];
-    }
-
-    // Insert user's custom-initiated message if specified
-    if (_selectedUser.isNotEmpty && widget.initialMessage != null) {
-      _messagesByContact[_selectedUser]!.add({
-        'sender': 'buyer',
-        'senderName': 'Evelyn Wong',
-        'text': widget.initialMessage!,
-        'time': 'Just now',
-        'isRead': false,
-      });
-      _simulateFarmerReply(widget.initialMessage!);
-    }
+    if (_me.isEmpty) return;
+    _load();
+    // Poll so new chats and unread counts show up without a manual refresh.
+    _poller = Timer.periodic(const Duration(seconds: 5), (_) => _load(silent: true));
   }
 
-  void _sendMessage(String text) {
-    if (text.trim().isEmpty || _selectedUser.isEmpty) return;
-
-    setState(() {
-      _messagesByContact[_selectedUser]!.add({
-        'sender': 'buyer',
-        'senderName': 'Evelyn Wong',
-        'text': text,
-        'time': 'Just now',
-        'isRead': false,
-      });
-
-      // Update thread last message
-      final threadIdx = _threads.indexWhere((t) => t['name'] == _selectedUser);
-      if (threadIdx != -1) {
-        _threads[threadIdx]['lastMessage'] = text;
-        _threads[threadIdx]['time'] = 'Just now';
-      }
-    });
-
-    _msgController.clear();
-    _scrollToBottom();
-    _simulateFarmerReply(text);
+  @override
+  void dispose() {
+    _poller?.cancel();
+    super.dispose();
   }
 
-  void _simulateFarmerReply(String originalText) {
-    final contactName = _selectedUser;
-    Future.delayed(const Duration(milliseconds: 1500), () {
-      if (!mounted || _selectedUser != contactName) return;
-      
-      String reply = "Got it! Let me verify the harvest storage stocks and reply shortly on SwkHarvest platform.";
-      final lower = originalText.toLowerCase();
-
-      if (contactName == 'Ethan') {
-        if (lower.contains('organic')) {
-          reply = "Our highland fields use zero chemical sprays. Handpicked by local Bario cooperative families!";
-        } else if (lower.contains('vacuum') || lower.contains('pack')) {
-          reply = "Of course! Vacuum packing helps preserve flavor for months. Standardized in 1kg/2.5kg bags.";
-        }
-      } else if (contactName == 'Douglas Panyau') {
-        if (lower.contains('discount') || lower.contains('discount')) {
-          reply = "For corporate sourcing of 200kg+, we offer 8% off standard prices. Let's arrange shipping next week!";
-        }
-      } else if (contactName == 'Fatimah binti Hassan') {
-        reply = "Wonderful! I have received your confirmation. I'll arrange standard transport payload to Kuching port.";
-      }
-
+  Future<void> _load({bool silent = false}) async {
+    if (!silent) {
       setState(() {
-        _messagesByContact[contactName]!.add({
-          'sender': 'farmer',
-          'senderName': contactName,
-          'text': reply,
-          'time': 'Just now',
-          'isRead': false,
-        });
-
-        // Update thread preview
-        final threadIdx = _threads.indexWhere((t) => t['name'] == contactName);
-        if (threadIdx != -1) {
-          _threads[threadIdx]['lastMessage'] = reply;
-          _threads[threadIdx]['time'] = 'Just now';
-        }
+        _isLoading = true;
+        _error = null;
       });
-      _scrollToBottom();
-    });
+    }
+    try {
+      final list = await ApiService.getConversations(_me);
+      if (!mounted) return;
+      setState(() {
+        _conversations = list;
+        _isLoading = false;
+        _error = null;
+      });
+    } catch (e) {
+      if (!mounted || silent) return;
+      setState(() {
+        _error = e.toString();
+        _isLoading = false;
+      });
+    }
   }
 
-  void _scrollToBottom() {
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (_scrollController.hasClients) {
-        _scrollController.animateTo(
-          _scrollController.position.maxScrollExtent,
-          duration: const Duration(milliseconds: 300),
-          curve: Curves.easeOut,
-        );
-      }
-    });
+  Future<void> _openConversation(Map<String, dynamic> c) async {
+    await Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => ChatConversationScreen(
+          currentUserEmail: _me,
+          currentUserName: widget.currentUserName ?? _me,
+          conversationId: c['id']?.toString(),
+          contactEmail: c['otherEmail']?.toString() ?? '',
+          contactName: c['otherName']?.toString() ?? '',
+        ),
+      ),
+    );
+    _load(silent: true);
+  }
+
+  Future<void> _startNewChat() async {
+    final controller = TextEditingController();
+    final email = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('New chat'),
+        content: TextField(
+          controller: controller,
+          autofocus: true,
+          keyboardType: TextInputType.emailAddress,
+          decoration: const InputDecoration(
+            labelText: "User's email address",
+            border: OutlineInputBorder(),
+            isDense: true,
+          ),
+          onSubmitted: (v) => Navigator.pop(ctx, v),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(backgroundColor: _green, foregroundColor: Colors.white),
+            onPressed: () => Navigator.pop(ctx, controller.text),
+            child: const Text('Start chat'),
+          ),
+        ],
+      ),
+    );
+
+    final other = (email ?? '').toLowerCase().trim();
+    if (other.isEmpty || !mounted) return;
+
+    try {
+      final c = await ApiService.startConversation(
+        email: _me,
+        name: widget.currentUserName ?? _me,
+        otherEmail: other,
+      );
+      if (!mounted) return;
+      await _openConversation(c);
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(e.toString()), backgroundColor: Colors.red),
+      );
+    }
   }
 
   @override
   Widget build(BuildContext context) {
-    if (_selectedUser.isEmpty) {
-      return _buildThreadsList();
-    }
-    return _buildConversationDetail();
-  }
+    if (_me.isEmpty) return _loginRequired();
 
-  Widget _buildThreadsList() {
+    final q = _search.toLowerCase();
+    final visible = _conversations.where((c) {
+      if (q.isEmpty) return true;
+      return (c['otherName'] ?? '').toString().toLowerCase().contains(q) ||
+          (c['otherEmail'] ?? '').toString().toLowerCase().contains(q) ||
+          (c['lastMessage'] ?? '').toString().toLowerCase().contains(q);
+    }).toList();
+
     return Scaffold(
-      backgroundColor: const Color(0xFFF8FAFC),
+      backgroundColor: Colors.white,
       appBar: AppBar(
-        title: Row(
-          children: const [
-            Icon(LucideIcons.messageSquare, color: Color(0xFF059669)),
+        backgroundColor: _navbarColor,
+        surfaceTintColor: _navbarColor,
+        elevation: 0.5,
+        title: const Row(
+          children: [
+            Icon(LucideIcons.messageSquare, color: _green),
             SizedBox(width: 8),
             Text(
               'Harvest Messages',
@@ -245,18 +221,18 @@ class _ChatScreenState extends State<ChatScreen> {
             ),
           ],
         ),
-        // backgroundColor: Colors.white,
-        // elevation: 0.5,
-        // leading: IconButton(
-        //   icon: const Icon(LucideIcons.arrowLeft, color: Color(0xFF0F172A)),
-        //   onPressed: () => Navigator.pop(context),
-        // ),
+      ),
+      floatingActionButton: FloatingActionButton(
+        backgroundColor: _green,
+        foregroundColor: Colors.white,
+        tooltip: 'New chat',
+        onPressed: _startNewChat,
+        child: const Icon(LucideIcons.messageSquarePlus),
       ),
       body: Column(
         children: [
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-            color: Colors.white,
             child: Container(
               padding: const EdgeInsets.symmetric(horizontal: 12),
               decoration: BoxDecoration(
@@ -264,14 +240,15 @@ class _ChatScreenState extends State<ChatScreen> {
                 borderRadius: BorderRadius.circular(10),
               ),
               child: Row(
-                children: const [
-                  Icon(LucideIcons.search, size: 16, color: Colors.grey),
-                  SizedBox(width: 8),
+                children: [
+                  const Icon(LucideIcons.search, size: 16, color: Colors.grey),
+                  const SizedBox(width: 8),
                   Expanded(
                     child: TextField(
-                      style: TextStyle(fontSize: 12),
-                      decoration: InputDecoration(
-                        hintText: 'Search chats or growers...',
+                      onChanged: (v) => setState(() => _search = v),
+                      style: const TextStyle(fontSize: 12),
+                      decoration: const InputDecoration(
+                        hintText: 'Search chats...',
                         border: InputBorder.none,
                         isDense: true,
                       ),
@@ -281,314 +258,612 @@ class _ChatScreenState extends State<ChatScreen> {
               ),
             ),
           ),
-          
-          Expanded(
-            child: ListView.separated(
-              itemCount: _threads.length,
-              separatorBuilder: (context, idx) => const Divider(height: 1, color: Color(0xFFF1F5F9)),
-              itemBuilder: (context, index) {
-                final thread = _threads[index];
-                final hasUnread = thread['unreadCount'] > 0;
-                return InkWell(
-                  onTap: () {
-                    setState(() {
-                      _selectedUser = thread['name'];
-                      thread['unreadCount'] = 0; // mark read
-                    });
-                  },
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 14.0),
-                    child: Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        CircleAvatar(
-                          radius: 24,
-                          backgroundColor: Color(thread['color']),
-                          child: Text(
-                            thread['name'].substring(0, 2),
-                            style: const TextStyle(fontWeight: FontWeight.bold, color: Colors.white, fontSize: 14),
-                          ),
-                        ),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Row(
-                                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                                children: [
-                                  Text(
-                                    thread['name'],
-                                    style: TextStyle(
-                                      fontWeight: FontWeight.bold,
-                                      fontSize: 14.5,
-                                      color: hasUnread ? const Color(0xFF0F172A) : const Color(0xFF475569),
-                                    ),
-                                  ),
-                                  Text(
-                                    thread['time'],
-                                    style: TextStyle(
-                                      fontSize: 10,
-                                      color: hasUnread ? const Color(0xFF059669) : Colors.grey,
-                                      fontWeight: hasUnread ? FontWeight.bold : FontWeight.normal,
-                                    ),
-                                  )
-                                ],
-                              ),
-                              const SizedBox(height: 4),
-                              Text(
-                                thread['role'],
-                                style: const TextStyle(fontSize: 10.5, color: Color(0xFF059669), fontWeight: FontWeight.bold),
-                              ),
-                              const SizedBox(height: 4),
-                              Text(
-                                thread['lastMessage'],
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  fontSize: 12,
-                                  color: hasUnread ? const Color(0xFF1E293B) : Colors.grey,
-                                  fontWeight: hasUnread ? FontWeight.bold : FontWeight.normal,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                        if (hasUnread) ...[
-                          const SizedBox(width: 8),
-                          Container(
-                            margin: const EdgeInsets.only(top: 20),
-                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
-                            decoration: const BoxDecoration(
-                              color: Color(0xFF059669),
-                              shape: BoxShape.circle,
-                            ),
-                            child: Text(
-                              '${thread['unreadCount']}',
-                              style: const TextStyle(color: Colors.white, fontSize: 9, fontWeight: FontWeight.bold),
-                            ),
-                          )
-                        ]
-                      ],
-                    ),
-                  ),
-                );
-              },
-            ),
-          )
+          Expanded(child: _buildList(visible)),
         ],
       ),
     );
   }
 
-  Widget _buildConversationDetail() {
-    final curMsgs = _messagesByContact[_selectedUser] ?? [];
-    final quickReplies = _quickRepliesByContact[_selectedUser] ?? [
-      "Certified organic?",
-      "Transit boxes ready?",
-      "Sample delivery timeline?"
-    ];
-
-    return Scaffold(
-      backgroundColor: const Color(0xFFE5DDD5),
-      appBar: AppBar(
-        leading: IconButton(
-          icon: const Icon(LucideIcons.arrowLeft, color: Color(0xFF0F172A)),
-          onPressed: () {
-            setState(() {
-              _selectedUser = ''; // Go Back to Thread List
-            });
-          },
-        ),
-        titleSpacing: 0,
-        title: Row(
+  Widget _buildList(List<Map<String, dynamic>> visible) {
+    if (_isLoading) {
+      return const Center(child: CircularProgressIndicator(color: _green));
+    }
+    if (_error != null) {
+      return Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
           children: [
-            CircleAvatar(
-              radius: 18,
-              backgroundColor: const Color(0xFF059669),
-              child: Text(
-                _selectedUser.substring(0, 2),
-                style: const TextStyle(fontWeight: FontWeight.bold, color: Colors.white, fontSize: 11),
-              ),
-            ),
-            const SizedBox(width: 10),
-            Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  _selectedUser,
-                  style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13.5, color: Color(0xFF0F172A)),
-                ),
-                Row(
-                  children: [
-                    Container(
-                      width: 5,
-                      height: 5,
-                      decoration: const BoxDecoration(color: Colors.green, shape: BoxShape.circle),
-                    ),
-                    const SizedBox(width: 4),
-                    const Text('Online / Active Grower', style: TextStyle(color: Colors.grey, fontSize: 9)),
-                  ],
-                )
-              ],
-            )
+            const Icon(LucideIcons.wifiOff, size: 32, color: Colors.grey),
+            const SizedBox(height: 12),
+            Text(_error!, textAlign: TextAlign.center, style: const TextStyle(color: Colors.grey, fontSize: 12)),
+            const SizedBox(height: 12),
+            OutlinedButton(onPressed: _load, child: const Text('Retry')),
           ],
         ),
-        backgroundColor: Colors.white,
-        elevation: 0.5,
-      ),
-      body: Column(
-        children: [
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-            color: const Color(0xFFFFFBEB),
-            child: Row(
-              children: [
-                const Icon(LucideIcons.tag, size: 14, color: Color(0xFFD97706)),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    'Context Active Negotiation • Partner ID: ${_selectedUser}',
-                    style: const TextStyle(fontSize: 10.5, fontWeight: FontWeight.bold, color: Color(0xFFB45309)),
-                  ),
-                ),
-              ],
-            ),
+      );
+    }
+    if (visible.isEmpty) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(32),
+          child: Text(
+            _conversations.isEmpty
+                ? 'No chats yet.\nTap the chat icon on a listing, or + to start one.'
+                : 'No chats match your search.',
+            textAlign: TextAlign.center,
+            style: const TextStyle(color: Colors.grey, fontSize: 12),
           ),
-          
-          Expanded(
-            child: ListView.builder(
-              controller: _scrollController,
-              padding: const EdgeInsets.all(12),
-              itemCount: curMsgs.length,
-              itemBuilder: (context, index) {
-                final msg = curMsgs[index];
-                final isMe = msg['sender'] == 'buyer';
-                
-                return Align(
-                  alignment: isMe ? Alignment.centerRight : Alignment.centerLeft,
-                  child: Container(
-                    margin: const EdgeInsets.only(bottom: 10),
-                    constraints: BoxConstraints(maxWidth: MediaQuery.of(context).size.width * 0.78),
-                    padding: const EdgeInsets.all(11),
-                    decoration: BoxDecoration(
-                      color: isMe ? const Color(0xFFDCF8C6) : Colors.white,
-                      borderRadius: BorderRadius.only(
-                        topLeft: const Radius.circular(12),
-                        topRight: const Radius.circular(12),
-                        bottomLeft: isMe ? const Radius.circular(12) : Radius.zero,
-                        bottomRight: isMe ? Radius.zero : const Radius.circular(12),
-                      ),
-                      boxShadow: [
-                        BoxShadow(color: Colors.black.withOpacity(0.04), blurRadius: 2, offset: const Offset(0, 1))
-                      ]
+        ),
+      );
+    }
+
+    return RefreshIndicator(
+      color: _green,
+      onRefresh: _load,
+      child: ListView.separated(
+        itemCount: visible.length,
+        separatorBuilder: (_, _) => const Divider(height: 1, indent: 76, color: Color(0xFFF1F5F9)),
+        itemBuilder: (context, index) {
+          final c = visible[index];
+          final name = (c['otherName'] ?? c['otherEmail'] ?? '').toString();
+          final unread = (c['unreadCount'] as num?)?.toInt() ?? 0;
+          final hasUnread = unread > 0;
+          final mineLast = c['lastSenderEmail'] == _me;
+          final last = (c['lastMessage'] ?? '').toString();
+
+          return InkWell(
+            onTap: () => _openConversation(c),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+              child: Row(
+                children: [
+                  UserAvatar(
+                    email: (c['otherEmail'] ?? '').toString(),
+                    name: name,
+                    onTap: () => openUserProfile(
+                      context,
+                      email: (c['otherEmail'] ?? '').toString(),
+                      name: name,
                     ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text(
-                          msg['text'],
-                          style: const TextStyle(color: Color(0xFF1E293B), fontSize: 12.5),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                name,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14.5, color: Color(0xFF0F172A)),
+                              ),
+                            ),
+                            Text(
+                              _inboxTime(_parseTime(c['lastMessageAt'])),
+                              style: TextStyle(
+                                fontSize: 10.5,
+                                color: hasUnread ? _green : Colors.grey,
+                                fontWeight: hasUnread ? FontWeight.bold : FontWeight.normal,
+                              ),
+                            ),
+                          ],
                         ),
                         const SizedBox(height: 4),
                         Row(
-                          mainAxisAlignment: MainAxisAlignment.end,
-                          mainAxisSize: MainAxisSize.min,
                           children: [
-                            Text(
-                              msg['time'],
-                              style: const TextStyle(color: Colors.grey, fontSize: 8),
+                            Expanded(
+                              child: Text(
+                                last.isEmpty ? 'No messages yet' : (mineLast ? 'You: $last' : last),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 12.5,
+                                  color: hasUnread ? const Color(0xFF1E293B) : Colors.grey,
+                                  fontWeight: hasUnread ? FontWeight.w600 : FontWeight.normal,
+                                  fontStyle: last.isEmpty ? FontStyle.italic : FontStyle.normal,
+                                ),
+                              ),
                             ),
-                            if (isMe) ...[
-                              const SizedBox(width: 4),
-                              Icon(
-                                LucideIcons.checkCheck,
-                                size: 11,
-                                color: msg['isRead'] ? Colors.blue : Colors.grey,
-                              )
-                            ]
+                            if (hasUnread)
+                              Container(
+                                margin: const EdgeInsets.only(left: 8),
+                                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+                                decoration: BoxDecoration(color: _green, borderRadius: BorderRadius.circular(10)),
+                                child: Text(
+                                  '$unread',
+                                  style: const TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.bold),
+                                ),
+                              ),
                           ],
-                        )
+                        ),
                       ],
                     ),
                   ),
-                );
-              },
-            ),
-          ),
-
-          Container(
-            height: 44,
-            color: Colors.white,
-            child: ListView.builder(
-              scrollDirection: Axis.horizontal,
-              padding: const EdgeInsets.symmetric(horizontal: 12),
-              itemCount: quickReplies.length,
-              itemBuilder: (context, index) {
-                final text = quickReplies[index];
-                return Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
-                  child: ActionChip(
-                    padding: EdgeInsets.zero,
-                    label: Text(
-                      text,
-                      style: const TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: Color(0xFF0F172A)),
-                    ),
-                    backgroundColor: const Color(0xFFF1F5F9),
-                    onPressed: () => _sendMessage(text),
-                  ),
-                );
-              },
-            ),
-          ),
-
-          SafeArea(
-            child: Container(
-              padding: const EdgeInsets.all(10),
-              color: const Color(0xFFF6F6F6),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Container(
-                      decoration: BoxDecoration(
-                        color: Colors.white,
-                        borderRadius: BorderRadius.circular(24),
-                        border: Border.all(color: const Color(0xFFCBD5E1)),
-                      ),
-                      child: Row(
-                        children: [
-                          const SizedBox(width: 10),
-                          const Icon(LucideIcons.smile, color: Colors.grey, size: 20),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: TextField(
-                              controller: _msgController,
-                              style: const TextStyle(fontSize: 12),
-                              decoration: const InputDecoration(
-                                hintText: 'Negotiate specs with partner...',
-                                border: InputBorder.none,
-                                isDense: true,
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  GestureDetector(
-                    onTap: () => _sendMessage(_msgController.text),
-                    child: Container(
-                      padding: const EdgeInsets.all(10),
-                      decoration: const BoxDecoration(color: Color(0xFF075E54), shape: BoxShape.circle),
-                      child: const Icon(LucideIcons.send, color: Colors.white, size: 15),
-                    ),
-                  )
                 ],
               ),
             ),
-          )
+          );
+        },
+      ),
+    );
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Conversation — one chat thread
+// ---------------------------------------------------------------------------
+
+class ChatConversationScreen extends StatefulWidget {
+  final String currentUserEmail;
+  final String currentUserName;
+
+  /// Existing chat id. When null, the chat with [contactEmail] is opened
+  /// (or created) on load.
+  final String? conversationId;
+  final String contactEmail;
+  final String contactName;
+
+  /// Pre-filled into the message box (not sent automatically).
+  final String? initialMessage;
+
+  const ChatConversationScreen({
+    super.key,
+    required this.currentUserEmail,
+    required this.currentUserName,
+    required this.contactEmail,
+    required this.contactName,
+    this.conversationId,
+    this.initialMessage,
+  });
+
+  @override
+  State<ChatConversationScreen> createState() => _ChatConversationScreenState();
+}
+
+class _ChatConversationScreenState extends State<ChatConversationScreen> {
+  final TextEditingController _input = TextEditingController();
+  final ScrollController _scroll = ScrollController();
+
+  String? _conversationId;
+  late String _contactName;
+  List<Map<String, dynamic>> _messages = [];
+  // Messages typed but not yet confirmed by the server.
+  final List<Map<String, dynamic>> _pending = [];
+  bool _isLoading = true;
+  String? _error;
+  Timer? _poller;
+
+  String get _me => widget.currentUserEmail.toLowerCase().trim();
+
+  @override
+  void initState() {
+    super.initState();
+    _conversationId = widget.conversationId;
+    _contactName = widget.contactName.isNotEmpty ? widget.contactName : widget.contactEmail;
+    if (widget.initialMessage != null) _input.text = widget.initialMessage!;
+    _input.addListener(() => setState(() {}));
+    _open();
+  }
+
+  @override
+  void dispose() {
+    _poller?.cancel();
+    _input.dispose();
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  Future<void> _open() async {
+    setState(() {
+      _isLoading = true;
+      _error = null;
+    });
+    try {
+      if (_conversationId == null) {
+        final c = await ApiService.startConversation(
+          email: _me,
+          name: widget.currentUserName,
+          otherEmail: widget.contactEmail,
+          otherName: widget.contactName,
+        );
+        _conversationId = c['id']?.toString();
+        final name = c['otherName']?.toString();
+        if (name != null && name.isNotEmpty) _contactName = name;
+      }
+      await _refresh();
+      _poller ??= Timer.periodic(const Duration(seconds: 3), (_) => _refresh(silent: true));
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _error = e.toString();
+        _isLoading = false;
+      });
+    }
+  }
+
+  Future<void> _refresh({bool silent = false}) async {
+    final id = _conversationId;
+    if (id == null) return;
+    try {
+      final msgs = await ApiService.getMessages(id, _me);
+      if (!mounted) return;
+      final grew = msgs.length != _messages.length;
+      setState(() {
+        _messages = msgs;
+        _isLoading = false;
+      });
+      if (grew) _scrollToBottom();
+    } catch (e) {
+      if (!mounted || silent) return;
+      setState(() {
+        _error = e.toString();
+        _isLoading = false;
+      });
+    }
+  }
+
+  Future<void> _send() async {
+    final text = _input.text.trim();
+    if (text.isEmpty || _conversationId == null) return;
+    _input.clear();
+    await _deliver({'type': 'text', 'text': text});
+  }
+
+  // Location button: pick a spot on the map, then send it.
+  Future<void> _pickAndSendLocation() async {
+    if (_conversationId == null) return;
+    final picked = await Navigator.push<PickedLocation>(
+      context,
+      MaterialPageRoute(builder: (_) => const LocationPickerScreen()),
+    );
+    if (picked == null || !mounted) return;
+    await _deliver({
+      'type': 'location',
+      'location': {'lat': picked.lat, 'lng': picked.lng, 'label': picked.label},
+    });
+  }
+
+  // Shows [content] as a pending bubble, sends it, then swaps in the saved
+  // message (or marks it failed so it can be retried).
+  Future<void> _deliver(Map<String, dynamic> content) async {
+    final id = _conversationId;
+    if (id == null) return;
+
+    final pending = {
+      ...content,
+      'createdAt': DateTime.now().toUtc().toIso8601String(),
+      'failed': false,
+    };
+    setState(() => _pending.add(pending));
+    _scrollToBottom();
+
+    try {
+      final Map<String, dynamic> saved;
+      if (content['type'] == 'location') {
+        final loc = content['location'] as Map<String, dynamic>;
+        saved = await ApiService.sendLocation(
+          id,
+          _me,
+          lat: (loc['lat'] as num).toDouble(),
+          lng: (loc['lng'] as num).toDouble(),
+          label: loc['label']?.toString() ?? '',
+        );
+      } else {
+        saved = await ApiService.sendMessage(id, _me, content['text'].toString());
+      }
+      if (!mounted) return;
+      setState(() {
+        _pending.remove(pending);
+        _messages = [..._messages, saved];
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => pending['failed'] = true);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(e.toString()), backgroundColor: Colors.red),
+      );
+    }
+  }
+
+  // Re-sends a message that failed to send.
+  void _retry(Map<String, dynamic> pending) {
+    setState(() => _pending.remove(pending));
+    _deliver({
+      'type': pending['type'] ?? 'text',
+      'text': pending['text'],
+      'location': pending['location'],
+    });
+  }
+
+  void _scrollToBottom() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (_scroll.hasClients) {
+        _scroll.animateTo(
+          _scroll.position.maxScrollExtent,
+          duration: const Duration(milliseconds: 250),
+          curve: Curves.easeOut,
+        );
+      }
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: Colors.white,
+      appBar: AppBar(
+        backgroundColor: _navbarColor,
+        surfaceTintColor: _navbarColor,
+        foregroundColor: const Color(0xFF0F172A),
+        elevation: 0.5,
+        titleSpacing: 0,
+        // Tap the photo or name to view the contact's profile.
+        title: InkWell(
+          borderRadius: BorderRadius.circular(8),
+          onTap: () => openUserProfile(context, email: widget.contactEmail, name: _contactName),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 4),
+            child: Row(
+              children: [
+                UserAvatar(email: widget.contactEmail, name: _contactName, radius: 19),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        _contactName,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15, color: Color(0xFF0F172A)),
+                      ),
+                      const Text(
+                        'Tap to view profile',
+                        style: TextStyle(fontSize: 10.5, color: Colors.grey),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+      body: Column(
+        children: [
+          Expanded(child: _buildMessages()),
+          _buildComposer(),
         ],
+      ),
+    );
+  }
+
+  Widget _buildMessages() {
+    if (_isLoading) {
+      return const Center(child: CircularProgressIndicator(color: _green));
+    }
+    if (_error != null && _messages.isEmpty) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(_error!, textAlign: TextAlign.center, style: const TextStyle(color: Color(0xFF475569))),
+              const SizedBox(height: 12),
+              OutlinedButton(onPressed: _open, child: const Text('Retry')),
+            ],
+          ),
+        ),
+      );
+    }
+
+    final all = [..._messages, ..._pending];
+    if (all.isEmpty) {
+      return Center(
+        child: Container(
+          margin: const EdgeInsets.all(24),
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+          decoration: BoxDecoration(color: const Color(0xFFF1F5F9), borderRadius: BorderRadius.circular(8)),
+          child: Text(
+            'Say hello to $_contactName 👋',
+            style: const TextStyle(fontSize: 12, color: Color(0xFF54656F)),
+          ),
+        ),
+      );
+    }
+
+    return ListView.builder(
+      controller: _scroll,
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 12),
+      itemCount: all.length,
+      itemBuilder: (context, i) {
+        final msg = all[i];
+        final isPending = i >= _messages.length;
+        final time = _parseTime(msg['createdAt']) ?? DateTime.now();
+        final prevTime = i > 0 ? _parseTime(all[i - 1]['createdAt']) : null;
+        final showDay = prevTime == null || !_sameDay(prevTime, time);
+
+        return Column(
+          children: [
+            if (showDay)
+              Container(
+                margin: const EdgeInsets.symmetric(vertical: 8),
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                decoration: BoxDecoration(color: const Color(0xFFF1F5F9), borderRadius: BorderRadius.circular(8)),
+                child: Text(_dayLabel(time), style: const TextStyle(fontSize: 11, color: Color(0xFF54656F))),
+              ),
+            _buildBubble(msg, time, isPending),
+          ],
+        );
+      },
+    );
+  }
+
+  Widget _buildBubble(Map<String, dynamic> msg, DateTime time, bool isPending) {
+    final isMe = isPending || msg['senderEmail'] == _me;
+    final failed = msg['failed'] == true;
+
+    Widget status;
+    if (failed) {
+      status = const Icon(LucideIcons.alertCircle, size: 12, color: Colors.red);
+    } else if (isPending) {
+      status = const Icon(LucideIcons.clock, size: 11, color: Colors.grey);
+    } else if (msg['readAt'] != null) {
+      status = const Icon(LucideIcons.checkCheck, size: 13, color: Color(0xFF34B7F1));
+    } else {
+      status = const Icon(LucideIcons.check, size: 13, color: Colors.grey);
+    }
+
+    final isLocation = msg['type'] == 'location' && msg['location'] is Map;
+    final meta = Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text(_clock(time), style: const TextStyle(color: Color(0xFF667781), fontSize: 10)),
+        if (isMe) ...[const SizedBox(width: 3), status],
+      ],
+    );
+
+    final bubble = Container(
+      margin: const EdgeInsets.only(bottom: 4),
+      constraints: BoxConstraints(maxWidth: MediaQuery.of(context).size.width * 0.78),
+      padding: isLocation ? const EdgeInsets.all(4) : const EdgeInsets.fromLTRB(10, 7, 8, 5),
+      decoration: BoxDecoration(
+        color: isMe ? const Color(0xFFD9FDD3) : const Color(0xFFF1F5F9),
+        borderRadius: BorderRadius.only(
+          topLeft: const Radius.circular(10),
+          topRight: const Radius.circular(10),
+          bottomLeft: isMe ? const Radius.circular(10) : Radius.zero,
+          bottomRight: isMe ? Radius.zero : const Radius.circular(10),
+        ),
+      ),
+      child: isLocation
+          ? _buildLocationContent(msg['location'] as Map, meta)
+          : Wrap(
+              alignment: WrapAlignment.end,
+              crossAxisAlignment: WrapCrossAlignment.end,
+              spacing: 8,
+              children: [
+                Text(msg['text']?.toString() ?? '', style: const TextStyle(color: Color(0xFF111B21), fontSize: 14)),
+                meta,
+              ],
+            ),
+    );
+
+    return Align(
+      alignment: isMe ? Alignment.centerRight : Alignment.centerLeft,
+      child: failed
+          ? GestureDetector(onTap: () => _retry(msg), child: Tooltip(message: 'Tap to retry', child: bubble))
+          : bubble,
+    );
+  }
+
+  // Map preview + address; tap opens the spot in Google Maps.
+  Widget _buildLocationContent(Map location, Widget meta) {
+    final lat = (location['lat'] as num?)?.toDouble();
+    final lng = (location['lng'] as num?)?.toDouble();
+    if (lat == null || lng == null) return const Text('Location unavailable');
+    final label = (location['label'] ?? '').toString();
+
+    return InkWell(
+      onTap: () => openInGoogleMaps(lat, lng),
+      child: SizedBox(
+        width: 230,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            LocationPreview(lat: lat, lng: lng),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(6, 6, 6, 2),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Icon(LucideIcons.mapPin, size: 14, color: Colors.red),
+                  const SizedBox(width: 4),
+                  Expanded(
+                    child: Text(
+                      label.isNotEmpty ? label : '${lat.toStringAsFixed(5)}, ${lng.toStringAsFixed(5)}',
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontSize: 12, color: Color(0xFF111B21)),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(6, 2, 6, 2),
+              child: Row(
+                children: [
+                  const Text(
+                    'Open in Google Maps',
+                    style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.bold, color: Color(0xFF0284C7)),
+                  ),
+                  const Spacer(),
+                  meta,
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildComposer() {
+    final canSend = _input.text.trim().isNotEmpty && _conversationId != null;
+    return SafeArea(
+      top: false,
+      child: Container(
+        decoration: const BoxDecoration(
+          color: Colors.white,
+          border: Border(top: BorderSide(color: Color(0xFFE2E8F0))),
+        ),
+        padding: const EdgeInsets.fromLTRB(8, 8, 8, 8),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.end,
+          children: [
+            Expanded(
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                decoration: BoxDecoration(color: const Color(0xFFF1F5F9), borderRadius: BorderRadius.circular(24)),
+                child: TextField(
+                  controller: _input,
+                  minLines: 1,
+                  maxLines: 5,
+                  textCapitalization: TextCapitalization.sentences,
+                  style: const TextStyle(fontSize: 14),
+                  decoration: const InputDecoration(
+                    hintText: 'Message',
+                    border: InputBorder.none,
+                    contentPadding: EdgeInsets.symmetric(vertical: 12),
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(width: 4),
+            IconButton(
+              tooltip: 'Send location',
+              onPressed: _conversationId == null ? null : _pickAndSendLocation,
+              icon: const Icon(LucideIcons.mapPin, color: _darkGreen),
+            ),
+            Material(
+              color: canSend ? _darkGreen : const Color(0xFF9CA3AF),
+              shape: const CircleBorder(),
+              child: InkWell(
+                customBorder: const CircleBorder(),
+                onTap: canSend ? _send : null,
+                child: const Padding(
+                  padding: EdgeInsets.all(12),
+                  child: Icon(LucideIcons.send, color: Colors.white, size: 18),
+                ),
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
