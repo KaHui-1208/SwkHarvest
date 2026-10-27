@@ -1,10 +1,9 @@
 import 'dart:convert';
-import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:lucide_icons/lucide_icons.dart';
-import 'login_screen.dart';
 import 'services/api_service.dart';
 
 class RegistrationScreen extends StatefulWidget {
@@ -38,6 +37,12 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
   // Step 1 Controllers
   final _nameController = TextEditingController();
   final _emailController = TextEditingController();
+  // Digits after the fixed +60 prefix, e.g. 123456789.
+  final _phoneController = TextEditingController();
+
+  /// Phone number with the +60 prefix, dropping a leading 0 if the user typed
+  /// the local format (e.g. 0123456789 -> +60123456789).
+  String get _fullPhone => '+60${_phoneController.text.replaceFirst(RegExp(r'^0+'), '')}';
 
   // Step 2 Coordinates
   final _idController = TextEditingController();
@@ -102,6 +107,12 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
     }
     if (_emailController.text.trim().isEmpty || !_emailController.text.contains('@')) {
       setState(() => _errorMessage = 'Please enter a valid email address');
+      return;
+    }
+    // Malaysian numbers have 8-10 digits after +60 (mobile: 1x-xxxxxxx(x)).
+    final phoneDigits = _phoneController.text.replaceFirst(RegExp(r'^0+'), '');
+    if (!RegExp(r'^[1-9]\d{7,9}$').hasMatch(phoneDigits)) {
+      setState(() => _errorMessage = 'Please enter a valid phone number, e.g. +60 12-345 6789');
       return;
     }
     setState(() => _step = 2);
@@ -360,6 +371,7 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
     final payload = <String, dynamic>{
       'name': name,
       'email': email,
+      'phoneNumber': _fullPhone,
       'password': _passwordController.text,
       'accountType': _role,
       'role': role,
@@ -404,14 +416,6 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
 
     if (!mounted) return;
     setState(() => _isSubmitting = false);
-
-    // Persist registration into UserStore so user logins route back correctly
-    UserStore.users.add({
-      'email': email,
-      'role': role,
-      'accountType': _role,
-      'name': name,
-    });
 
     // Success dialog
     showDialog(
@@ -609,6 +613,34 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
           decoration: const InputDecoration(
             hintText: 'name@example.com',
             prefixIcon: Icon(LucideIcons.mail, size: 18),
+            filled: true,
+            fillColor: Color(0xFFF8FAFC),
+          ),
+        ),
+        const SizedBox(height: 16),
+        const Text('PHONE NUMBER', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 11, color: Colors.grey)),
+        const SizedBox(height: 6),
+        TextFormField(
+          controller: _phoneController,
+          keyboardType: TextInputType.phone,
+          inputFormatters: [
+            FilteringTextInputFormatter.digitsOnly,
+            LengthLimitingTextInputFormatter(11),
+          ],
+          decoration: const InputDecoration(
+            hintText: '123456789',
+            prefixIcon: Padding(
+              padding: EdgeInsets.only(left: 12, right: 8),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(LucideIcons.phone, size: 18),
+                  SizedBox(width: 8),
+                  Text('+60', style: TextStyle(fontWeight: FontWeight.w600, color: Color(0xFF0F172A))),
+                ],
+              ),
+            ),
+            prefixIconConstraints: BoxConstraints(minWidth: 0, minHeight: 0),
             filled: true,
             fillColor: Color(0xFFF8FAFC),
           ),
@@ -1127,6 +1159,7 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
               const Text('Review selected base details:', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 10, color: Colors.grey)),
               const SizedBox(height: 4),
               Text('• Name: ${_nameController.text}', style: const TextStyle(fontSize: 11)),
+              Text('• Phone: $_fullPhone', style: const TextStyle(fontSize: 11)),
               Text('• Base: $_selectedDivision Division', style: const TextStyle(fontSize: 11)),
               Text('• Role: ${_role == "personal" ? "Personal Account (Verified via IC)" : "Business Account (Verified via SSM)"}', style: const TextStyle(fontSize: 11)),
             ],

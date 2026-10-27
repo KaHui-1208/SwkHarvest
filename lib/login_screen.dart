@@ -5,44 +5,6 @@ import 'registration_screen.dart';
 import 'services/api_service.dart';
 import 'farmer_screen.dart';
 
-// Shared User Store to persist registered options between registration and login screens in Flutter
-class UserStore {
-  static final List<Map<String, String>> users = [
-    {
-      'email': 'farmer@swkharvest.com',
-      'role': 'farmer',
-      'accountType': 'personal',
-      'name': 'Ethan',
-      'location': 'Bario / Limbang Division',
-      'verificationCode': 'MY-IC: 750412-13-5891',
-    },
-    {
-      'email': 'personal@swkharvest.com',
-      'role': 'farmer',
-      'accountType': 'personal',
-      'name': 'Ethan',
-      'location': 'Bario / Limbang Division',
-      'verificationCode': 'MY-IC: 750412-13-5891',
-    },
-    {
-      'email': 'business@swkharvest.com',
-      'role': 'farmer',
-      'accountType': 'business',
-      'name': 'ProRestaurantXXX',
-      'location': 'Kuching Commercial Hub',
-      'verificationCode': 'SSM Reg: 202401009876 (1543210-X)',
-    },
-    {
-      'email': 'partner@swkharvest.com',
-      'role': 'partner',
-      'accountType': 'business',
-      'name': 'Evelyn Wong',
-      'location': 'Kuching Division',
-      'verificationCode': 'SSM Reg: 202301001234',
-    },
-  ];
-}
-
 class LoginScreen extends StatefulWidget {
   const LoginScreen({super.key});
 
@@ -56,6 +18,39 @@ class _LoginScreenState extends State<LoginScreen> {
   final _passwordController = TextEditingController();
   bool _obscurePassword = true;
   bool _isLoading = false;
+
+  static const _fieldTextStyle = TextStyle(fontSize: 16, color: Color(0xFF0F172A));
+
+  /// Borderless, rounded grey field whose label sits where a hint would and
+  /// floats to the top of the field (turning green) once it is focused or filled.
+  InputDecoration _fieldDecoration(String label, {Widget? suffixIcon}) {
+    const noBorder = UnderlineInputBorder(
+      borderRadius: BorderRadius.all(Radius.circular(14)),
+      borderSide: BorderSide.none,
+    );
+    return InputDecoration(
+      labelText: label,
+      labelStyle: const TextStyle(fontSize: 16, color: Color(0xFF8E8E93)),
+      floatingLabelStyle: WidgetStateTextStyle.resolveWith((states) => TextStyle(
+            fontSize: 14,
+            fontWeight: FontWeight.w600,
+            color: states.contains(WidgetState.error)
+                ? Colors.red
+                : states.contains(WidgetState.focused)
+                    ? const Color(0xFF059669)
+                    : const Color(0xFF8E8E93),
+          )),
+      suffixIcon: suffixIcon,
+      filled: true,
+      fillColor: const Color(0xFFEBEBEF),
+      contentPadding: const EdgeInsets.fromLTRB(18, 14, 18, 14),
+      border: noBorder,
+      enabledBorder: noBorder,
+      focusedBorder: noBorder,
+      errorBorder: noBorder,
+      focusedErrorBorder: noBorder,
+    );
+  }
 
   Future<void> _handleLogin() async {
     if (!_formKey.currentState!.validate()) return;
@@ -85,7 +80,7 @@ class _LoginScreenState extends State<LoginScreen> {
 
     final user = (result['user'] as Map?)?.cast<String, dynamic>() ?? {};
     final name = (user['name'] as String?)?.trim();
-    final email = (user['email'] as String?)?.trim() ?? _emailController.text.trim();
+    final email = (user['email'] as String?)?.trim() ?? '';
     final accountType = user['accountType'] as String?;
     final division = (user['division'] as String?)?.trim() ?? '';
     final idNumber = (user['idNumber'] as String?)?.trim() ?? '';
@@ -228,90 +223,37 @@ class _LoginScreenState extends State<LoginScreen> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        const Text(
-                          'EMAIL ADDRESS',
-                          style: TextStyle(
-                            fontSize: 11,
-                            fontWeight: FontWeight.bold,
-                            color: Colors.grey,
-                            letterSpacing: 1.1,
-                          ),
-                        ),
-                        const SizedBox(height: 6),
                         TextFormField(
                           controller: _emailController,
                           keyboardType: TextInputType.emailAddress,
-                          decoration: InputDecoration(
-                            hintText: 'name@example.com',
-                            prefixIcon: const Icon(LucideIcons.mail, size: 18),
-                            filled: true,
-                            fillColor: const Color(0xFFF8FAFC),
-                            border: OutlineInputBorder(
-                              borderRadius: BorderRadius.circular(10),
-                              borderSide: const BorderSide(color: Color(0xFFE2E8F0)),
-                            ),
-                            enabledBorder: OutlineInputBorder(
-                              borderRadius: BorderRadius.circular(10),
-                              borderSide: const BorderSide(color: Color(0xFFE2E8F0)),
-                            ),
-                          ),
+                          style: _fieldTextStyle,
+                          decoration: _fieldDecoration('Mobile Number or Email'),
                           validator: (value) {
-                            if (value == null || !value.contains('@')) {
-                              return 'Enter a valid email address';
-                            }
-                            return null;
+                            final input = value?.trim() ?? '';
+                            if (input.contains('@')) return null;
+                            // Phone: 8-10 digits after +60, leading 0 optional.
+                            final digits = input
+                                .replaceAll(RegExp(r'\D'), '')
+                                .replaceFirst(RegExp(r'^60'), '')
+                                .replaceFirst(RegExp(r'^0+'), '');
+                            if (RegExp(r'^[1-9]\d{7,9}$').hasMatch(digits)) return null;
+                            return 'Enter a valid email or phone number';
                           },
                         ),
-                        const SizedBox(height: 20),
-                        Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                          children: [
-                            const Text(
-                              'PASSWORD',
-                              style: TextStyle(
-                                fontSize: 11,
-                                fontWeight: FontWeight.bold,
-                                color: Colors.grey,
-                                letterSpacing: 1.1,
-                              ),
-                            ),
-                            TextButton(
-                              onPressed: () {},
-                              style: TextButton.styleFrom(padding: EdgeInsets.zero, minimumSize: Size.zero),
-                              child: const Text(
-                                'Forgot?',
-                                style: TextStyle(
-                                  color: Color(0xFF059669),
-                                  fontWeight: FontWeight.bold,
-                                  fontSize: 11,
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 6),
+                        const SizedBox(height: 16),
                         TextFormField(
                           controller: _passwordController,
                           obscureText: _obscurePassword,
-                          decoration: InputDecoration(
-                            hintText: '••••••••',
-                            prefixIcon: const Icon(LucideIcons.lock, size: 18),
+                          style: _fieldTextStyle,
+                          decoration: _fieldDecoration(
+                            'Password',
                             suffixIcon: IconButton(
                               icon: Icon(
-                                _obscurePassword ? LucideIcons.eye : LucideIcons.eyeOff,
-                                size: 18,
+                                _obscurePassword ? LucideIcons.eyeOff : LucideIcons.eye,
+                                size: 22,
+                                color: const Color(0xFF9CA3AF),
                               ),
                               onPressed: () => setState(() => _obscurePassword = !_obscurePassword),
-                            ),
-                            filled: true,
-                            fillColor: const Color(0xFFF8FAFC),
-                            border: OutlineInputBorder(
-                              borderRadius: BorderRadius.circular(10),
-                              borderSide: const BorderSide(color: Color(0xFFE2E8F0)),
-                            ),
-                            enabledBorder: OutlineInputBorder(
-                              borderRadius: BorderRadius.circular(10),
-                              borderSide: const BorderSide(color: Color(0xFFE2E8F0)),
                             ),
                           ),
                           validator: (value) {
@@ -320,6 +262,20 @@ class _LoginScreenState extends State<LoginScreen> {
                             }
                             return null;
                           },
+                        ),
+                        Align(
+                          alignment: Alignment.centerRight,
+                          child: TextButton(
+                            onPressed: () {},
+                            child: const Text(
+                              'Forgot password?',
+                              style: TextStyle(
+                                color: Color(0xFF059669),
+                                fontWeight: FontWeight.bold,
+                                fontSize: 12,
+                              ),
+                            ),
+                          ),
                         ),
                         const SizedBox(height: 24),
                         SizedBox(
@@ -342,7 +298,7 @@ class _LoginScreenState extends State<LoginScreen> {
                                     child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2),
                                   )
                                 : const Text(
-                                    'Secure Sign In',
+                                    'Sign In',
                                     style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
                                   ),
                           ),
