@@ -62,6 +62,7 @@ const publicUser = (user) => ({
   id: user._id,
   name: user.name,
   email: user.email,
+  phoneNumber: user.phoneNumber || '',
   accountType: user.accountType,
   role: user.role,
   verificationType: user.verificationType,
@@ -95,12 +96,23 @@ const dataUrlToBuffer = (value) => {
   }
 };
 
+// Accept "+60 12-345 6789", "0123456789", etc. and return +60XXXXXXXXX,
+// or null if it isn't a valid Malaysian number (8-10 digits after +60).
+const normalisePhone = (value) => {
+  const digits = String(value || '')
+    .replace(/\D/g, '')
+    .replace(/^60/, '')
+    .replace(/^0+/, '');
+  return /^[1-9]\d{7,9}$/.test(digits) ? `+60${digits}` : null;
+};
+
 // POST /api/auth/register
 router.post('/register', async (req, res) => {
   try {
     const {
       name,
       email,
+      phoneNumber,
       password,
       accountType,
       role,
@@ -132,6 +144,13 @@ router.post('/register', async (req, res) => {
         .json({ success: false, message: 'IC / SSM number is required' });
     }
 
+    const normalisedPhone = normalisePhone(phoneNumber);
+    if (!normalisedPhone) {
+      return res
+        .status(400)
+        .json({ success: false, message: 'A valid Malaysian phone number (+60) is required' });
+    }
+
     const normalisedEmail = String(email).toLowerCase().trim();
 
     const existing = await User.findOne({ email: normalisedEmail });
@@ -141,11 +160,20 @@ router.post('/register', async (req, res) => {
         .json({ success: false, message: 'An account with this email already exists' });
     }
 
+    // Phone numbers double as a login identifier, so they must be unique.
+    const phoneTaken = await User.findOne({ phoneNumber: normalisedPhone });
+    if (phoneTaken) {
+      return res
+        .status(409)
+        .json({ success: false, message: 'An account with this phone number already exists' });
+    }
+
     const hashedPassword = await bcrypt.hash(String(password), 10);
 
     const user = await User.create({
       name: String(name).trim(),
       email: normalisedEmail,
+      phoneNumber: normalisedPhone,
       password: hashedPassword,
       accountType: accountType === 'business' ? 'business' : 'personal',
       role: role === 'partner' ? 'partner' : 'farmer',
@@ -208,28 +236,42 @@ router.post('/register', async (req, res) => {
 // POST /api/auth/login
 router.post('/login', async (req, res) => {
   try {
-    const { email, password } = req.body;
+    // `identifier` may be an email or a phone number; `email` is still
+    // accepted for older clients.
+    const { identifier, email, password } = req.body;
+    const login = String(identifier || email || '').trim();
 
-    if (!email || !password) {
+    if (!login || !password) {
       return res
         .status(400)
-        .json({ success: false, message: 'Email and password are required' });
+        .json({ success: false, message: 'Email/phone number and password are required' });
     }
 
-    const normalisedEmail = String(email).toLowerCase().trim();
+    let query;
+    if (login.includes('@')) {
+      query = { email: login.toLowerCase() };
+    } else {
+      const phone = normalisePhone(login);
+      if (!phone) {
+        return res
+          .status(401)
+          .json({ success: false, message: 'Invalid email/phone number or password' });
+      }
+      query = { phoneNumber: phone };
+    }
 
-    const user = await User.findOne({ email: normalisedEmail }).select('+password');
+    const user = await User.findOne(query).select('+password');
     if (!user) {
       return res
         .status(401)
-        .json({ success: false, message: 'Invalid email or password' });
+        .json({ success: false, message: 'Invalid email/phone number or password' });
     }
 
     const match = await bcrypt.compare(String(password), user.password);
     if (!match) {
       return res
         .status(401)
-        .json({ success: false, message: 'Invalid email or password' });
+        .json({ success: false, message: 'Invalid email/phone number or password' });
     }
 
     return res.json({

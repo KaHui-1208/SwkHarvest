@@ -51,7 +51,7 @@ identity‑verified (MyKad IC for personal, SSM registration for business).
 swk_harvest/
 ├── lib/                      Flutter app — UI prototype (mock data)
 │   ├── main.dart             App entry, theme, sets home to LoginScreen
-│   ├── login_screen.dart     Login form + in-memory demo UserStore
+│   ├── login_screen.dart     Login form (email or phone number)
 │   ├── registration_screen.dart  3-step register/verify wizard
 │   ├── farmer_screen.dart    Farmer dashboard (listings, requests, orders, feedback)
 │   ├── buyer_screen.dart     Buyer dashboard (browse, requests, orders, PDF export)
@@ -98,7 +98,7 @@ swk_harvest/
 
 | Screen | File | Notes |
 | --- | --- | --- |
-| Login | `login_screen.dart` | Form + `UserStore` (4 hard‑coded demo users). Login is a 1.2s `Future.delayed` simulation — no real auth. Currently always routes to `FarmerScreen`. Has a **Test API Connection** button that calls `GET /api/test`. |
+| Login | `login_screen.dart` | Email or +60 phone number + password, checked by `POST /api/auth/login`. Currently always routes to `FarmerScreen`. Has a **Test API Connection** button that calls `GET /api/test`. |
 | Registration | `registration_screen.dart` | 3 steps: details → IC/SSM verification (mocked) → password. Nothing is persisted. |
 | Farmer dashboard | `farmer_screen.dart` | Bottom nav: Crops / Orders / Messages. Sub‑tabs: My Harvest Listings, Browse Crops, Sourcing Requests. Contracts & orders, buyer demands. Receives `accountType`, `userName`, `userEmail`, `userLoc`, `verificationCode`. |
 | Buyer dashboard | `buyer_screen.dart` | Bottom nav: Market / Orders / Messages. Sub‑tabs: Browse Crops, Sourcing Requests. Exports order documents to PDF (`pdf` + `printing`). **Not reachable from login** (import commented out). |
@@ -202,9 +202,8 @@ If running on the Android emulator, set the API base URL to
 
 ## Known gaps / next steps
 
-- **Authentication** — replace the simulated login and in‑memory `UserStore`
-  with real register/login endpoints (hashing, tokens) and wire the
-  registration wizard to the backend.
+- **Authentication** — register/login hit the backend with hashed passwords,
+  but there are no session tokens yet; add JWT (or similar) auth.
 - **Data models** — add Mongoose schemas (User, Product/Harvest, SourcingRequest,
   Order, Message, Rating, Notification) and CRUD routes.
 - **Screen integration** — swap each screen's hard‑coded lists for API calls via

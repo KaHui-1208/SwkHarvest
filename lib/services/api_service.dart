@@ -59,11 +59,12 @@ class ApiService {
   }
 
   /// Authenticates a user against the backend / MongoDB users collection.
+  /// [identifier] may be an email address or a phone number.
   ///
   /// Returns the decoded response body (`{ success, message, user }`) on
   /// success. Throws [ApiException] with a readable message otherwise.
   static Future<Map<String, dynamic>> login(
-    String email,
+    String identifier,
     String password,
   ) async {
     final http.Response response;
@@ -72,7 +73,7 @@ class ApiService {
           .post(
             Uri.parse('$baseUrl/auth/login'),
             headers: {'Content-Type': 'application/json'},
-            body: jsonEncode({'email': email, 'password': password}),
+            body: jsonEncode({'identifier': identifier, 'password': password}),
           )
           .timeout(const Duration(seconds: 20));
     } catch (e) {
