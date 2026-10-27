@@ -56,48 +56,11 @@ class _FarmerScreenState extends State<FarmerScreen> {
   String _selectedTag = 'All';
   String _selectedRatingSort = 'Default'; // 'Default', 'highest', 'lowest'
 
-  // Global buyer requests (demands) list
-  final List<Map<String, dynamic>> _buyerRequests = [
-    {
-      'id': 'req-1',
-      'title': 'Need 500kg Organic Ginger',
-      'buyerName': 'Kuching Food Terminal',
-      'category': 'Vegetables',
-      'location': 'Kuching Division',
-      'quantity': '500kg',
-      'maxPrice': 8.50,
-      'details': 'Sourcing organic highland ginger from local farms. Prefer Samarahan or Kuching area setup.',
-      'tags': ['#organic', '#ginger', '#highvolume'],
-      'rating': 4.9,
-      'date': 'Today'
-    },
-    {
-      'id': 'req-2',
-      'title': 'Sourcing Premium Black Pepper',
-      'buyerName': 'Sarawak Spices Direct',
-      'category': 'Spices',
-      'location': 'Serian Division',
-      'quantity': '200kg',
-      'maxPrice': 35.00,
-      'details': 'Sourcing premium, fully sun-dried Sarawak certified black pepper. Needs export documentation.',
-      'tags': ['#premium', '#blackpepper'],
-      'rating': 4.8,
-      'date': 'Yesterday'
-    },
-    {
-      'id': 'req-3',
-      'title': 'Highland Bario White Rice',
-      'buyerName': 'Borneo Agro Exporters',
-      'category': 'Grains',
-      'location': 'Limbang Division',
-      'quantity': '1000kg',
-      'maxPrice': 20.00,
-      'details': 'Bulk procurement of authentic premium light crop Bario white rice.',
-      'tags': ['#bario', '#rice', '#heritage'],
-      'rating': 4.7,
-      'date': '3 days ago'
-    }
-  ];
+  // Sourcing requests (buyer demands) loaded from the backend database;
+  // expired requests are filtered out by the server.
+  List<Map<String, dynamic>> _buyerRequests = [];
+  bool _isLoadingRequests = true;
+  String? _requestsError;
 
   final List<Map<String, dynamic>> _notifications = [
     {
@@ -248,6 +211,97 @@ class _FarmerScreenState extends State<FarmerScreen> {
     _loadMyListings();
     _loadMyProfilePhoto();
     _loadMarketplaceListings();
+    _loadRequests();
+  }
+
+  // Loads every live sourcing request from the backend database.
+  Future<void> _loadRequests() async {
+    setState(() {
+      _isLoadingRequests = true;
+      _requestsError = null;
+    });
+
+    try {
+      final requests = await ApiService.getRequests();
+      if (!mounted) return;
+      setState(() {
+        _buyerRequests = requests;
+        _isLoadingRequests = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _requestsError = e.toString();
+        _isLoadingRequests = false;
+      });
+    }
+  }
+
+  // Post time limits for sourcing requests, in hours. 1 hour is the
+  // "Emergency" post. Must match ALLOWED_DURATION_HOURS in requestRoutes.js.
+  static const _requestTimeLimits = <int, String>{
+    1: 'Emergency (1 hour)',
+    3: '3 hours',
+    8: '8 hours',
+    24: '1 day',
+    72: '3 days',
+    168: '7 days',
+    336: '14 days',
+    720: '30 days',
+  };
+
+  bool _isMyRequest(Map<String, dynamic> req) {
+    final me = widget.userEmail?.toLowerCase().trim() ?? '';
+    return me.isNotEmpty && req['buyerEmail']?.toString().toLowerCase() == me;
+  }
+
+  /// "Just now", "3h ago", "2 days ago" for when a request was posted.
+  String _requestPostedLabel(Map<String, dynamic> req) {
+    final created = DateTime.tryParse(req['createdAt']?.toString() ?? '');
+    if (created == null) return '';
+    final diff = DateTime.now().difference(created.toLocal());
+    if (diff.inMinutes < 1) return 'Just now';
+    if (diff.inHours < 1) return '${diff.inMinutes}m ago';
+    if (diff.inDays < 1) return '${diff.inHours}h ago';
+    return diff.inDays == 1 ? 'Yesterday' : '${diff.inDays} days ago';
+  }
+
+  /// "Expires in 5 days", "Expires in 3h" - time left before the request's
+  /// time limit runs out.
+  String _requestExpiresLabel(Map<String, dynamic> req) {
+    final expires = DateTime.tryParse(req['expiresAt']?.toString() ?? '');
+    if (expires == null) return '';
+    final left = expires.toLocal().difference(DateTime.now());
+    if (left.isNegative) return 'Expired';
+    if (left.inHours < 1) return 'Expires in ${left.inMinutes}m';
+    if (left.inDays < 1) return 'Expires in ${left.inHours}h';
+    return left.inDays == 1 ? 'Expires in 1 day' : 'Expires in ${left.inDays} days';
+  }
+
+  /// Splits "#a, b" into ['#a', '#b'], or falls back to category-based tags.
+  List<String> _parseRequestTags(String raw, String category) {
+    if (raw.trim().isEmpty) return ['#request', '#${category.toLowerCase()}'];
+    return raw
+        .split(',')
+        .map((tag) => tag.trim().startsWith('#') ? tag.trim() : '#${tag.trim()}')
+        .where((tag) => tag.length > 1)
+        .toList();
+  }
+
+  Future<void> _deleteRequest(Map<String, dynamic> req) async {
+    try {
+      await ApiService.deleteRequest(req['id'].toString(), email: widget.userEmail ?? '');
+      if (!mounted) return;
+      setState(() => _buyerRequests.removeWhere((item) => item['id'] == req['id']));
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Sourcing request deleted.')),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(e.toString()), backgroundColor: Colors.red),
+      );
+    }
   }
 
   // Loads this farmer's harvest listings from the backend database.
@@ -2005,19 +2059,21 @@ class _FarmerScreenState extends State<FarmerScreen> {
   }
 
   Widget _buildBuyerRequestsSection({required bool isFarmerView}) {
-    final myRequestsCount = _buyerRequests.where((req) {
-      final name = req['buyerName'].toString();
-      return name.contains('Self') || name.contains('Ethan');
-    }).length;
+    final myRequestsCount = _buyerRequests.where(_isMyRequest).length;
 
     final buyerDemandsCount = _buyerRequests.length - myRequestsCount;
 
-    final filteredRequests = _buyerRequests.where((req) {
-      final isMine = req['buyerName'].toString().contains('Self') || req['buyerName'].toString().contains('Ethan');
+    final visibleRequests = _buyerRequests.where((req) {
+      final isMine = _isMyRequest(req);
       if (_requestFilterIndex == 1) return !isMine;
       if (_requestFilterIndex == 2) return isMine;
       return true;
-    }).toList();
+    });
+    // Emergency posts are pinned to the top; each group keeps newest-first order.
+    final filteredRequests = [
+      ...visibleRequests.where((req) => req['isEmergency'] == true),
+      ...visibleRequests.where((req) => req['isEmergency'] != true),
+    ];
 
     return Container(
       color: const Color(0xFFF8FAFC),
@@ -2164,7 +2220,23 @@ class _FarmerScreenState extends State<FarmerScreen> {
           ),
 
           Expanded(
-            child: filteredRequests.isEmpty
+            child: _isLoadingRequests
+                ? const Center(child: CircularProgressIndicator())
+                : _requestsError != null
+                ? Center(
+                    child: Padding(
+                      padding: const EdgeInsets.all(32.0),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(_requestsError!, textAlign: TextAlign.center, style: const TextStyle(color: Colors.grey)),
+                          const SizedBox(height: 8),
+                          TextButton(onPressed: _loadRequests, child: const Text('Retry')),
+                        ],
+                      ),
+                    ),
+                  )
+                : filteredRequests.isEmpty
                 ? Center(
                     child: Padding(
                       padding: const EdgeInsets.all(32.0),
@@ -2201,7 +2273,7 @@ class _FarmerScreenState extends State<FarmerScreen> {
                     itemCount: filteredRequests.length,
                     itemBuilder: (context, index) {
                       final req = filteredRequests[index];
-                      final isMine = req['buyerName'].toString().contains('Self') || req['buyerName'].toString().contains('Ethan');
+                      final isMine = _isMyRequest(req);
 
                       return Container(
                         margin: const EdgeInsets.only(bottom: 12),
@@ -2217,19 +2289,44 @@ class _FarmerScreenState extends State<FarmerScreen> {
                             Row(
                               mainAxisAlignment: MainAxisAlignment.spaceBetween,
                               children: [
-                                Container(
-                                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                                  decoration: BoxDecoration(
-                                    color: const Color(0xFFEFF6FF),
-                                    borderRadius: BorderRadius.circular(6),
-                                  ),
-                                  child: Text(
-                                    req['category'] ?? 'Other',
-                                    style: const TextStyle(fontSize: 9.5, fontWeight: FontWeight.w800, color: Color(0xFF1D4ED8)),
-                                  ),
+                                Row(
+                                  children: [
+                                    Container(
+                                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                                      decoration: BoxDecoration(
+                                        color: const Color(0xFFEFF6FF),
+                                        borderRadius: BorderRadius.circular(6),
+                                      ),
+                                      child: Text(
+                                        req['category'] ?? 'Other',
+                                        style: const TextStyle(fontSize: 9.5, fontWeight: FontWeight.w800, color: Color(0xFF1D4ED8)),
+                                      ),
+                                    ),
+                                    if (req['isEmergency'] == true) ...[
+                                      const SizedBox(width: 6),
+                                      Container(
+                                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                                        decoration: BoxDecoration(
+                                          color: const Color(0xFFFEE2E2),
+                                          borderRadius: BorderRadius.circular(6),
+                                        ),
+                                        child: const Row(
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            Icon(LucideIcons.alertTriangle, size: 10, color: Color(0xFFDC2626)),
+                                            SizedBox(width: 3),
+                                            Text(
+                                              'EMERGENCY',
+                                              style: TextStyle(fontSize: 9.5, fontWeight: FontWeight.w800, color: Color(0xFFDC2626)),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                    ],
+                                  ],
                                 ),
                                 Text(
-                                  req['date'] ?? '',
+                                  _requestPostedLabel(req),
                                   style: const TextStyle(fontSize: 10, color: Color(0xFF94A3B8)),
                                 ),
                               ],
@@ -2242,9 +2339,22 @@ class _FarmerScreenState extends State<FarmerScreen> {
                             const SizedBox(height: 4),
                             Row(
                               children: [
+                                const Icon(LucideIcons.clock, size: 12, color: Color(0xFFD97706)),
+                                const SizedBox(width: 4),
+                                Text(
+                                  _requestExpiresLabel(req),
+                                  style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: Color(0xFFD97706)),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 4),
+                            Row(
+                              children: [
                                 const Icon(LucideIcons.user, size: 12, color: Colors.grey),
                                 const SizedBox(width: 4),
                                 Text(req['buyerName'] ?? 'Distributor', style: const TextStyle(color: Colors.grey, fontSize: 11)),
+                                // Only posters who have actually been reviewed get a rating badge.
+                                if (req['buyerRating'] case final num rating) ...[
                                 const SizedBox(width: 6),
                                 InkWell(
                                   onTap: () {
@@ -2271,19 +2381,27 @@ class _FarmerScreenState extends State<FarmerScreen> {
                                         const Icon(Icons.star, color: Colors.amber, size: 10),
                                         const SizedBox(width: 2),
                                         Text(
-                                          '${req['rating'] ?? 4.8} ↗',
+                                          '${rating.toStringAsFixed(1)} (${req['buyerRatingCount'] ?? 0}) ↗',
                                           style: const TextStyle(color: Color(0xFF92400E), fontSize: 9, fontWeight: FontWeight.bold),
                                         ),
                                       ],
                                     ),
                                   ),
                                 ),
+                                ],
                                 const SizedBox(width: 14),
                                 const Icon(LucideIcons.mapPin, size: 12, color: Colors.grey),
                                 const SizedBox(width: 4),
                                 Text(req['location'] ?? 'Sarawak', style: const TextStyle(color: Colors.grey, fontSize: 11)),
                               ],
                             ),
+                            if (_listingImageProvider(req['imageUrl'] as String?) case final sample?) ...[
+                              const SizedBox(height: 12),
+                              ClipRRect(
+                                borderRadius: BorderRadius.circular(8),
+                                child: Image(image: sample, height: 150, width: double.infinity, fit: BoxFit.cover),
+                              ),
+                            ],
                             const SizedBox(height: 12),
                             Container(
                               padding: const EdgeInsets.all(10),
@@ -2313,7 +2431,7 @@ class _FarmerScreenState extends State<FarmerScreen> {
                                   children: [
                                     const Text('TARGET MAX PRICE', style: TextStyle(fontSize: 8, fontWeight: FontWeight.bold, color: Color(0xFF94A3B8))),
                                     const SizedBox(height: 2),
-                                    Text('RM ${req['maxPrice']}/kg', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: Color(0xFF059669))),
+                                    Text(req['maxPrice'] == null ? 'Negotiable' : 'RM ${req['maxPrice']}/kg', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: Color(0xFF059669))),
                                   ],
                                 ),
                               ],
@@ -2353,14 +2471,7 @@ class _FarmerScreenState extends State<FarmerScreen> {
                                   const SizedBox(width: 8),
                                   Expanded(
                                     child: OutlinedButton.icon(
-                                      onPressed: () {
-                                        setState(() {
-                                          _buyerRequests.removeWhere((item) => item['id'] == req['id']);
-                                        });
-                                        ScaffoldMessenger.of(context).showSnackBar(
-                                          const SnackBar(content: Text('Sourcing request deleted.')),
-                                        );
-                                      },
+                                      onPressed: () => _deleteRequest(req),
                                       icon: const Icon(LucideIcons.trash2, size: 14, color: Colors.red),
                                       label: const Text('Delete', style: TextStyle(fontSize: 11, color: Colors.red, fontWeight: FontWeight.bold)),
                                       style: OutlinedButton.styleFrom(
@@ -2409,6 +2520,66 @@ class _FarmerScreenState extends State<FarmerScreen> {
     );
   }
 
+  /// Optional "sample photo" box for the request sheets: tap to pick a photo,
+  /// tap again to replace it, or remove it with the x button.
+  Widget _buildRequestImagePicker(String imageUrl, void Function(String) onChanged) {
+    final image = _listingImageProvider(imageUrl);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const Text(
+          'Sample Photo (optional)',
+          style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12, color: Colors.grey),
+        ),
+        const SizedBox(height: 8),
+        InkWell(
+          borderRadius: BorderRadius.circular(12),
+          onTap: () async {
+            final img = await _pickListingImage();
+            if (img != null) onChanged(img.dataUrl);
+          },
+          child: Container(
+            height: image != null ? 140 : null,
+            padding: const EdgeInsets.symmetric(vertical: 16, horizontal: 16),
+            decoration: BoxDecoration(
+              color: const Color(0xFFF8FAFC),
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: const Color(0xFFCBD5E1)),
+              image: image != null ? DecorationImage(image: image, fit: BoxFit.cover) : null,
+            ),
+            child: image != null
+                ? Align(
+                    alignment: Alignment.topRight,
+                    child: InkWell(
+                      onTap: () => onChanged(''),
+                      child: Container(
+                        padding: const EdgeInsets.all(4),
+                        decoration: const BoxDecoration(color: Colors.black54, shape: BoxShape.circle),
+                        child: const Icon(LucideIcons.x, size: 14, color: Colors.white),
+                      ),
+                    ),
+                  )
+                : const Column(
+                    children: [
+                      Icon(LucideIcons.camera, color: Color(0xFF059669), size: 24),
+                      SizedBox(height: 6),
+                      Text(
+                        'Add a photo of the item you need',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(fontWeight: FontWeight.bold, fontSize: 11, color: Color(0xFF334155)),
+                      ),
+                      Text(
+                        'Helps sellers see exactly what you want',
+                        style: TextStyle(fontSize: 9, color: Colors.grey),
+                      ),
+                    ],
+                  ),
+          ),
+        ),
+      ],
+    );
+  }
+
   void _showAddRequestSheet() {
     final titleController = TextEditingController();
     final quantityController = TextEditingController();
@@ -2417,6 +2588,9 @@ class _FarmerScreenState extends State<FarmerScreen> {
     final tagsController = TextEditingController();
     String selectedCategory = 'Vegetables';
     String selectedLocation = 'Kuching Division';
+    int? selectedDurationHours;
+    bool isPosting = false;
+    String sampleImageUrl = '';
 
     showModalBottomSheet(
       context: context,
@@ -2583,6 +2757,57 @@ class _FarmerScreenState extends State<FarmerScreen> {
                         contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 10),
                       ),
                     ),
+                    const SizedBox(height: 12),
+                    _buildRequestImagePicker(
+                      sampleImageUrl,
+                      (url) => setSheetState(() => sampleImageUrl = url),
+                    ),
+                    const SizedBox(height: 12),
+                    DropdownButtonFormField<int>(
+                      initialValue: selectedDurationHours,
+                      decoration: const InputDecoration(
+                        labelText: 'Post Time Limit',
+                        hintText: 'How long should this request stay live?',
+                        prefixIcon: Icon(LucideIcons.clock, size: 18),
+                        border: OutlineInputBorder(),
+                        contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                      ),
+                      items: _requestTimeLimits.entries
+                          .map((option) => DropdownMenuItem(
+                                value: option.key,
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    if (option.key == 1) ...[
+                                      const Icon(LucideIcons.alertTriangle, size: 14, color: Colors.red),
+                                      const SizedBox(width: 6),
+                                    ],
+                                    Text(
+                                      option.value,
+                                      style: TextStyle(
+                                        fontSize: 13,
+                                        fontWeight: option.key == 1 ? FontWeight.bold : FontWeight.normal,
+                                        color: option.key == 1 ? Colors.red : null,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ))
+                          .toList(),
+                      onChanged: (val) => setSheetState(() => selectedDurationHours = val),
+                    ),
+                    if (selectedDurationHours != null) ...[
+                      const SizedBox(height: 6),
+                      Text(
+                        selectedDurationHours == 1
+                            ? 'Marked as EMERGENCY and removed from the board after 1 hour.'
+                            : 'Request will be removed from the board after ${_requestTimeLimits[selectedDurationHours]}.',
+                        style: TextStyle(
+                          fontSize: 11,
+                          color: selectedDurationHours == 1 ? Colors.red : const Color(0xFF64748B),
+                        ),
+                      ),
+                    ],
                     const SizedBox(height: 18),
                     ElevatedButton(
                       style: ElevatedButton.styleFrom(
@@ -2590,67 +2815,80 @@ class _FarmerScreenState extends State<FarmerScreen> {
                         padding: const EdgeInsets.symmetric(vertical: 14),
                         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
                       ),
-                      onPressed: () {
-                        if (titleController.text.trim().isEmpty) {
+                      onPressed: isPosting
+                          ? null
+                          : () async {
+                        final title = titleController.text.trim();
+                        if (title.isEmpty) {
                           ScaffoldMessenger.of(context).showSnackBar(
                             const SnackBar(content: Text('Please specify a title for the crop request.')),
                           );
                           return;
                         }
-
-                        final rawTagsAndHash = tagsController.text.trim();
-                        List<String> tagsList = [];
-                        if (rawTagsAndHash.isNotEmpty) {
-                          tagsList = rawTagsAndHash
-                              .split(',')
-                              .map((tag) => tag.trim().startsWith('#') ? tag.trim() : '#${tag.trim()}')
-                              .where((tag) => tag.length > 1)
-                              .toList();
-                        } else {
-                          tagsList = ['#farmerreq', '#${selectedCategory.toLowerCase()}'];
+                        if (selectedDurationHours == null) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(content: Text('Please choose a time limit for the request.')),
+                          );
+                          return;
                         }
 
-                        final priceVal = double.tryParse(maxPriceController.text) ?? 8.50;
-
-                        setState(() {
-                          _buyerRequests.insert(0, {
-                            'id': 'req-${DateTime.now().millisecondsSinceEpoch}',
-                            'title': titleController.text.trim(),
-                            'buyerName': 'Ethan (Self)',
+                        setSheetState(() => isPosting = true);
+                        final Map<String, dynamic> created;
+                        try {
+                          created = await ApiService.createRequest({
+                            'title': title,
                             'category': selectedCategory,
                             'location': selectedLocation,
-                            'quantity': quantityController.text.trim().isNotEmpty ? quantityController.text.trim() : 'Negotiable',
-                            'maxPrice': priceVal,
-                            'details': detailsController.text.trim().isNotEmpty
-                                ? detailsController.text.trim()
-                                : 'Farmer sourcing request for agricultural produce / supplies.',
-                            'tags': tagsList,
-                            'date': 'Just now',
-                            'rating': 4.9,
+                            'quantity': quantityController.text.trim(),
+                            'maxPrice': double.tryParse(maxPriceController.text.trim()),
+                            'details': detailsController.text.trim(),
+                            'tags': _parseRequestTags(tagsController.text, selectedCategory),
+                            'imageUrl': sampleImageUrl,
+                            'durationHours': selectedDurationHours,
+                            'buyerName': widget.userName ?? 'User',
+                            'buyerEmail': widget.userEmail ?? '',
                           });
+                        } catch (e) {
+                          setSheetState(() => isPosting = false);
+                          if (!mounted) return;
+                          ScaffoldMessenger.of(this.context).showSnackBar(
+                            SnackBar(content: Text(e.toString()), backgroundColor: Colors.red),
+                          );
+                          return;
+                        }
+                        if (!mounted) return;
+
+                        setState(() {
+                          _buyerRequests.insert(0, created);
 
                           _notifications.insert(0, {
                             'id': 'fn-req-${DateTime.now().millisecondsSinceEpoch}',
                             'title': 'Sourcing Request Live',
-                            'message': 'Successfully broadcasted sourcing request for ${titleController.text.trim()}.',
+                            'message': 'Successfully broadcasted sourcing request for $title.',
                             'time': 'Just now',
                             'isRead': false,
                             'type': 'info'
                           });
                         });
 
-                        Navigator.pop(bc);
-                        ScaffoldMessenger.of(context).showSnackBar(
+                        if (bc.mounted) Navigator.pop(bc);
+                        ScaffoldMessenger.of(this.context).showSnackBar(
                           const SnackBar(
                             content: Text('Sourcing request successfully broadcasted over Sarawak harvest network!'),
                             backgroundColor: Color(0xFF059669),
                           ),
                         );
                       },
-                      child: const Text(
-                        'PUBLISH SOURCING REQUEST',
-                        style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold),
-                      ),
+                      child: isPosting
+                          ? const SizedBox(
+                              height: 18,
+                              width: 18,
+                              child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                            )
+                          : const Text(
+                              'PUBLISH SOURCING REQUEST',
+                              style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold),
+                            ),
                     ),
                   ],
                 ),
@@ -2672,6 +2910,7 @@ class _FarmerScreenState extends State<FarmerScreen> {
     );
     String selectedCategory = req['category'] ?? 'Vegetables';
     String selectedLocation = req['location'] ?? 'Kuching Division';
+    String sampleImageUrl = req['imageUrl']?.toString() ?? '';
 
     showModalBottomSheet(
       context: context,
@@ -2847,6 +3086,11 @@ class _FarmerScreenState extends State<FarmerScreen> {
                         contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 10),
                       ),
                     ),
+                    const SizedBox(height: 12),
+                    _buildRequestImagePicker(
+                      sampleImageUrl,
+                      (url) => setSheetState(() => sampleImageUrl = url),
+                    ),
                     const SizedBox(height: 18),
                     ElevatedButton(
                       style: ElevatedButton.styleFrom(
@@ -2854,35 +3098,36 @@ class _FarmerScreenState extends State<FarmerScreen> {
                         padding: const EdgeInsets.symmetric(vertical: 14),
                         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
                       ),
-                      onPressed: () {
-                        if (titleController.text.trim().isEmpty) return;
+                      onPressed: () async {
+                        final title = titleController.text.trim();
+                        if (title.isEmpty) return;
 
-                        final rawTagsAndHash = tagsController.text.trim();
-                        List<String> tagsList = [];
-                        if (rawTagsAndHash.isNotEmpty) {
-                          tagsList = rawTagsAndHash
-                              .split(',')
-                              .map((tag) => tag.trim().startsWith('#') ? tag.trim() : '#${tag.trim()}')
-                              .where((tag) => tag.length > 1)
-                              .toList();
-                        } else {
-                          tagsList = ['#farmerreq', '#${selectedCategory.toLowerCase()}'];
+                        final Map<String, dynamic> updated;
+                        try {
+                          updated = await ApiService.updateRequest(req['id'].toString(), {
+                            'title': title,
+                            'category': selectedCategory,
+                            'location': selectedLocation,
+                            'quantity': quantityController.text.trim(),
+                            'maxPrice': double.tryParse(maxPriceController.text.trim()),
+                            'details': detailsController.text.trim(),
+                            'tags': _parseRequestTags(tagsController.text, selectedCategory),
+                            'imageUrl': sampleImageUrl,
+                            'buyerEmail': widget.userEmail ?? '',
+                          });
+                        } catch (e) {
+                          if (!mounted) return;
+                          ScaffoldMessenger.of(this.context).showSnackBar(
+                            SnackBar(content: Text(e.toString()), backgroundColor: Colors.red),
+                          );
+                          return;
                         }
+                        if (!mounted) return;
 
-                        final priceVal = double.tryParse(maxPriceController.text) ?? 8.50;
+                        setState(() => req.addAll(updated));
 
-                        setState(() {
-                          req['title'] = titleController.text.trim();
-                          req['category'] = selectedCategory;
-                          req['location'] = selectedLocation;
-                          req['quantity'] = quantityController.text.trim().isNotEmpty ? quantityController.text.trim() : 'Negotiable';
-                          req['maxPrice'] = priceVal;
-                          req['details'] = detailsController.text.trim();
-                          req['tags'] = tagsList;
-                        });
-
-                        Navigator.pop(bc);
-                        ScaffoldMessenger.of(context).showSnackBar(
+                        if (bc.mounted) Navigator.pop(bc);
+                        ScaffoldMessenger.of(this.context).showSnackBar(
                           const SnackBar(
                             content: Text('Sourcing request updated successfully!'),
                             backgroundColor: Color(0xFF059669),

@@ -374,6 +374,56 @@ class ApiService {
   }
 
   // ---------------------------------------------------------------------------
+  // Sourcing requests
+  // ---------------------------------------------------------------------------
+
+  /// Fetches every sourcing request that hasn't passed its time limit yet.
+  static Future<List<Map<String, dynamic>>> getRequests() async {
+    final body = await _chatRequest(
+      () => http.get(Uri.parse('$baseUrl/requests')),
+      'Failed to load requests',
+    );
+    final list = body['requests'];
+    return list is List ? list.whereType<Map<String, dynamic>>().toList() : [];
+  }
+
+  /// Posts a new sourcing request; `durationDays` sets how long it stays live.
+  static Future<Map<String, dynamic>> createRequest(Map<String, dynamic> payload) async {
+    final body = await _chatRequest(
+      () => http.post(
+        Uri.parse('$baseUrl/requests'),
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode(payload),
+      ),
+      'Failed to post request',
+    );
+    return (body['request'] as Map?)?.cast<String, dynamic>() ?? {};
+  }
+
+  /// Updates a sourcing request owned by `payload['buyerEmail']`.
+  static Future<Map<String, dynamic>> updateRequest(String id, Map<String, dynamic> payload) async {
+    final body = await _chatRequest(
+      () => http.put(
+        Uri.parse('$baseUrl/requests/$id'),
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode(payload),
+      ),
+      'Failed to update request',
+    );
+    return (body['request'] as Map?)?.cast<String, dynamic>() ?? {};
+  }
+
+  /// Deletes a sourcing request owned by [email].
+  static Future<void> deleteRequest(String id, {required String email}) async {
+    await _chatRequest(
+      () => http.delete(
+        Uri.parse('$baseUrl/requests/$id?email=${Uri.encodeQueryComponent(email)}'),
+      ),
+      'Failed to delete request',
+    );
+  }
+
+  // ---------------------------------------------------------------------------
   // In-app chat
   // ---------------------------------------------------------------------------
 

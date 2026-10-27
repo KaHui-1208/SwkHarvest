@@ -85,6 +85,17 @@ const userSchema = new mongoose.Schema(
       type: Boolean,
       default: false,
     },
+    // Average review score (1-5) and number of reviews received. Null/0
+    // until the user has actually been reviewed, so nobody shows a rating
+    // they haven't earned.
+    rating: {
+      type: Number,
+      default: null,
+    },
+    ratingCount: {
+      type: Number,
+      default: 0,
+    },
   },
   { timestamps: true }
 );
