@@ -97,74 +97,13 @@ class _FarmerScreenState extends State<FarmerScreen> {
     }
   ];
 
-  // Active sales & supply contracts where commercial buyers order from this farmer ("My Contract")
-  final List<Map<String, dynamic>> _myContracts = [
-    {
-      'id': 'CNT-8821',
-      'cropName': 'Bario Highland Red Rice',
-      'quantity': 300,
-      'price': 5550.00,
-      'buyer': 'Kuching Food Terminal',
-      'farmer': 'Ethan (Your Farm)',
-      'status': 'Active Escrow',
-      'address': 'Kuching Port Cold Storage, Bay 4',
-      'date': 'Today',
-      'deliveryProofImg': 'https://images.unsplash.com/photo-1586528116311-ad8dd3c8310d?auto=format&fit=crop&w=400&q=80',
-    },
-    {
-      'id': 'CNT-8740',
-      'cropName': 'Limbang Sweet Potatoes',
-      'quantity': 500,
-      'price': 3100.00,
-      'buyer': 'Sibu Wholesalers Depot',
-      'farmer': 'Ethan (Your Farm)',
-      'status': 'In Transit',
-      'address': 'Sibu Wholesalers Depot, Lane 5',
-      'date': 'Yesterday',
-    },
-    {
-      'id': 'CNT-8612',
-      'cropName': 'Genting Highlands Premium Pepper',
-      'quantity': 100,
-      'price': 3400.00,
-      'buyer': 'Sarawak Spices Direct',
-      'farmer': 'Ethan (Your Farm)',
-      'status': 'Delivered',
-      'address': 'Bintulu Logistics Hub, Dock 2',
-      'date': '4 days ago',
-      'paymentStatus': 'Paid (Post-Delivery)',
-      'paymentPdfName': 'Txn_Payment_Receipt_CNT-8612.pdf',
-      'paymentPdfDate': '2 days ago',
-      'buyerRating': 5,
-      'buyerFeedback': 'Prompt dispatch and excellent export quality pepper grains!',
-    },
-  ];
-
-  // Purchases made by the farmer from other growers in marketplace ("My Order")
-  final List<Map<String, dynamic>> _myOrders = [
-    {
-      'id': 'ORD-3024',
-      'cropName': 'Genting Highlands Premium Pepper',
-      'quantity': 20,
-      'price': 680.00,
-      'farmer': 'Douglas Panyau',
-      'buyer': 'Ethan (Your Farm)',
-      'status': 'Preparing',
-      'address': 'Kuching Port Cold Warehouse, Block 12',
-      'date': 'Today'
-    },
-    {
-      'id': 'ORD-2945',
-      'cropName': 'Bario Highland Seed Grain',
-      'quantity': 50,
-      'price': 925.00,
-      'farmer': 'Highland Seed Cooperatives',
-      'buyer': 'Ethan (Your Farm)',
-      'status': 'Delivered',
-      'address': 'Serian Farm Storage Shed, Lot 14',
-      'date': '3 days ago'
-    }
-  ];
+  // Orders loaded from the backend database, created when a buyer accepts a
+  // deal in chat. "My Contract" = orders where this user is the seller,
+  // "My Order" = orders where this user is the buyer.
+  List<Map<String, dynamic>> _myContracts = [];
+  List<Map<String, dynamic>> _myOrders = [];
+  bool _isLoadingOrders = true;
+  String? _ordersError;
 
   // Logged-in user's profile photo (data URL), shown on the Profile tab.
   String _myProfilePhoto = '';
@@ -212,6 +151,70 @@ class _FarmerScreenState extends State<FarmerScreen> {
     _loadMyProfilePhoto();
     _loadMarketplaceListings();
     _loadRequests();
+    _loadOrders();
+  }
+
+  // Loads this user's orders (sales and purchases) from the backend database.
+  Future<void> _loadOrders() async {
+    final email = widget.userEmail?.toLowerCase().trim() ?? '';
+    if (email.isEmpty) {
+      setState(() => _isLoadingOrders = false);
+      return;
+    }
+
+    setState(() {
+      _isLoadingOrders = _myContracts.isEmpty && _myOrders.isEmpty;
+      _ordersError = null;
+    });
+
+    try {
+      final orders = await ApiService.getOrders(email);
+      if (!mounted) return;
+      setState(() {
+        _myContracts = [
+          for (final o in orders)
+            if (o['sellerEmail'] == email) _orderToCard(o),
+        ];
+        _myOrders = [
+          for (final o in orders)
+            if (o['buyerEmail'] == email) _orderToCard(o),
+          // Keep marketplace orders placed this session (not saved to the database yet).
+          ..._myOrders.where((o) => o['dbId'] == null),
+        ];
+        _isLoadingOrders = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _ordersError = e.toString();
+        _isLoadingOrders = false;
+      });
+    }
+  }
+
+  /// Converts a database order into the map shape the order cards use.
+  Map<String, dynamic> _orderToCard(Map<String, dynamic> o) {
+    final isDelivery = o['method'] == 'delivery';
+    final date = DateTime.tryParse(o['date']?.toString() ?? '')?.toLocal();
+    final created = DateTime.tryParse(o['createdAt']?.toString() ?? '')?.toLocal();
+    const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    String fmt(DateTime d) => '${d.day} ${months[d.month - 1]} ${d.year}';
+    final quantity = o['quantity'] as num? ?? 0;
+
+    return {
+      'dbId': o['id'],
+      'id': o['orderNumber'] ?? '',
+      'cropName': o['item'] ?? 'Produce',
+      'quantity': quantity == quantity.roundToDouble() ? quantity.toInt() : quantity,
+      'unit': o['unit'] ?? 'kg',
+      'price': (o['totalPrice'] as num? ?? 0).toDouble(),
+      'farmer': o['sellerName'],
+      'buyer': o['buyerName'],
+      'status': o['status'] ?? 'Preparing',
+      'method': o['method'],
+      'address': '${isDelivery ? 'Delivery' : 'Self-collection'}${date == null ? '' : ' on ${fmt(date)}'}',
+      'date': created == null ? 'Today' : fmt(created),
+    };
   }
 
   // Loads every live sourcing request from the backend database.
@@ -566,6 +569,8 @@ class _FarmerScreenState extends State<FarmerScreen> {
             _bottomNavIndex = index;
             _showNotifications = false;
           });
+          // Pick up orders created from deals accepted since the last visit.
+          if (index == 1) _loadOrders();
         },
         items: const [
           BottomNavigationBarItem(
@@ -1300,6 +1305,7 @@ class _FarmerScreenState extends State<FarmerScreen> {
     required String contactEmail,
     required String contactName,
     String? initialMessage,
+    String? requestId,
   }) {
     final me = widget.userEmail ?? '';
     if (me.isEmpty) {
@@ -1317,6 +1323,7 @@ class _FarmerScreenState extends State<FarmerScreen> {
           contactEmail: contactEmail,
           contactName: contactName,
           initialMessage: initialMessage,
+          requestId: requestId,
         ),
       ),
     );
@@ -2497,6 +2504,7 @@ class _FarmerScreenState extends State<FarmerScreen> {
                                     _openChatWith(
                                       contactEmail: buyerEmail,
                                       contactName: req['buyerName']?.toString() ?? '',
+                                      requestId: req['id']?.toString(),
                                       initialMessage: "Hi ${req['buyerName'] ?? 'Partner'}, I saw your active Sarawak Sourcing Request for '${req['title']}'. We have high-quality, fully sun-dried stocks available for logistics transit. Let's arrange dispatch!",
                                     );
                                   },
@@ -4121,9 +4129,25 @@ class _FarmerScreenState extends State<FarmerScreen> {
         ),
 
         Expanded(
-          child: _contractsSubTabNavIndex == 0
-              ? _buildSalesContractsView()
-              : _buildFarmerOrdersView(),
+          child: _isLoadingOrders
+              ? const Center(child: CircularProgressIndicator())
+              : _ordersError != null
+                  ? Center(
+                      child: Padding(
+                        padding: const EdgeInsets.all(24),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(_ordersError!, textAlign: TextAlign.center, style: const TextStyle(color: Colors.grey)),
+                            const SizedBox(height: 8),
+                            TextButton(onPressed: _loadOrders, child: const Text('Retry')),
+                          ],
+                        ),
+                      ),
+                    )
+                  : _contractsSubTabNavIndex == 0
+                      ? _buildSalesContractsView()
+                      : _buildFarmerOrdersView(),
         ),
       ],
     );
@@ -4141,7 +4165,7 @@ class _FarmerScreenState extends State<FarmerScreen> {
               const SizedBox(height: 12),
               const Text('No Sales Contracts Active', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16, color: Color(0xFF0F172A))),
               const SizedBox(height: 6),
-              const Text('When commercial buyers or terminals order produce from your farm listings, contract details appear here.', textAlign: TextAlign.center, style: TextStyle(fontSize: 12, color: Colors.grey)),
+              const Text('When a buyer accepts a deal you proposed in chat, the order appears here.', textAlign: TextAlign.center, style: TextStyle(fontSize: 12, color: Colors.grey)),
             ],
           ),
         ),
@@ -4225,7 +4249,7 @@ class _FarmerScreenState extends State<FarmerScreen> {
                           ),
                           const SizedBox(height: 2),
                           Text(
-                            'Buyer: ${ord['buyer'] ?? 'Kuching Food Terminal'} • ${ord['quantity']}kg',
+                            'Buyer: ${ord['buyer'] ?? 'Buyer'} • ${ord['quantity']} ${ord['unit'] ?? 'kg'}',
                             style: const TextStyle(color: Color(0xFF2563EB), fontWeight: FontWeight.w600, fontSize: 11),
                           ),
                         ],
@@ -4245,7 +4269,7 @@ class _FarmerScreenState extends State<FarmerScreen> {
                     const SizedBox(width: 6),
                     Expanded(
                       child: Text(
-                        'Deliver to: ${ord['address']}',
+                        ord['method'] != null ? ord['address'] : 'Deliver to: ${ord['address']}',
                         style: const TextStyle(color: Colors.grey, fontSize: 11),
                       ),
                     ),
@@ -4615,7 +4639,7 @@ class _FarmerScreenState extends State<FarmerScreen> {
                           ),
                           const SizedBox(height: 2),
                           Text(
-                            'Purchased from: ${ord['farmer'] ?? 'Other Farmer'} • ${ord['quantity']}kg',
+                            'Purchased from: ${ord['farmer'] ?? 'Other Farmer'} • ${ord['quantity']} ${ord['unit'] ?? 'kg'}',
                             style: const TextStyle(color: Color(0xFF059669), fontWeight: FontWeight.w600, fontSize: 11),
                           ),
                         ],
@@ -4635,7 +4659,7 @@ class _FarmerScreenState extends State<FarmerScreen> {
                     const SizedBox(width: 6),
                     Expanded(
                       child: Text(
-                        'Delivery Address: ${ord['address']}',
+                        ord['method'] != null ? ord['address'] : 'Delivery Address: ${ord['address']}',
                         style: const TextStyle(color: Colors.grey, fontSize: 11),
                       ),
                     ),

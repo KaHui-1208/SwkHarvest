@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 
+import 'deal_proposal.dart';
 import 'location_picker_screen.dart';
 import 'services/api_service.dart';
 import 'user_profile_screen.dart';
@@ -409,6 +410,10 @@ class ChatConversationScreen extends StatefulWidget {
   /// Pre-filled into the message box (not sent automatically).
   final String? initialMessage;
 
+  /// Sourcing request the chat is opened from. Links the chat to it, so deal
+  /// proposals use the request's item name.
+  final String? requestId;
+
   const ChatConversationScreen({
     super.key,
     required this.currentUserEmail,
@@ -417,6 +422,7 @@ class ChatConversationScreen extends StatefulWidget {
     required this.contactName,
     this.conversationId,
     this.initialMessage,
+    this.requestId,
   });
 
   @override
@@ -435,6 +441,16 @@ class _ChatConversationScreenState extends State<ChatConversationScreen> {
   bool _isLoading = true;
   String? _error;
   Timer? _poller;
+  // Ids of deal messages whose Accept/Reject is being sent.
+  final Set<String> _answeringDeals = {};
+  // Title of the sourcing request this chat is linked to; locks the item
+  // name in Propose Deal.
+  String? _requestTitle;
+
+  void _readRequest(Map<String, dynamic> conversation) {
+    final request = conversation['request'];
+    _requestTitle = request is Map ? request['title']?.toString() : null;
+  }
 
   String get _me => widget.currentUserEmail.toLowerCase().trim();
 
@@ -462,14 +478,16 @@ class _ChatConversationScreenState extends State<ChatConversationScreen> {
       _error = null;
     });
     try {
-      if (_conversationId == null) {
+      if (_conversationId == null || widget.requestId != null) {
         final c = await ApiService.startConversation(
           email: _me,
           name: widget.currentUserName,
           otherEmail: widget.contactEmail,
           otherName: widget.contactName,
+          requestId: widget.requestId,
         );
         _conversationId = c['id']?.toString();
+        _readRequest(c);
         final name = c['otherName']?.toString();
         if (name != null && name.isNotEmpty) _contactName = name;
       }
@@ -488,10 +506,12 @@ class _ChatConversationScreenState extends State<ChatConversationScreen> {
     final id = _conversationId;
     if (id == null) return;
     try {
-      final msgs = await ApiService.getMessages(id, _me);
+      final result = await ApiService.getMessages(id, _me);
+      final msgs = result.messages;
       if (!mounted) return;
       final grew = msgs.length != _messages.length;
       setState(() {
+        _readRequest(result.conversation);
         _messages = msgs;
         _isLoading = false;
       });
@@ -526,6 +546,69 @@ class _ChatConversationScreenState extends State<ChatConversationScreen> {
     });
   }
 
+  // Propose Deal button: the seller fills in the offer, then it is sent as a
+  // deal card the other side can accept or reject.
+  Future<void> _proposeDeal() async {
+    if (_conversationId == null) return;
+    final deal = await showDealProposalSheet(context, lockedItem: _requestTitle);
+    if (deal == null || !mounted) return;
+    await _deliver({'type': 'deal', 'deal': deal});
+  }
+
+  Future<void> _respondToDeal(Map<String, dynamic> msg, {required bool accept}) async {
+    final id = _conversationId;
+    final messageId = msg['id']?.toString();
+    if (id == null || messageId == null) return;
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(accept ? 'Accept this deal?' : 'Reject this deal?'),
+        content: Text(accept
+            ? 'You are agreeing to $_contactName\'s offer. This cannot be undone.'
+            : '$_contactName will be told you rejected the offer. This cannot be undone.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: Text(accept ? 'Accept' : 'Reject',
+                style: TextStyle(color: accept ? _green : Colors.red, fontWeight: FontWeight.bold)),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+
+    setState(() => _answeringDeals.add(messageId));
+    try {
+      final result = await ApiService.respondToDeal(id, messageId, _me, accept: accept);
+      if (!mounted) return;
+      setState(() {
+        _messages = [
+          for (final m in _messages) m['id']?.toString() == messageId ? result.message : m,
+        ];
+      });
+      final order = result.order;
+      if (order != null) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Order ${order['orderNumber']} created. You can find it in the Orders tab.'),
+            backgroundColor: _green,
+          ),
+        );
+      }
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(e.toString()), backgroundColor: Colors.red),
+      );
+      // The deal may have been answered elsewhere; show its real status.
+      _refresh(silent: true);
+    } finally {
+      if (mounted) setState(() => _answeringDeals.remove(messageId));
+    }
+  }
+
   // Shows [content] as a pending bubble, sends it, then swaps in the saved
   // message (or marks it failed so it can be retried).
   Future<void> _deliver(Map<String, dynamic> content) async {
@@ -542,7 +625,9 @@ class _ChatConversationScreenState extends State<ChatConversationScreen> {
 
     try {
       final Map<String, dynamic> saved;
-      if (content['type'] == 'location') {
+      if (content['type'] == 'deal') {
+        saved = await ApiService.sendDeal(id, _me, (content['deal'] as Map).cast<String, dynamic>());
+      } else if (content['type'] == 'location') {
         final loc = content['location'] as Map<String, dynamic>;
         saved = await ApiService.sendLocation(
           id,
@@ -575,6 +660,7 @@ class _ChatConversationScreenState extends State<ChatConversationScreen> {
       'type': pending['type'] ?? 'text',
       'text': pending['text'],
       'location': pending['location'],
+      'deal': pending['deal'],
     });
   }
 
@@ -727,6 +813,28 @@ class _ChatConversationScreenState extends State<ChatConversationScreen> {
       ],
     );
 
+    if (msg['type'] == 'deal' && msg['deal'] is Map) {
+      final messageId = msg['id']?.toString();
+      final card = Padding(
+        padding: const EdgeInsets.only(bottom: 6),
+        child: DealCard(
+          deal: msg['deal'] as Map,
+          isMine: isMe,
+          otherName: _contactName,
+          meta: meta,
+          busy: messageId != null && _answeringDeals.contains(messageId),
+          onAccept: isPending ? null : () => _respondToDeal(msg, accept: true),
+          onReject: isPending ? null : () => _respondToDeal(msg, accept: false),
+        ),
+      );
+      return Align(
+        alignment: isMe ? Alignment.centerRight : Alignment.centerLeft,
+        child: failed
+            ? GestureDetector(onTap: () => _retry(msg), child: Tooltip(message: 'Tap to retry', child: card))
+            : card,
+      );
+    }
+
     final bubble = Container(
       margin: const EdgeInsets.only(bottom: 4),
       constraints: BoxConstraints(maxWidth: MediaQuery.of(context).size.width * 0.78),
@@ -845,6 +953,11 @@ class _ChatConversationScreenState extends State<ChatConversationScreen> {
               ),
             ),
             const SizedBox(width: 4),
+            IconButton(
+              tooltip: 'Propose deal',
+              onPressed: _conversationId == null ? null : _proposeDeal,
+              icon: const Icon(LucideIcons.fileSignature, color: _darkGreen),
+            ),
             IconButton(
               tooltip: 'Send location',
               onPressed: _conversationId == null ? null : _pickAndSendLocation,
