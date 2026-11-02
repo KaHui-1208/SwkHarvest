@@ -3,6 +3,8 @@ const express = require('express');
 const Conversation = require('../models/Conversation');
 const Message = require('../models/Message');
 const User = require('../models/User');
+const Request = require('../models/Request');
+const { createOrderFromDeal, publicOrder } = require('./orderRoutes');
 
 const router = express.Router();
 
@@ -19,6 +21,9 @@ const publicConversation = (conversation, me) => {
     lastSenderEmail: conversation.lastSenderEmail,
     lastMessageAt: conversation.lastMessageAt,
     unreadCount: conversation.unread.get(me) || 0,
+    request: conversation.request?.title
+      ? { id: conversation.request.id, title: conversation.request.title }
+      : null,
   };
 };
 
@@ -28,9 +33,61 @@ const publicMessage = (message) => ({
   type: message.type || 'text',
   text: message.text,
   location: message.type === 'location' ? message.location : undefined,
+  deal: message.type === 'deal' ? message.deal : undefined,
   createdAt: message.createdAt,
   readAt: message.readAt,
 });
+
+const DEAL_UNITS = ['kg', 'g', 'tonne', 'pcs', 'bundle', 'crate', 'sack'];
+const DEAL_METHODS = ['delivery', 'collection'];
+
+// Checks a proposed deal from the request body. Returns { deal } or { error }.
+const parseDeal = (body) => {
+  const item = String(body?.item || '').trim();
+  const quantity = Number(body?.quantity);
+  const pricePerUnit = Number(body?.pricePerUnit);
+  const totalPrice = Number(body?.totalPrice);
+  const unit = String(body?.unit || '').trim();
+  const method = String(body?.method || '').trim();
+  const date = new Date(body?.date);
+
+  if (!item) return { error: 'Enter the item you are offering' };
+  if (item.length > 120) return { error: 'Item name is too long' };
+  if (!Number.isFinite(quantity) || quantity <= 0) return { error: 'Enter the quantity you are offering' };
+  if (!DEAL_UNITS.includes(unit)) return { error: 'Choose a valid unit' };
+  if (!Number.isFinite(pricePerUnit) || pricePerUnit < 0) return { error: 'Enter a valid price per unit' };
+  if (!Number.isFinite(totalPrice) || totalPrice < 0) return { error: 'Enter a valid total price' };
+  if (!DEAL_METHODS.includes(method)) return { error: 'Choose delivery or self-collection' };
+  if (Number.isNaN(date.getTime())) return { error: 'Choose a delivery/collection date' };
+  // Allow "today" in any timezone, but nothing clearly in the past.
+  if (date.getTime() < Date.now() - 36 * 60 * 60 * 1000) {
+    return { error: 'The delivery/collection date is in the past' };
+  }
+
+  return {
+    deal: {
+      item,
+      quantity,
+      unit,
+      pricePerUnit: Math.round(pricePerUnit * 100) / 100,
+      totalPrice: Math.round(totalPrice * 100) / 100,
+      method,
+      date,
+      status: 'pending',
+    },
+  };
+};
+
+// Records a new message on the conversation summary and bumps the other
+// participant's unread count.
+const bumpConversation = async (conversation, senderEmail, preview, at) => {
+  const other = conversation.participants.find((p) => p !== senderEmail);
+  conversation.lastMessage = preview;
+  conversation.lastSenderEmail = senderEmail;
+  conversation.lastMessageAt = at;
+  conversation.unread.set(mapKey(other), (conversation.unread.get(mapKey(other)) || 0) + 1);
+  await conversation.save();
+};
 
 // Mongo map keys cannot contain '.', which every email has.
 const mapKey = (email) => email.replace(/\./g, '․');
@@ -89,8 +146,9 @@ router.get('/', async (req, res) => {
 });
 
 // POST /api/chats/start
-// Body: { email, name, otherEmail, otherName? }
+// Body: { email, name, otherEmail, otherName?, requestId? }
 // Finds the conversation between the two users, creating it if needed.
+// `requestId` links the chat to the sourcing request it was opened from.
 router.post('/start', async (req, res) => {
   try {
     const email = normEmail(req.body.email);
@@ -123,6 +181,20 @@ router.post('/start', async (req, res) => {
         names: { [mapKey(email)]: myName, [mapKey(otherEmail)]: otherName },
         unread: { [mapKey(email)]: 0, [mapKey(otherEmail)]: 0 },
       });
+    }
+
+    if (req.body.requestId) {
+      let request = null;
+      try {
+        request = await Request.findById(req.body.requestId);
+      } catch (_) {
+        request = null;
+      }
+      // Only link a request posted by one of the two people in this chat.
+      if (request && participants.includes(request.buyerEmail)) {
+        conversation.request = { id: request._id, title: request.title };
+        await conversation.save();
+      }
     }
 
     return res.json({
@@ -171,19 +243,34 @@ router.get('/:id/messages', async (req, res) => {
 });
 
 // POST /api/chats/:id/messages
-// Body: { email, text } or { email, type: 'location', location: { lat, lng, label } }
+// Body: { email, text }, { email, type: 'location', location: { lat, lng, label } }
+// or { email, type: 'deal', deal: { item, quantity, unit, pricePerUnit, totalPrice, method, date } }
 router.post('/:id/messages', async (req, res) => {
   try {
     const email = normEmail(req.body.email);
     const isLocation = req.body.type === 'location';
+    const isDeal = req.body.type === 'deal';
     const text = req.body.text ? String(req.body.text).trim() : '';
 
     if (!email) {
       return res.status(400).json({ success: false, message: 'email is required' });
     }
 
+    const conversation = await loadOwnConversation(req.params.id, email, res);
+    if (!conversation) return;
+
     let location;
-    if (isLocation) {
+    let deal;
+    if (isDeal) {
+      // In a chat started from a sourcing request, the item is always the
+      // request's title - whatever the app sent is ignored.
+      const linked = conversation.request?.title ? conversation.request : null;
+      const parsed = parseDeal(linked ? { ...req.body.deal, item: linked.title } : req.body.deal);
+      if (parsed.error) {
+        return res.status(400).json({ success: false, message: parsed.error });
+      }
+      deal = linked ? { ...parsed.deal, requestId: linked.id } : parsed.deal;
+    } else if (isLocation) {
       const lat = Number(req.body.location?.lat);
       const lng = Number(req.body.location?.lng);
       if (!Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180) {
@@ -200,26 +287,103 @@ router.post('/:id/messages', async (req, res) => {
       }
     }
 
-    const conversation = await loadOwnConversation(req.params.id, email, res);
-    if (!conversation) return;
+    let content;
+    let preview;
+    if (isDeal) {
+      content = { type: 'deal', deal };
+      preview = '🤝 Deal proposal';
+    } else if (isLocation) {
+      content = { type: 'location', location };
+      preview = '📍 Location';
+    } else {
+      content = { text };
+      preview = text;
+    }
 
-    const message = await Message.create(
-      isLocation
-        ? { conversation: conversation._id, senderEmail: email, type: 'location', location }
-        : { conversation: conversation._id, senderEmail: email, text }
-    );
+    const message = await Message.create({
+      conversation: conversation._id,
+      senderEmail: email,
+      ...content,
+    });
 
-    const other = conversation.participants.find((p) => p !== email);
-    conversation.lastMessage = isLocation ? '📍 Location' : text;
-    conversation.lastSenderEmail = email;
-    conversation.lastMessageAt = message.createdAt;
-    conversation.unread.set(mapKey(other), (conversation.unread.get(mapKey(other)) || 0) + 1);
-    await conversation.save();
+    await bumpConversation(conversation, email, preview, message.createdAt);
 
     return res.status(201).json({ success: true, message: publicMessage(message) });
   } catch (error) {
     console.error('Send message failed:', error.message);
     return res.status(500).json({ success: false, message: 'Failed to send message, please try again' });
+  }
+});
+
+// POST /api/chats/:id/messages/:messageId/respond
+// Body: { email, action: 'accept' | 'reject' }
+// The participant who received a deal proposal accepts or rejects it. A deal
+// can only be answered once. Accepting creates an order for both sides.
+router.post('/:id/messages/:messageId/respond', async (req, res) => {
+  try {
+    const email = normEmail(req.body.email);
+    const action = req.body.action;
+
+    if (!email) {
+      return res.status(400).json({ success: false, message: 'email is required' });
+    }
+    if (action !== 'accept' && action !== 'reject') {
+      return res.status(400).json({ success: false, message: "action must be 'accept' or 'reject'" });
+    }
+
+    const conversation = await loadOwnConversation(req.params.id, email, res);
+    if (!conversation) return;
+
+    let message;
+    try {
+      message = await Message.findOne({ _id: req.params.messageId, conversation: conversation._id });
+    } catch (_) {
+      message = null;
+    }
+    if (!message || message.type !== 'deal') {
+      return res.status(404).json({ success: false, message: 'Deal not found' });
+    }
+    if (message.senderEmail === email) {
+      return res.status(403).json({ success: false, message: 'You cannot answer your own deal' });
+    }
+
+    // Only flip a deal that is still pending, so two taps can't both win.
+    const status = action === 'accept' ? 'accepted' : 'rejected';
+    const respondedAt = new Date();
+    const updated = await Message.findOneAndUpdate(
+      { _id: message._id, 'deal.status': 'pending' },
+      { $set: { 'deal.status': status, 'deal.respondedAt': respondedAt } },
+      { new: true }
+    );
+    if (!updated) {
+      return res.status(409).json({ success: false, message: `This deal was already ${message.deal.status}` });
+    }
+
+    let order = null;
+    if (status === 'accepted') {
+      order = await createOrderFromDeal({
+        message: updated,
+        conversationId: conversation._id,
+        buyerEmail: email,
+        names: withPlainMaps(conversation).names,
+      });
+    }
+
+    await bumpConversation(
+      conversation,
+      email,
+      status === 'accepted' ? '✅ Deal accepted' : '❌ Deal rejected',
+      respondedAt
+    );
+
+    return res.json({
+      success: true,
+      message: publicMessage(updated),
+      order: order ? publicOrder(order) : null,
+    });
+  } catch (error) {
+    console.error('Respond to deal failed:', error.message);
+    return res.status(500).json({ success: false, message: 'Failed to answer the deal, please try again' });
   }
 });
 

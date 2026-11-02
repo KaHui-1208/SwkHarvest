@@ -27,6 +27,13 @@ const conversationSchema = new mongoose.Schema(
       type: Date,
       default: null,
     },
+    // The sourcing request this chat was started from, if any. Deals proposed
+    // in the chat are for this request's item. A later request between the
+    // same two users replaces it.
+    request: {
+      id: { type: mongoose.Schema.Types.ObjectId, ref: 'Request' },
+      title: { type: String, trim: true },
+    },
     // Unread message count for each participant, keyed by email.
     unread: {
       type: Map,
