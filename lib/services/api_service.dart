@@ -1,10 +1,19 @@
 import 'dart:convert';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:http/http.dart' as http;
 
 class ApiService {
-  // Android Emulator
-  // static const String baseUrl = 'http://10.0.2.2:5000/api';
-  static const String baseUrl = 'http://localhost:5000/api'; // Localhost for testing on web
+  // Wi-Fi IP of the PC running the backend (check with ipconfig).
+  // Used by the APK on tablets, phones and the Android emulator.
+  static const String _pcIp = '192.168.1.13';
+
+  // Optional override: flutter run --dart-define=API_BASE_URL=http://<host>:5000/api
+  static const String _apiBaseUrl = String.fromEnvironment('API_BASE_URL');
+
+  static String get baseUrl {
+    if (_apiBaseUrl.isNotEmpty) return _apiBaseUrl;
+    return kIsWeb ? 'http://localhost:5000/api' : 'http://$_pcIp:5000/api';
+  }
 
 
   static Future<Map<String, dynamic>> testConnection() async {
@@ -493,6 +502,7 @@ class ApiService {
     required String name,
     required String otherEmail,
     String? otherName,
+    String? requestId,
   }) async {
     final body = await _chatRequest(
       () => http.post(
@@ -503,6 +513,7 @@ class ApiService {
           'name': name,
           'otherEmail': otherEmail,
           'otherName': ?otherName,
+          'requestId': ?requestId,
         }),
       ),
       'Failed to open chat',
@@ -511,7 +522,8 @@ class ApiService {
   }
 
   /// Loads a chat's messages (oldest first) and marks incoming ones as read.
-  static Future<List<Map<String, dynamic>>> getMessages(
+  /// Also returns the conversation (e.g. the sourcing request it is linked to).
+  static Future<({Map<String, dynamic> conversation, List<Map<String, dynamic>> messages})> getMessages(
     String conversationId,
     String email,
   ) async {
@@ -522,7 +534,10 @@ class ApiService {
       'Failed to load messages',
     );
     final list = body['messages'];
-    return list is List ? list.whereType<Map<String, dynamic>>().toList() : [];
+    return (
+      conversation: (body['conversation'] as Map?)?.cast<String, dynamic>() ?? <String, dynamic>{},
+      messages: list is List ? list.whereType<Map<String, dynamic>>().toList() : <Map<String, dynamic>>[],
+    );
   }
 
   /// Sends a text message and returns the saved message.
@@ -563,6 +578,56 @@ class ApiService {
       'Failed to send location',
     );
     return (body['message'] as Map?)?.cast<String, dynamic>() ?? {};
+  }
+
+  /// Sends a deal proposal ({quantity, unit, pricePerUnit, totalPrice,
+  /// method, date}) and returns the saved message.
+  static Future<Map<String, dynamic>> sendDeal(
+    String conversationId,
+    String email,
+    Map<String, dynamic> deal,
+  ) async {
+    final body = await _chatRequest(
+      () => http.post(
+        Uri.parse('$baseUrl/chats/$conversationId/messages'),
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode({'email': email, 'type': 'deal', 'deal': deal}),
+      ),
+      'Failed to send deal',
+    );
+    return (body['message'] as Map?)?.cast<String, dynamic>() ?? {};
+  }
+
+  /// Accepts or rejects a deal proposal. Returns `{message, order}`: the
+  /// updated deal message, and the order created when it was accepted.
+  static Future<({Map<String, dynamic> message, Map<String, dynamic>? order})> respondToDeal(
+    String conversationId,
+    String messageId,
+    String email, {
+    required bool accept,
+  }) async {
+    final body = await _chatRequest(
+      () => http.post(
+        Uri.parse('$baseUrl/chats/$conversationId/messages/$messageId/respond'),
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode({'email': email, 'action': accept ? 'accept' : 'reject'}),
+      ),
+      'Failed to answer deal',
+    );
+    return (
+      message: (body['message'] as Map?)?.cast<String, dynamic>() ?? <String, dynamic>{},
+      order: (body['order'] as Map?)?.cast<String, dynamic>(),
+    );
+  }
+
+  /// Every order the user is part of (as seller or buyer), newest first.
+  static Future<List<Map<String, dynamic>>> getOrders(String email) async {
+    final body = await _chatRequest(
+      () => http.get(Uri.parse('$baseUrl/orders?email=${Uri.encodeQueryComponent(email)}')),
+      'Failed to load orders',
+    );
+    final list = body['orders'];
+    return list is List ? list.whereType<Map<String, dynamic>>().toList() : [];
   }
 }
 
