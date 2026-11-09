@@ -62,6 +62,22 @@ const listingSchema = new mongoose.Schema(
       type: Boolean,
       default: false,
     },
+    // Where buyers collect self-pickup orders. Required when self-pickup is
+    // offered: typed by the farmer or filled from a spot picked on the map
+    // (pickupLat / pickupLng are set only when picked on the map).
+    pickupAddress: {
+      type: String,
+      trim: true,
+      default: '',
+    },
+    pickupLat: {
+      type: Number,
+      default: null,
+    },
+    pickupLng: {
+      type: Number,
+      default: null,
+    },
     // Null until the listing has received a real review/rating — new
     // listings should never appear pre-rated.
     rating: {

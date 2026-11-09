@@ -4,6 +4,7 @@ import 'registration_screen.dart';
 // import 'buyer_screen.dart';
 import 'services/api_service.dart';
 import 'farmer_screen.dart';
+import 'widgets/center_notice.dart';
 
 class LoginScreen extends StatefulWidget {
   const LoginScreen({super.key});
@@ -91,7 +92,7 @@ class _LoginScreenState extends State<LoginScreen> {
             ? 'SSM Reg: $idNumber'
             : 'MY-IC: $idNumber');
 
-    ScaffoldMessenger.of(context).showSnackBar(
+    showCenterNotice(context, 
       SnackBar(
         content: Row(
           children: [

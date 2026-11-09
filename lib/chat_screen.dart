@@ -7,6 +7,7 @@ import 'deal_proposal.dart';
 import 'location_picker_screen.dart';
 import 'services/api_service.dart';
 import 'user_profile_screen.dart';
+import 'widgets/center_notice.dart';
 
 const _green = Color(0xFF059669);
 const _darkGreen = Color(0xFF075E54);
@@ -188,7 +189,7 @@ class _ChatScreenState extends State<ChatScreen> {
       await _openConversation(c);
     } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
+      showCenterNotice(context, 
         SnackBar(content: Text(e.toString()), backgroundColor: Colors.red),
       );
     }
@@ -590,7 +591,7 @@ class _ChatConversationScreenState extends State<ChatConversationScreen> {
       });
       final order = result.order;
       if (order != null) {
-        ScaffoldMessenger.of(context).showSnackBar(
+        showCenterNotice(context, 
           SnackBar(
             content: Text('Order ${order['orderNumber']} created. You can find it in the Orders tab.'),
             backgroundColor: _green,
@@ -599,7 +600,7 @@ class _ChatConversationScreenState extends State<ChatConversationScreen> {
       }
     } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
+      showCenterNotice(context, 
         SnackBar(content: Text(e.toString()), backgroundColor: Colors.red),
       );
       // The deal may have been answered elsewhere; show its real status.
@@ -647,7 +648,7 @@ class _ChatConversationScreenState extends State<ChatConversationScreen> {
     } catch (e) {
       if (!mounted) return;
       setState(() => pending['failed'] = true);
-      ScaffoldMessenger.of(context).showSnackBar(
+      showCenterNotice(context, 
         SnackBar(content: Text(e.toString()), backgroundColor: Colors.red),
       );
     }

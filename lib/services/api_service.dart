@@ -629,6 +629,77 @@ class ApiService {
     final list = body['orders'];
     return list is List ? list.whereType<Map<String, dynamic>>().toList() : [];
   }
+
+  /// Moves an order to its next fulfilment step (seller only). The final step
+  /// (Arrived / Picked Up) needs [proofImage], a base64 image data URL.
+  /// Returns the updated order.
+  static Future<Map<String, dynamic>> updateOrderStatus({
+    required String orderId,
+    required String email,
+    required String status,
+    String? proofImage,
+  }) async {
+    final body = await _chatRequest(
+      () => http.patch(
+        Uri.parse('$baseUrl/orders/$orderId/status'),
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode({'email': email, 'status': status, 'proofImage': proofImage}),
+      ),
+      'Failed to update order',
+    );
+    return (body['order'] as Map?)?.cast<String, dynamic>() ?? {};
+  }
+
+  /// Saves a review for a completed order: the buyer rates the seller, the
+  /// seller rates the buyer (once each). Returns the updated order.
+  static Future<Map<String, dynamic>> reviewOrder({
+    required String orderId,
+    required String email,
+    required int rating,
+    required String feedback,
+  }) async {
+    final body = await _chatRequest(
+      () => http.post(
+        Uri.parse('$baseUrl/orders/$orderId/review'),
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode({'email': email, 'rating': rating, 'feedback': feedback}),
+      ),
+      'Failed to save review',
+    );
+    return (body['order'] as Map?)?.cast<String, dynamic>() ?? {};
+  }
+
+  /// Places an order on a marketplace listing. The order is saved in the
+  /// database, so the seller sees it under "My Contract". Returns the order.
+  static Future<Map<String, dynamic>> createOrder({
+    required String buyerEmail,
+    String? buyerName,
+    required String listingId,
+    required double quantity,
+    required String method, // 'delivery' or 'collection'
+    String? deliveryAddress,
+    double? deliveryLat,
+    double? deliveryLng,
+  }) async {
+    final body = await _chatRequest(
+      () => http.post(
+        Uri.parse('$baseUrl/orders'),
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode({
+          'buyerEmail': buyerEmail,
+          'buyerName': buyerName,
+          'listingId': listingId,
+          'quantity': quantity,
+          'method': method,
+          'deliveryAddress': deliveryAddress,
+          'deliveryLat': deliveryLat,
+          'deliveryLng': deliveryLng,
+        }),
+      ),
+      'Failed to place order',
+    );
+    return (body['order'] as Map?)?.cast<String, dynamic>() ?? {};
+  }
 }
 
 class ApiException implements Exception {

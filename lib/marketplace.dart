@@ -3,6 +3,7 @@ import 'package:lucide_icons/lucide_icons.dart';
 import 'chat_screen.dart';
 import 'login_screen.dart';
 import 'notification_screen.dart';
+import 'widgets/center_notice.dart';
 
 class MarketplaceScreen extends StatefulWidget {
   final String? initialUserRole; // 'personal' / 'farmer' OR 'business' / 'partner'
@@ -238,7 +239,7 @@ class _MarketplaceScreenState extends State<MarketplaceScreen> {
 
   void _addNewSellListing() {
     if (_sellCropNameController.text.trim().isEmpty || _sellPriceController.text.trim().isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
+      showCenterNotice(context, 
         const SnackBar(content: Text('Please fill in Crop Name and Price per kg')),
       );
       return;
@@ -266,7 +267,7 @@ class _MarketplaceScreenState extends State<MarketplaceScreen> {
       _showSellForm = false;
     });
 
-    ScaffoldMessenger.of(context).showSnackBar(
+    showCenterNotice(context, 
       const SnackBar(
         content: Text('🎉 Your harvest crop listing is live on Sarawak Marketplace!'),
         backgroundColor: Color(0xFF059669),
@@ -276,7 +277,7 @@ class _MarketplaceScreenState extends State<MarketplaceScreen> {
 
   void _addNewRequest() {
     if (_reqTitleController.text.trim().isEmpty || _reqQtyController.text.trim().isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
+      showCenterNotice(context, 
         const SnackBar(content: Text('Please fill in Request Title and Quantity')),
       );
       return;
@@ -304,7 +305,7 @@ class _MarketplaceScreenState extends State<MarketplaceScreen> {
       _showRequestForm = false;
     });
 
-    ScaffoldMessenger.of(context).showSnackBar(
+    showCenterNotice(context, 
       const SnackBar(
         content: Text('✅ New sourcing request published successfully!'),
         backgroundColor: Color(0xFF059669),
@@ -399,7 +400,7 @@ class _MarketplaceScreenState extends State<MarketplaceScreen> {
                             'imageUrl': crop['imageUrl']
                           });
                         });
-                        ScaffoldMessenger.of(context).showSnackBar(
+                        showCenterNotice(context, 
                           SnackBar(
                             content: Text('🎉 Purchase order created for ${crop['name']}! Added to "MY PURCHASED".'),
                             backgroundColor: const Color(0xFF059669),

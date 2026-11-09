@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'login_screen.dart';
+import 'widgets/center_notice.dart';
 
 void main() {
   runApp(const SwkHarvestApp());
@@ -14,6 +15,8 @@ class SwkHarvestApp extends StatelessWidget {
     return MaterialApp(
       title: 'SwkHarvest',
       debugShowCheckedModeBanner: false,
+      // Lets pop-up notices (showCenterNotice) appear in the centre of the screen.
+      navigatorKey: appNavigatorKey,
       theme: ThemeData(
         useMaterial3: true,
         colorScheme: ColorScheme.fromSeed(

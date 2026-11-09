@@ -1,13 +1,19 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:lucide_icons/lucide_icons.dart';
+import 'package:pdf/pdf.dart';
+import 'package:pdf/widgets.dart' as pw;
+import 'package:printing/printing.dart';
 import 'chat_screen.dart';
+import 'location_picker_screen.dart';
 import 'login_screen.dart';
 import 'notification_screen.dart';
 import 'services/api_service.dart';
 import 'user_profile_screen.dart';
+import 'widgets/center_notice.dart';
 
 class FarmerScreen extends StatefulWidget {
   final String? accountType; // 'personal' or 'business'
@@ -131,12 +137,12 @@ class _FarmerScreenState extends State<FarmerScreen> {
       ProfileCache.invalidate(email);
       if (!mounted) return;
       setState(() => _myProfilePhoto = img.dataUrl);
-      ScaffoldMessenger.of(context).showSnackBar(
+      showCenterNotice(context, 
         const SnackBar(content: Text('Profile photo updated'), backgroundColor: Color(0xFF059669)),
       );
     } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
+      showCenterNotice(context, 
         SnackBar(content: Text(e.toString()), backgroundColor: Colors.red),
       );
     } finally {
@@ -170,19 +176,68 @@ class _FarmerScreenState extends State<FarmerScreen> {
     try {
       final orders = await ApiService.getOrders(email);
       if (!mounted) return;
+
+      // Unsaved review drafts and attached PDFs only live in the app, so carry
+      // them over from the previous copy of each order (saved reviews come
+      // from the database).
+      Map<String, dynamic> withLocalFields(Map<String, dynamic> fresh, List<Map<String, dynamic>> previous) {
+        final old = previous.firstWhere((p) => p['dbId'] != null && p['dbId'] == fresh['dbId'], orElse: () => const {});
+        for (final entry in old.entries) {
+          fresh.putIfAbsent(entry.key, () => entry.value);
+        }
+        return fresh;
+      }
+
+      final newOrders = [
+        for (final o in orders)
+          if (o['buyerEmail'] == email) withLocalFields(_orderToCard(o), _myOrders),
+        // Keep marketplace orders placed this session (not saved to the database yet).
+        ..._myOrders.where((o) => o['dbId'] == null),
+      ];
+
+      final newContracts = [
+        for (final o in orders)
+          if (o['sellerEmail'] == email) withLocalFields(_orderToCard(o), _myContracts),
+      ];
+
+      // An order that should send the user to History for review: one that
+      // reached Arrived / Picked Up since the last load or, on the first load,
+      // the latest one completed in the past 7 days that this user hasn't
+      // reviewed yet. [ratingKey] is the review this user writes on it.
+      final weekAgo = DateTime.now().subtract(const Duration(days: 7));
+      Map<String, dynamic> toReview(List<Map<String, dynamic>> list, Map<String, String>? known, String ratingKey) {
+        return list.firstWhere(
+          (o) {
+            final id = o['dbId']?.toString();
+            if (id == null || !_isOrderCompleted(o) || o[ratingKey] != null || _promptedReviewIds.contains(id)) {
+              return false;
+            }
+            if (known == null) return (o['proofAt'] as DateTime?)?.isAfter(weekAgo) == true;
+            final before = known[id];
+            return before != null && !const ['Arrived', 'Picked Up', 'Delivered'].contains(before);
+          },
+          orElse: () => const {},
+        );
+      }
+
+      // Buyer rates the seller (sellerRating); seller rates the buyer (buyerRating).
+      final purchaseToReview = toReview(newOrders, _knownPurchaseStatus, 'sellerRating');
+      final contractToReview = toReview(newContracts, _knownContractStatus, 'buyerRating');
+
       setState(() {
-        _myContracts = [
-          for (final o in orders)
-            if (o['sellerEmail'] == email) _orderToCard(o),
-        ];
-        _myOrders = [
-          for (final o in orders)
-            if (o['buyerEmail'] == email) _orderToCard(o),
-          // Keep marketplace orders placed this session (not saved to the database yet).
-          ..._myOrders.where((o) => o['dbId'] == null),
-        ];
+        _myContracts = newContracts;
+        _myOrders = newOrders;
         _isLoadingOrders = false;
       });
+      _rememberOrderStatuses();
+
+      // An order just completed (or is still waiting for this user's review):
+      // go to the matching History page to rate and review it.
+      if (purchaseToReview.isNotEmpty) {
+        _openOrderHistory(asSeller: false, focusId: purchaseToReview['dbId'].toString());
+      } else if (contractToReview.isNotEmpty) {
+        _openOrderHistory(asSeller: true, focusId: contractToReview['dbId'].toString());
+      }
     } catch (e) {
       if (!mounted) return;
       setState(() {
@@ -190,6 +245,95 @@ class _FarmerScreenState extends State<FarmerScreen> {
         _isLoadingOrders = false;
       });
     }
+  }
+
+  /// Saves the rating & feedback typed on a completed order card. The buyer's
+  /// review rates the seller; the seller's review rates the buyer.
+  Future<void> _submitOrderReview(Map<String, dynamic> ord, void Function(VoidCallback fn) refresh) async {
+    final text = (ord['tempFeedback'] ?? '').toString().trim();
+    if (text.isEmpty) {
+      showCenterNotice(context, 
+        const SnackBar(content: Text('⚠️ Please write some feedback before submitting.')),
+      );
+      return;
+    }
+    final dbId = ord['dbId']?.toString();
+    final email = widget.userEmail?.toLowerCase().trim() ?? '';
+    if (dbId == null || email.isEmpty) {
+      showCenterNotice(context, 
+        const SnackBar(content: Text('This order cannot be reviewed.'), backgroundColor: Colors.red),
+      );
+      return;
+    }
+
+    refresh(() => ord['reviewSubmitting'] = true);
+    try {
+      final updated = await ApiService.reviewOrder(
+        orderId: dbId,
+        email: email,
+        rating: (ord['tempRating'] as int?) ?? 5,
+        feedback: text,
+      );
+      if (!mounted) return;
+      final fresh = _orderToCard(updated);
+      refresh(() {
+        // Update the card in place so every list holding it sees the review.
+        ord.addAll(fresh);
+        ord.remove('reviewSubmitting');
+        ord.remove('tempRating');
+        ord.remove('tempFeedback');
+      });
+      showCenterNotice(context, 
+        const SnackBar(content: Text('⭐ Rating & feedback saved. Thank you!'), backgroundColor: Color(0xFF059669)),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      refresh(() => ord.remove('reviewSubmitting'));
+      showCenterNotice(context, 
+        SnackBar(content: Text(e.toString()), backgroundColor: Colors.red),
+      );
+    }
+  }
+
+  // --- Auto-open History when an order completes ---------------------------
+  // Status of each purchase / contract at the last load (null until the first
+  // load).
+  Map<String, String>? _knownPurchaseStatus;
+  Map<String, String>? _knownContractStatus;
+  // Orders already sent to History for review this session.
+  final Set<String> _promptedReviewIds = {};
+  bool _isHistoryOpen = false;
+  // Refreshes orders while the Orders tab is open, so the buyer notices when
+  // the seller marks a delivery as Arrived, and the seller notices when the
+  // buyer confirms a pickup.
+  Timer? _ordersPollTimer;
+
+  void _rememberOrderStatuses() {
+    Map<String, String> statuses(List<Map<String, dynamic>> list) => {
+          for (final o in list)
+            if (o['dbId'] != null) o['dbId'].toString(): (o['status'] ?? '').toString(),
+        };
+    _knownPurchaseStatus = statuses(_myOrders);
+    _knownContractStatus = statuses(_myContracts);
+  }
+
+  void _startOrdersPolling() {
+    _ordersPollTimer?.cancel();
+    _ordersPollTimer = Timer.periodic(const Duration(seconds: 20), (_) {
+      // Paused while History is open so a review being typed isn't disturbed.
+      if (mounted && _bottomNavIndex == 1 && !_isHistoryOpen) _loadOrders();
+    });
+  }
+
+  void _stopOrdersPolling() {
+    _ordersPollTimer?.cancel();
+    _ordersPollTimer = null;
+  }
+
+  @override
+  void dispose() {
+    _stopOrdersPolling();
+    super.dispose();
   }
 
   /// Converts a database order into the map shape the order cards use.
@@ -212,8 +356,37 @@ class _FarmerScreenState extends State<FarmerScreen> {
       'buyer': o['buyerName'],
       'status': o['status'] ?? 'Preparing',
       'method': o['method'],
-      'address': '${isDelivery ? 'Delivery' : 'Self-collection'}${date == null ? '' : ' on ${fmt(date)}'}',
+      'address': (o['deliveryAddress'] ?? '').toString().isNotEmpty
+          ? 'Deliver to: ${o['deliveryAddress']}'
+          : (o['pickupLocation'] ?? '').toString().isNotEmpty
+              ? 'Self-pickup at: ${o['pickupLocation']}'
+              : '${isDelivery ? 'Delivery' : 'Self-collection'}${date == null ? '' : ' on ${fmt(date)}'}',
+      'pickupLocation': o['pickupLocation'],
+      'pickupLat': (o['pickupLat'] as num?)?.toDouble(),
+      'pickupLng': (o['pickupLng'] as num?)?.toDouble(),
+      'deliveryAddress': o['deliveryAddress'],
+      'deliveryLat': (o['deliveryLat'] as num?)?.toDouble(),
+      'deliveryLng': (o['deliveryLng'] as num?)?.toDouble(),
+      'serviceFee': (o['serviceFee'] as num? ?? 0).toDouble(),
       'date': created == null ? 'Today' : fmt(created),
+      // Extra details used by the purchase invoice.
+      'pricePerUnit': (o['pricePerUnit'] as num?)?.toDouble(),
+      // Fulfilment progress for the order card and transaction history.
+      'statusHistory': [
+        for (final h in (o['statusHistory'] as List? ?? const []))
+          if (h is Map) {'status': h['status'], 'at': DateTime.tryParse(h['at']?.toString() ?? '')?.toLocal()},
+      ],
+      'proofImage': o['proofImage'],
+      // Reviews: sellerRating = the buyer's rating of the seller, buyerRating =
+      // the seller's rating of the buyer.
+      'sellerRating': (o['sellerRating'] as num?)?.toInt(),
+      'sellerFeedback': o['sellerFeedback'] ?? '',
+      'buyerRating': (o['buyerRating'] as num?)?.toInt(),
+      'buyerFeedback': o['buyerFeedback'] ?? '',
+      'proofAt': DateTime.tryParse(o['proofAt']?.toString() ?? '')?.toLocal(),
+      'sellerEmail': o['sellerEmail'],
+      'buyerEmail': o['buyerEmail'],
+      'scheduledDate': date == null ? null : fmt(date),
     };
   }
 
@@ -296,12 +469,12 @@ class _FarmerScreenState extends State<FarmerScreen> {
       await ApiService.deleteRequest(req['id'].toString(), email: widget.userEmail ?? '');
       if (!mounted) return;
       setState(() => _buyerRequests.removeWhere((item) => item['id'] == req['id']));
-      ScaffoldMessenger.of(context).showSnackBar(
+      showCenterNotice(context, 
         const SnackBar(content: Text('Sourcing request deleted.')),
       );
     } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
+      showCenterNotice(context, 
         SnackBar(content: Text(e.toString()), backgroundColor: Colors.red),
       );
     }
@@ -368,10 +541,11 @@ class _FarmerScreenState extends State<FarmerScreen> {
   Future<({String dataUrl, String name})?> _pickListingImage({
     double maxWidth = 1600,
     int imageQuality = 80,
+    ImageSource source = ImageSource.gallery,
   }) async {
     try {
       final XFile? picked = await _picker.pickImage(
-        source: ImageSource.gallery,
+        source: source,
         maxWidth: maxWidth,
         maxHeight: maxWidth,
         imageQuality: imageQuality,
@@ -383,7 +557,7 @@ class _FarmerScreenState extends State<FarmerScreen> {
       // ~7MB raw cap keeps the base64 payload under the backend's 10MB limit
       if (bytes.lengthInBytes > 7 * 1024 * 1024) {
         if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
+          showCenterNotice(context, 
             const SnackBar(
               content: Text('Image is too large. Please choose one under 7 MB.'),
               backgroundColor: Colors.red,
@@ -402,7 +576,7 @@ class _FarmerScreenState extends State<FarmerScreen> {
       );
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
+        showCenterNotice(context, 
           SnackBar(
             content: Text('Could not open the photo picker: $e'),
             backgroundColor: Colors.red,
@@ -456,7 +630,7 @@ class _FarmerScreenState extends State<FarmerScreen> {
     final id = crop['id']?.toString();
     final email = widget.userEmail;
     if (id == null || email == null || email.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
+      showCenterNotice(context, 
         const SnackBar(
           content: Text('Could not identify this listing. Please refresh and try again.'),
           backgroundColor: Colors.red,
@@ -472,7 +646,7 @@ class _FarmerScreenState extends State<FarmerScreen> {
         _myListings.removeWhere((c) => c['id'] == crop['id']);
       });
       _loadMarketplaceListings();
-      ScaffoldMessenger.of(context).showSnackBar(
+      showCenterNotice(context, 
         SnackBar(
           content: Text('"${crop['name']}" listing deleted.'),
           backgroundColor: Colors.red,
@@ -480,7 +654,7 @@ class _FarmerScreenState extends State<FarmerScreen> {
       );
     } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
+      showCenterNotice(context, 
         SnackBar(
           content: Text(e is ApiException ? e.message : 'Failed to delete listing. Please try again.'),
           backgroundColor: Colors.red,
@@ -569,8 +743,14 @@ class _FarmerScreenState extends State<FarmerScreen> {
             _bottomNavIndex = index;
             _showNotifications = false;
           });
-          // Pick up orders created from deals accepted since the last visit.
-          if (index == 1) _loadOrders();
+          // Pick up orders created from deals accepted since the last visit,
+          // and keep refreshing while this tab is open.
+          if (index == 1) {
+            _loadOrders();
+            _startOrdersPolling();
+          } else {
+            _stopOrdersPolling();
+          }
         },
         items: const [
           BottomNavigationBarItem(
@@ -1212,6 +1392,60 @@ class _FarmerScreenState extends State<FarmerScreen> {
   bool _offersSelfPickup(Map<String, dynamic> crop) => crop['offersSelfPickup'] != false;
   bool _offersDelivery(Map<String, dynamic> crop) => crop['offersDelivery'] == true;
 
+  // One of the two "Delivery / Self-pickup" options in the checkout sheet.
+  Widget _buildCheckoutMethodOption({
+    required IconData icon,
+    required String title,
+    required String subtitle,
+    required bool selected,
+    required bool enabled,
+    required VoidCallback onTap,
+  }) {
+    final bool dimmed = !enabled && !selected;
+    return InkWell(
+      onTap: enabled ? onTap : null,
+      borderRadius: BorderRadius.circular(10),
+      child: Container(
+        padding: const EdgeInsets.all(10),
+        decoration: BoxDecoration(
+          color: selected ? const Color(0xFFECFDF5) : Colors.white,
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(
+            color: selected ? const Color(0xFF059669) : const Color(0xFFE2E8F0),
+            width: selected ? 1.5 : 1,
+          ),
+        ),
+        child: Row(
+          children: [
+            Icon(
+              icon,
+              size: 18,
+              color: dimmed ? const Color(0xFFCBD5E1) : (selected ? const Color(0xFF059669) : const Color(0xFF64748B)),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    title,
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.bold,
+                      color: dimmed ? const Color(0xFF94A3B8) : const Color(0xFF0F172A),
+                    ),
+                  ),
+                  Text(subtitle, style: const TextStyle(fontSize: 9, color: Colors.grey)),
+                ],
+              ),
+            ),
+            if (selected) const Icon(Icons.check_circle, size: 16, color: Color(0xFF059669)),
+          ],
+        ),
+      ),
+    );
+  }
+
   // Small badges showing how the buyer can receive the produce.
   Widget _buildFulfillmentChips(Map<String, dynamic> crop) {
     Widget chip(IconData icon, String label) => Container(
@@ -1238,6 +1472,180 @@ class _FarmerScreenState extends State<FarmerScreen> {
         if (_offersSelfPickup(crop)) chip(LucideIcons.store, 'Self-pickup'),
         if (_offersDelivery(crop)) chip(LucideIcons.truck, 'Seller delivers'),
       ],
+    );
+  }
+
+  // Where buyers collect self-pickup orders: the typed pickup address, falling
+  // back to the listing's general location for older listings.
+  String _pickupAddressOf(Map<String, dynamic> crop) {
+    final address = (crop['pickupAddress'] ?? '').toString().trim();
+    if (address.isNotEmpty) return address;
+    final location = (crop['location'] ?? '').toString().trim();
+    return location.isNotEmpty ? location : "the seller's farm";
+  }
+
+  // Pickup point input in the add / edit listing forms, shown when self-pickup
+  // is ticked. The farmer types the address or selects the spot on the map
+  // (which also fills in the address).
+  Widget _buildPickupLocationField({
+    required TextEditingController controller,
+    required double? lat,
+    required double? lng,
+    required void Function(double? lat, double? lng) onChanged,
+    String title = 'Pickup location *',
+    String helper = 'Buyers who choose self-pickup will see this address.',
+    String fieldLabel = 'Pickup address',
+    String hint = 'e.g. Lot 12, Jalan Batu Kawa, Kuching',
+    String pickerTitle = 'Pickup location',
+  }) {
+    final hasPin = lat != null && lng != null;
+    final missing = controller.text.trim().isEmpty && !hasPin;
+
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: const Color(0xFFF8FAFC),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: missing ? Colors.red : const Color(0xFFE2E8F0)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            title,
+            style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12, color: Color(0xFF334155)),
+          ),
+          const SizedBox(height: 2),
+          Text(
+            helper,
+            style: const TextStyle(fontSize: 10, color: Colors.grey),
+          ),
+          const SizedBox(height: 8),
+          TextField(
+            controller: controller,
+            minLines: 1,
+            maxLines: 3,
+            onChanged: (_) => onChanged(lat, lng),
+            decoration: InputDecoration(
+              labelText: fieldLabel,
+              hintText: hint,
+              prefixIcon: const Icon(LucideIcons.mapPin, size: 16),
+              border: const OutlineInputBorder(),
+              isDense: true,
+              errorText: missing ? 'Type the address or select it on the map' : null,
+            ),
+          ),
+          const SizedBox(height: 8),
+          Row(
+            children: [
+              Expanded(
+                child: OutlinedButton.icon(
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: const Color(0xFF059669),
+                    side: const BorderSide(color: Color(0xFF6EE7B7)),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                  ),
+                  onPressed: () async {
+                    final picked = await Navigator.push<PickedLocation>(
+                      context,
+                      MaterialPageRoute(
+                        builder: (_) => LocationPickerScreen(
+                          title: pickerTitle,
+                          confirmLabel: 'Use pinned location',
+                          currentLocationLabel: 'Use my current location',
+                        ),
+                      ),
+                    );
+                    if (picked == null) return;
+                    if (picked.label.isNotEmpty) {
+                      controller.text = picked.label;
+                    } else if (controller.text.trim().isEmpty) {
+                      controller.text = '${picked.lat.toStringAsFixed(5)}, ${picked.lng.toStringAsFixed(5)}';
+                    }
+                    onChanged(picked.lat, picked.lng);
+                  },
+                  icon: const Icon(LucideIcons.map, size: 14),
+                  label: Text(hasPin ? 'Change on Map' : 'Select on Map', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
+                ),
+              ),
+              if (hasPin) ...[
+                const SizedBox(width: 8),
+                TextButton(
+                  onPressed: () => onChanged(null, null),
+                  child: const Text('Remove pin', style: TextStyle(fontSize: 11, color: Colors.red)),
+                ),
+              ],
+            ],
+          ),
+          if (hasPin) ...[
+            const SizedBox(height: 8),
+            LocationPreview(lat: lat, lng: lng, width: double.infinity, height: 120),
+          ],
+        ],
+      ),
+    );
+  }
+
+  // Pickup point shown to buyers (checkout and order card): the address, plus
+  // a map preview and directions when the farmer pinned it on the map.
+  Widget _buildPickupPointCard({
+    required String address,
+    double? lat,
+    double? lng,
+    String? note,
+    String title = 'PICKUP LOCATION',
+  }) {
+    final hasPin = lat != null && lng != null;
+    return Container(
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(
+        color: const Color(0xFFEFF6FF),
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: const Color(0xFFBFDBFE)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Icon(LucideIcons.mapPin, size: 14, color: Color(0xFF1D4ED8)),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(title, style: const TextStyle(fontSize: 8, fontWeight: FontWeight.bold, color: Color(0xFF1D4ED8))),
+                    const SizedBox(height: 2),
+                    Text(address, style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: Color(0xFF1E3A8A), height: 1.35)),
+                    if (note != null) ...[
+                      const SizedBox(height: 4),
+                      Text(note, style: const TextStyle(fontSize: 10, color: Color(0xFF1E40AF), height: 1.35)),
+                    ],
+                  ],
+                ),
+              ),
+            ],
+          ),
+          if (hasPin) ...[
+            const SizedBox(height: 8),
+            GestureDetector(
+              onTap: () => openInGoogleMaps(lat, lng),
+              child: LocationPreview(lat: lat, lng: lng, width: double.infinity, height: 110),
+            ),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: TextButton.icon(
+                style: TextButton.styleFrom(padding: EdgeInsets.zero, visualDensity: VisualDensity.compact),
+                onPressed: () => openInGoogleMaps(lat, lng),
+                icon: const Icon(LucideIcons.navigation, size: 13, color: Color(0xFF1D4ED8)),
+                label: const Text('Get directions (Google Maps)',
+                    style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: Color(0xFF1D4ED8))),
+              ),
+            ),
+          ],
+        ],
+      ),
     );
   }
 
@@ -1309,7 +1717,7 @@ class _FarmerScreenState extends State<FarmerScreen> {
   }) {
     final me = widget.userEmail ?? '';
     if (me.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
+      showCenterNotice(context, 
         const SnackBar(content: Text('Please log in to send messages.'), backgroundColor: Colors.red),
       );
       return;
@@ -1333,7 +1741,7 @@ class _FarmerScreenState extends State<FarmerScreen> {
   void _openListingChat(Map<String, dynamic> crop) {
     final farmerEmail = crop['farmerEmail']?.toString() ?? '';
     if (farmerEmail.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
+      showCenterNotice(context, 
         const SnackBar(content: Text('This seller cannot be contacted.')),
       );
       return;
@@ -1619,8 +2027,18 @@ class _FarmerScreenState extends State<FarmerScreen> {
   }
 
   void _showOrderPlacementSheet(BuildContext context, Map<String, dynamic> crop) {
-    final qtyController = TextEditingController(text: '50');
-    final addressController = TextEditingController(text: 'Kuching Port Cold Warehouse, Block 12');
+    // Stock left on the listing; the order can't be more than this.
+    final num stockLeft = (crop['stock'] as num?) ?? 0;
+    String fmtKg(num v) => v == v.roundToDouble() ? v.toInt().toString() : v.toString();
+    final qtyController = TextEditingController(text: fmtKg(stockLeft < 50 ? stockLeft : 50));
+    final addressController = TextEditingController();
+    double? deliveryLat;
+    double? deliveryLng;
+    bool isPlacing = false;
+    final bool canDeliver = _offersDelivery(crop);
+    final bool canPickup = _offersSelfPickup(crop);
+    // Default to delivery when the seller offers it, otherwise self-pickup.
+    String method = canDeliver ? 'delivery' : 'collection';
 
     showModalBottomSheet(
       context: context,
@@ -1724,26 +2142,132 @@ class _FarmerScreenState extends State<FarmerScreen> {
                     ),
                     const SizedBox(height: 16),
 
-                    TextField(
-                      controller: qtyController,
-                      keyboardType: TextInputType.number,
-                      onChanged: (val) => setSheetState(() {}),
-                      decoration: const InputDecoration(
-                        labelText: 'Sourcing Quantity (kg)',
-                        border: OutlineInputBorder(),
-                        isDense: true,
-                      ),
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Expanded(
+                          child: TextField(
+                            controller: qtyController,
+                            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                            onChanged: (val) => setSheetState(() {}),
+                            decoration: InputDecoration(
+                              labelText: 'Sourcing Quantity (kg)',
+                              border: const OutlineInputBorder(),
+                              isDense: true,
+                              errorText: stockLeft <= 0
+                                  ? 'Out of stock'
+                                  : qty > stockLeft
+                                      ? 'Only ${fmtKg(stockLeft)} kg left'
+                                      : null,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        // Stock left; tap to order all of it.
+                        InkWell(
+                          borderRadius: BorderRadius.circular(8),
+                          onTap: stockLeft <= 0
+                              ? null
+                              : () => setSheetState(() => qtyController.text = fmtKg(stockLeft)),
+                          child: Container(
+                            width: 92,
+                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                            decoration: BoxDecoration(
+                              color: stockLeft <= 0
+                                  ? const Color(0xFFFEF2F2)
+                                  : stockLeft < 20
+                                      ? const Color(0xFFFFFBEB)
+                                      : const Color(0xFFECFDF5),
+                              borderRadius: BorderRadius.circular(8),
+                              border: Border.all(
+                                color: stockLeft <= 0
+                                    ? const Color(0xFFFECACA)
+                                    : stockLeft < 20
+                                        ? const Color(0xFFFDE68A)
+                                        : const Color(0xFFA7F3D0),
+                              ),
+                            ),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                const Text('STOCK LEFT', style: TextStyle(fontSize: 8, fontWeight: FontWeight.bold, color: Color(0xFF64748B))),
+                                const SizedBox(height: 1),
+                                Text(
+                                  '${fmtKg(stockLeft)} kg',
+                                  style: TextStyle(
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.w800,
+                                    color: stockLeft <= 0
+                                        ? const Color(0xFFDC2626)
+                                        : stockLeft < 20
+                                            ? const Color(0xFFB45309)
+                                            : const Color(0xFF059669),
+                                  ),
+                                ),
+                                if (stockLeft > 0)
+                                  const Text('Tap to order all', style: TextStyle(fontSize: 8, color: Colors.grey)),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
                     const SizedBox(height: 12),
 
-                    TextField(
-                      controller: addressController,
-                      decoration: const InputDecoration(
-                        labelText: 'Delivery Address / Storage Terminal',
-                        border: OutlineInputBorder(),
-                        isDense: true,
-                      ),
+                    const Text(
+                      'HOW DO YOU WANT TO RECEIVE IT?',
+                      style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: Color(0xFF64748B), letterSpacing: 0.5),
                     ),
+                    const SizedBox(height: 6),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: _buildCheckoutMethodOption(
+                            icon: LucideIcons.truck,
+                            title: 'Delivery',
+                            subtitle: canDeliver ? 'Seller delivers to you' : 'Not offered by seller',
+                            selected: method == 'delivery',
+                            enabled: canDeliver && !isPlacing,
+                            onTap: () => setSheetState(() => method = 'delivery'),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: _buildCheckoutMethodOption(
+                            icon: LucideIcons.store,
+                            title: 'Self-pickup',
+                            subtitle: canPickup ? 'Collect from the farm' : 'Not offered by seller',
+                            selected: method == 'collection',
+                            enabled: canPickup && !isPlacing,
+                            onTap: () => setSheetState(() => method = 'collection'),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 12),
+
+                    if (method == 'delivery')
+                      _buildPickupLocationField(
+                        controller: addressController,
+                        lat: deliveryLat,
+                        lng: deliveryLng,
+                        onChanged: (lat, lng) => setSheetState(() {
+                          deliveryLat = lat;
+                          deliveryLng = lng;
+                        }),
+                        title: 'Delivery address *',
+                        helper: 'The seller will see this address and map pin to deliver your order.',
+                        fieldLabel: 'Delivery Address / Storage Terminal',
+                        hint: 'e.g. Kuching Port Cold Warehouse, Block 12',
+                        pickerTitle: 'Delivery location',
+                      )
+                    else
+                      _buildPickupPointCard(
+                        address: _pickupAddressOf(crop),
+                        lat: (crop['pickupLat'] as num?)?.toDouble(),
+                        lng: (crop['pickupLng'] as num?)?.toDouble(),
+                        note: 'The seller will mark the order "Ready for Pickup" when you can collect it.',
+                      ),
                     const SizedBox(height: 16),
 
                     Container(
@@ -1790,21 +2314,69 @@ class _FarmerScreenState extends State<FarmerScreen> {
                         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
                         elevation: 0,
                       ),
-                      onPressed: () {
+                      onPressed: isPlacing
+                          ? null
+                          : () async {
                         if (qty <= 0) return;
-                        final newOrderId = 'SWK-${3000 + _myOrders.length + 1}';
+                        if (qty > stockLeft) {
+                          showCenterNotice(this.context, SnackBar(
+                            content: Text(stockLeft <= 0
+                                ? '${crop['name']} is out of stock.'
+                                : 'Only ${fmtKg(stockLeft)} kg of ${crop['name']} is left. Please lower the quantity.'),
+                            backgroundColor: Colors.red,
+                          ));
+                          return;
+                        }
+                        if (method == 'delivery' && addressController.text.trim().isEmpty && deliveryLat == null) {
+                          showCenterNotice(this.context, 
+                            const SnackBar(
+                              content: Text('Please type a delivery address or select it on the map.'),
+                              backgroundColor: Colors.red,
+                            ),
+                          );
+                          return;
+                        }
+                        final email = widget.userEmail?.toLowerCase().trim() ?? '';
+                        if (email.isEmpty) {
+                          showCenterNotice(context, 
+                            const SnackBar(content: Text('Please log in again to place an order.'), backgroundColor: Colors.red),
+                          );
+                          return;
+                        }
+
+                        // Save the order in the database so the listing owner
+                        // sees it under "My Contract".
+                        setSheetState(() => isPlacing = true);
+                        Map<String, dynamic> saved;
+                        try {
+                          saved = await ApiService.createOrder(
+                            buyerEmail: email,
+                            buyerName: widget.userName,
+                            listingId: crop['id'].toString(),
+                            quantity: qty,
+                            method: method,
+                            deliveryAddress: method != 'delivery'
+                                ? null
+                                : addressController.text.trim().isNotEmpty
+                                    ? addressController.text.trim()
+                                    : '${deliveryLat!.toStringAsFixed(5)}, ${deliveryLng!.toStringAsFixed(5)}',
+                            deliveryLat: method == 'delivery' ? deliveryLat : null,
+                            deliveryLng: method == 'delivery' ? deliveryLng : null,
+                          );
+                        } catch (e) {
+                          if (bc.mounted) setSheetState(() => isPlacing = false);
+                          if (!mounted) return;
+                          showCenterNotice(this.context, 
+                            SnackBar(content: Text(e.toString()), backgroundColor: Colors.red),
+                          );
+                          return;
+                        }
+                        if (!mounted) return;
+
+                        final card = _orderToCard(saved);
+                        final newOrderId = card['id'];
                         setState(() {
-                          _myOrders.insert(0, {
-                            'id': newOrderId,
-                            'cropName': crop['name'],
-                            'quantity': qty.toInt(),
-                            'price': totalPrice,
-                            'farmer': crop['farmer'],
-                            'phoneNumber': '012-8899234',
-                            'status': 'Preparing',
-                            'address': addressController.text.trim().isEmpty ? 'Kuching Port Cold Warehouse' : addressController.text.trim(),
-                            'date': 'Today'
-                          });
+                          _myOrders.insert(0, card);
 
                           _notifications.insert(0, {
                             'id': 'fn-order-${DateTime.now().millisecondsSinceEpoch}',
@@ -1815,10 +2387,12 @@ class _FarmerScreenState extends State<FarmerScreen> {
                             'type': 'order'
                           });
                         });
-                        Navigator.pop(bc);
-                        ScaffoldMessenger.of(context).showSnackBar(
+                        if (bc.mounted) Navigator.pop(bc);
+                        // Stock went down, so refresh the marketplace.
+                        _loadMarketplaceListings();
+                        showCenterNotice(this.context, 
                           SnackBar(
-                            content: Text('Order #$newOrderId for ${crop['name']} placed successfully! Check My Contracts tab.'),
+                            content: Text('Order #$newOrderId for ${crop['name']} placed successfully! Check Orders > My Order.'),
                             backgroundColor: const Color(0xFF059669),
                           ),
                         );
@@ -2496,7 +3070,7 @@ class _FarmerScreenState extends State<FarmerScreen> {
                                   onPressed: () {
                                     final buyerEmail = req['buyerEmail']?.toString() ?? '';
                                     if (buyerEmail.isEmpty) {
-                                      ScaffoldMessenger.of(context).showSnackBar(
+                                      showCenterNotice(context, 
                                         const SnackBar(content: Text('This buyer does not have an account to chat with yet.')),
                                       );
                                       return;
@@ -2828,13 +3402,13 @@ class _FarmerScreenState extends State<FarmerScreen> {
                           : () async {
                         final title = titleController.text.trim();
                         if (title.isEmpty) {
-                          ScaffoldMessenger.of(context).showSnackBar(
+                          showCenterNotice(context, 
                             const SnackBar(content: Text('Please specify a title for the crop request.')),
                           );
                           return;
                         }
                         if (selectedDurationHours == null) {
-                          ScaffoldMessenger.of(context).showSnackBar(
+                          showCenterNotice(context, 
                             const SnackBar(content: Text('Please choose a time limit for the request.')),
                           );
                           return;
@@ -2859,7 +3433,7 @@ class _FarmerScreenState extends State<FarmerScreen> {
                         } catch (e) {
                           setSheetState(() => isPosting = false);
                           if (!mounted) return;
-                          ScaffoldMessenger.of(this.context).showSnackBar(
+                          showCenterNotice(this.context, 
                             SnackBar(content: Text(e.toString()), backgroundColor: Colors.red),
                           );
                           return;
@@ -2880,7 +3454,7 @@ class _FarmerScreenState extends State<FarmerScreen> {
                         });
 
                         if (bc.mounted) Navigator.pop(bc);
-                        ScaffoldMessenger.of(this.context).showSnackBar(
+                        showCenterNotice(this.context, 
                           const SnackBar(
                             content: Text('Sourcing request successfully broadcasted over Sarawak harvest network!'),
                             backgroundColor: Color(0xFF059669),
@@ -3125,7 +3699,7 @@ class _FarmerScreenState extends State<FarmerScreen> {
                           });
                         } catch (e) {
                           if (!mounted) return;
-                          ScaffoldMessenger.of(this.context).showSnackBar(
+                          showCenterNotice(this.context, 
                             SnackBar(content: Text(e.toString()), backgroundColor: Colors.red),
                           );
                           return;
@@ -3135,7 +3709,7 @@ class _FarmerScreenState extends State<FarmerScreen> {
                         setState(() => req.addAll(updated));
 
                         if (bc.mounted) Navigator.pop(bc);
-                        ScaffoldMessenger.of(this.context).showSnackBar(
+                        showCenterNotice(this.context, 
                           const SnackBar(
                             content: Text('Sourcing request updated successfully!'),
                             backgroundColor: Color(0xFF059669),
@@ -3168,6 +3742,9 @@ class _FarmerScreenState extends State<FarmerScreen> {
     String durationUnit = crop['durationUnit'] ?? 'Hours';
     bool offersSelfPickup = _offersSelfPickup(crop);
     bool offersDelivery = _offersDelivery(crop);
+    final pickupAddressController = TextEditingController(text: (crop['pickupAddress'] ?? '').toString());
+    double? pickupLat = (crop['pickupLat'] as num?)?.toDouble();
+    double? pickupLng = (crop['pickupLng'] as num?)?.toDouble();
     const categoryOptions = ['Grains', 'Spices', 'Vegetables', 'Fruits', 'Other'];
     String selectedCategory = categoryOptions.contains(crop['category']) ? crop['category'] : 'Vegetables';
 
@@ -3416,6 +3993,18 @@ class _FarmerScreenState extends State<FarmerScreen> {
                         offersDelivery = delivery;
                       }),
                     ),
+                    if (offersSelfPickup) ...[
+                      const SizedBox(height: 12),
+                      _buildPickupLocationField(
+                        controller: pickupAddressController,
+                        lat: pickupLat,
+                        lng: pickupLng,
+                        onChanged: (lat, lng) => setStateState(() {
+                          pickupLat = lat;
+                          pickupLng = lng;
+                        }),
+                      ),
+                    ],
                     const SizedBox(height: 16),
                     TextField(
                       controller: tagsController,
@@ -3501,9 +4090,18 @@ class _FarmerScreenState extends State<FarmerScreen> {
                           : () async {
                         if (nameController.text.trim().isEmpty) return;
                         if (!offersSelfPickup && !offersDelivery) {
-                          ScaffoldMessenger.of(context).showSnackBar(
+                          showCenterNotice(context, 
                             const SnackBar(
                               content: Text('Choose at least one option: self-pickup or delivery.'),
+                              backgroundColor: Colors.red,
+                            ),
+                          );
+                          return;
+                        }
+                        if (offersSelfPickup && pickupAddressController.text.trim().isEmpty && pickupLat == null) {
+                          showCenterNotice(context, 
+                            const SnackBar(
+                              content: Text('Self-pickup needs a pickup address. Type it in or select the location on the map.'),
                               backgroundColor: Colors.red,
                             ),
                           );
@@ -3536,6 +4134,9 @@ class _FarmerScreenState extends State<FarmerScreen> {
                             'durationUnit': durationUnit,
                             'offersSelfPickup': offersSelfPickup,
                             'offersDelivery': offersDelivery,
+                            'pickupAddress': offersSelfPickup ? pickupAddressController.text.trim() : '',
+                            'pickupLat': offersSelfPickup ? pickupLat : null,
+                            'pickupLng': offersSelfPickup ? pickupLng : null,
                             'farmerEmail': widget.userEmail ?? '',
                           });
 
@@ -3558,7 +4159,7 @@ class _FarmerScreenState extends State<FarmerScreen> {
                           });
                           _loadMarketplaceListings();
                           Navigator.pop(bc);
-                          ScaffoldMessenger.of(this.context).showSnackBar(
+                          showCenterNotice(this.context, 
                             SnackBar(
                               content: Text('"${nameController.text}" updated successfully!'),
                               backgroundColor: const Color(0xFF059669),
@@ -3567,7 +4168,7 @@ class _FarmerScreenState extends State<FarmerScreen> {
                         } catch (e) {
                           if (!mounted) return;
                           setStateState(() => isSubmitting = false);
-                          ScaffoldMessenger.of(this.context).showSnackBar(
+                          showCenterNotice(this.context, 
                             SnackBar(
                               content: Text(e is ApiException ? e.message : 'Failed to update listing. Please try again.'),
                               backgroundColor: Colors.red,
@@ -3606,6 +4207,9 @@ class _FarmerScreenState extends State<FarmerScreen> {
     String durationUnit = 'Hours';
     bool offersSelfPickup = true;
     bool offersDelivery = false;
+    final pickupAddressController = TextEditingController();
+    double? pickupLat;
+    double? pickupLng;
     String selectedCategory = 'Vegetables';
     String selectedImageUrl = '';
     bool isCustomImageUploaded = false;
@@ -3849,6 +4453,18 @@ class _FarmerScreenState extends State<FarmerScreen> {
                         offersDelivery = delivery;
                       }),
                     ),
+                    if (offersSelfPickup) ...[
+                      const SizedBox(height: 12),
+                      _buildPickupLocationField(
+                        controller: pickupAddressController,
+                        lat: pickupLat,
+                        lng: pickupLng,
+                        onChanged: (lat, lng) => setStateState(() {
+                          pickupLat = lat;
+                          pickupLng = lng;
+                        }),
+                      ),
+                    ],
                     const SizedBox(height: 16),
                     TextField(
                       controller: tagsController,
@@ -3935,9 +4551,18 @@ class _FarmerScreenState extends State<FarmerScreen> {
                           : () async {
                         if (nameController.text.trim().isEmpty) return;
                         if (!offersSelfPickup && !offersDelivery) {
-                          ScaffoldMessenger.of(context).showSnackBar(
+                          showCenterNotice(context, 
                             const SnackBar(
                               content: Text('Choose at least one option: self-pickup or delivery.'),
+                              backgroundColor: Colors.red,
+                            ),
+                          );
+                          return;
+                        }
+                        if (offersSelfPickup && pickupAddressController.text.trim().isEmpty && pickupLat == null) {
+                          showCenterNotice(context, 
+                            const SnackBar(
+                              content: Text('Self-pickup needs a pickup address. Type it in or select the location on the map.'),
                               backgroundColor: Colors.red,
                             ),
                           );
@@ -3957,7 +4582,7 @@ class _FarmerScreenState extends State<FarmerScreen> {
                         final String farmerName = widget.userName ?? 'My Farm (You)';
 
                         if (farmerEmail.isEmpty) {
-                          ScaffoldMessenger.of(context).showSnackBar(
+                          showCenterNotice(context, 
                             const SnackBar(
                               content: Text('Could not identify your account. Please log in again.'),
                               backgroundColor: Colors.red,
@@ -3981,6 +4606,9 @@ class _FarmerScreenState extends State<FarmerScreen> {
                             'durationUnit': durationUnit,
                             'offersSelfPickup': offersSelfPickup,
                             'offersDelivery': offersDelivery,
+                            'pickupAddress': offersSelfPickup ? pickupAddressController.text.trim() : '',
+                            'pickupLat': offersSelfPickup ? pickupLat : null,
+                            'pickupLng': offersSelfPickup ? pickupLng : null,
                             'farmerName': farmerName,
                             'farmerEmail': farmerEmail,
                           });
@@ -4003,7 +4631,7 @@ class _FarmerScreenState extends State<FarmerScreen> {
                           });
                           _loadMarketplaceListings();
                           Navigator.pop(bc);
-                          ScaffoldMessenger.of(this.context).showSnackBar(
+                          showCenterNotice(this.context, 
                             SnackBar(
                               content: Text('${nameController.text} posted successfully!'),
                               backgroundColor: const Color(0xFF059669),
@@ -4012,7 +4640,7 @@ class _FarmerScreenState extends State<FarmerScreen> {
                         } catch (e) {
                           if (!mounted) return;
                           setStateState(() => isSubmitting = false);
-                          ScaffoldMessenger.of(this.context).showSnackBar(
+                          showCenterNotice(this.context, 
                             SnackBar(
                               content: Text(e is ApiException ? e.message : 'Failed to post listing. Please try again.'),
                               backgroundColor: Colors.red,
@@ -4154,6 +4782,10 @@ class _FarmerScreenState extends State<FarmerScreen> {
   }
 
   Widget _buildSalesContractsView() {
+    // Contracts that finished every step (Arrived / Picked Up) move to History.
+    final active = _myContracts.where((o) => !_isOrderCompleted(o)).toList();
+    final completed = _myContracts.where(_isOrderCompleted).toList();
+
     if (_myContracts.isEmpty) {
       return Center(
         child: Padding(
@@ -4176,11 +4808,12 @@ class _FarmerScreenState extends State<FarmerScreen> {
       padding: const EdgeInsets.all(16.0),
       children: [
         Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
-            const Text(
-              'MY SALES & SUPPLY CONTRACTS',
-              style: TextStyle(fontWeight: FontWeight.bold, fontSize: 11, color: Colors.grey, letterSpacing: 1.1),
+            const Expanded(
+              child: Text(
+                'MY SALES & SUPPLY CONTRACTS',
+                style: TextStyle(fontWeight: FontWeight.bold, fontSize: 11, color: Colors.grey, letterSpacing: 1.1),
+              ),
             ),
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
@@ -4189,344 +4822,273 @@ class _FarmerScreenState extends State<FarmerScreen> {
                 borderRadius: BorderRadius.circular(12),
               ),
               child: Text(
-                '${_myContracts.length} Active',
+                '${active.length} Active',
                 style: const TextStyle(fontSize: 10, color: Color(0xFF059669), fontWeight: FontWeight.bold),
               ),
-            )
+            ),
+            const SizedBox(width: 8),
+            _buildOrderHistoryButton(completed.length, asSeller: true),
           ],
         ),
         const SizedBox(height: 12),
-        ..._myContracts.map((ord) {
-          final isDelivered = ord['status'] == 'Delivered';
-          final hasProof = ord['deliveryProofImg'] != null;
-
-          return Container(
-            margin: const EdgeInsets.only(bottom: 12),
-            padding: const EdgeInsets.all(16),
+        if (active.isEmpty)
+          Container(
+            padding: const EdgeInsets.all(20),
             decoration: BoxDecoration(
               color: Colors.white,
               borderRadius: BorderRadius.circular(14),
               border: Border.all(color: const Color(0xFFE2E8F0)),
             ),
             child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    Text(
-                      'CONTRACT #${ord['id']}',
-                      style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13, fontFamily: 'monospace', color: Color(0xFF0F172A)),
-                    ),
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                      decoration: BoxDecoration(
-                        color: isDelivered ? const Color(0xFFECFDF5) : const Color(0xFFFFFBEB),
-                        borderRadius: BorderRadius.circular(6),
-                      ),
-                      child: Text(
-                        ord['status'],
-                        style: TextStyle(
-                          color: isDelivered ? const Color(0xFF059669) : const Color(0xFFD97706),
-                          fontWeight: FontWeight.bold,
-                          fontSize: 10,
-                        ),
-                      ),
-                    ),
-                  ],
+                const Icon(LucideIcons.checkCircle2, size: 36, color: Color(0xFF6EE7B7)),
+                const SizedBox(height: 8),
+                const Text('No active contracts', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14, color: Color(0xFF0F172A))),
+                const SizedBox(height: 4),
+                Text(
+                  'All ${completed.length} of your contracts are completed. Tap History to see them.',
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(fontSize: 11, color: Colors.grey),
                 ),
-                const Divider(height: 24, color: Color(0xFFE2E8F0)),
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            ord['cropName'],
-                            style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14, color: Color(0xFF0F172A)),
-                          ),
-                          const SizedBox(height: 2),
-                          Text(
-                            'Buyer: ${ord['buyer'] ?? 'Buyer'} • ${ord['quantity']} ${ord['unit'] ?? 'kg'}',
-                            style: const TextStyle(color: Color(0xFF2563EB), fontWeight: FontWeight.w600, fontSize: 11),
-                          ),
-                        ],
-                      ),
-                    ),
-                    Text(
-                      'RM ${ord['price'].toStringAsFixed(2)}',
-                      style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14, color: Color(0xFF059669)),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 12),
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const Icon(LucideIcons.mapPin, size: 14, color: Colors.grey),
-                    const SizedBox(width: 6),
-                    Expanded(
-                      child: Text(
-                        ord['method'] != null ? ord['address'] : 'Deliver to: ${ord['address']}',
-                        style: const TextStyle(color: Colors.grey, fontSize: 11),
-                      ),
-                    ),
-                  ],
-                ),
-
-                const SizedBox(height: 10),
-                Row(
-                  children: [
-                    Expanded(
-                      child: OutlinedButton.icon(
-                        onPressed: () => _showInvoiceDialog(context, ord),
-                        icon: const Icon(LucideIcons.fileText, size: 13, color: Color(0xFF0F172A)),
-                        label: const Text(
-                          'View Trade Invoice',
-                          style: TextStyle(fontSize: 10, color: Color(0xFF0F172A), fontWeight: FontWeight.bold),
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                        style: OutlinedButton.styleFrom(
-                          side: const BorderSide(color: Color(0xFFCBD5E1)),
-                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-                          padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 4),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: OutlinedButton.icon(
-                        onPressed: () => _showTransactionHistoryDialog(context, ord, isSeller: true),
-                        icon: const Icon(LucideIcons.history, size: 13, color: Color(0xFF2563EB)),
-                        label: const Text(
-                          'Transaction History',
-                          style: TextStyle(fontSize: 10, color: Color(0xFF2563EB), fontWeight: FontWeight.bold),
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                        style: OutlinedButton.styleFrom(
-                          side: const BorderSide(color: Color(0xFF93C5FD)),
-                          backgroundColor: const Color(0xFFEFF6FF),
-                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-                          padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 4),
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-
-                const SizedBox(height: 14),
-                // --- Contract Delivery Proof Mock Section (Farmer upload) ---
-                Container(
-                  padding: const EdgeInsets.all(12),
-                  decoration: BoxDecoration(
-                    color: const Color(0xFFF8FAFC),
-                    borderRadius: BorderRadius.circular(10),
-                    border: Border.all(color: const Color(0xFFE2E8F0)),
-                  ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          const Text(
-                            'CONTRACT DELIVERY PROOF',
-                            style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: Color(0xFF64748B), letterSpacing: 0.8),
-                          ),
-                          Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                            decoration: BoxDecoration(
-                              color: hasProof ? const Color(0xFFD1FAE5) : const Color(0xFFFEE2E2),
-                              borderRadius: BorderRadius.circular(4),
-                            ),
-                            child: Text(
-                              hasProof ? 'Uploaded' : 'No Proof attached',
-                              style: TextStyle(fontSize: 8, fontWeight: FontWeight.bold, color: hasProof ? const Color(0xFF065F46) : const Color(0xFF991B1B)),
-                            ),
-                          )
-                        ],
-                      ),
-                      const SizedBox(height: 8),
-                      if (hasProof) ...[
-                        Row(
-                          children: [
-                            ClipRRect(
-                              borderRadius: BorderRadius.circular(8),
-                              child: Image.network(
-                                ord['deliveryProofImg'],
-                                width: 50,
-                                height: 50,
-                                fit: BoxFit.cover,
-                              ),
-                            ),
-                            const SizedBox(width: 10),
-                            const Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text('Logistics cargo proof attached.', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Colors.black87)),
-                                  Text('Waiting for Buyer / Terminal authorization.', style: TextStyle(fontSize: 9, color: Colors.grey)),
-                                ],
-                              ),
-                            )
-                          ],
-                        )
-                      ] else ...[
-                        const Text(
-                          'Upload cargo dispatch image as Delivery Proof:',
-                          style: TextStyle(fontSize: 10, color: Colors.grey),
-                        ),
-                        const SizedBox(height: 6),
-                        Row(
-                          children: [
-                            ElevatedButton.icon(
-                              style: ElevatedButton.styleFrom(
-                                backgroundColor: const Color(0xFF0F172A),
-                                foregroundColor: Colors.white,
-                                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
-                                elevation: 0,
-                              ),
-                              icon: const Icon(LucideIcons.camera, size: 12),
-                              label: const Text('Attach Cargo Pic', style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold)),
-                              onPressed: () {
-                                setState(() {
-                                  ord['deliveryProofImg'] = 'https://images.unsplash.com/photo-1586528116311-ad8dd3c8310d?auto=format&fit=crop&w=400&q=80';
-                                  ord['status'] = 'In Transit';
-                                });
-                                ScaffoldMessenger.of(context).showSnackBar(
-                                  const SnackBar(content: Text('🚚 Delivery proof uploaded! Contract status set to In Transit.')),
-                                );
-                              },
-                            ),
-                          ],
-                        )
-                      ]
-                    ],
-                  ),
-                ),
-
-                if (isDelivered) ...[
-                  const SizedBox(height: 12),
-                  const Divider(color: Color(0xFFE2E8F0)),
-                  if (ord['buyerRating'] != null) ...[
-                    Container(
-                      padding: const EdgeInsets.all(10),
-                      decoration: BoxDecoration(
-                        color: const Color(0xFFF0FDF4),
-                        borderRadius: BorderRadius.circular(8),
-                        border: Border.all(color: const Color(0xFFDCFCE7)),
-                      ),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          const Text('⭐ Farm Rating for Buyer logged:', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Color(0xFF166534))),
-                          const SizedBox(height: 2),
-                          Row(
-                            children: List.generate(ord['buyerRating'], (i) => const Icon(Icons.star, color: Colors.amber, size: 14)),
-                          ),
-                          const SizedBox(height: 4),
-                          Text('"${ord['buyerFeedback']}"', style: const TextStyle(fontSize: 10, fontStyle: FontStyle.italic, color: Colors.grey)),
-                        ],
-                      ),
-                    )
-                  ] else ...[
-                    Container(
-                      padding: const EdgeInsets.all(12),
-                      decoration: BoxDecoration(
-                        color: const Color(0xFFEEF2F6),
-                        borderRadius: BorderRadius.circular(8),
-                      ),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          const Text('Give Rating and Feedback to Buyer', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
-                          const SizedBox(height: 8),
-                          Row(
-                            children: List.generate(5, (index) {
-                              final int currentRatingSelection = ord['tempRating'] ?? 5;
-                              return GestureDetector(
-                                onTap: () {
-                                  setState(() {
-                                    ord['tempRating'] = index + 1;
-                                  });
-                                },
-                                child: Icon(
-                                  index < currentRatingSelection ? Icons.star : Icons.star_border,
-                                  color: Colors.amber,
-                                  size: 24,
-                                ),
-                              );
-                            }),
-                          ),
-                          const SizedBox(height: 10),
-                          TextField(
-                            onChanged: (val) {
-                              ord['tempFeedback'] = val;
-                            },
-                            style: const TextStyle(fontSize: 12),
-                            decoration: const InputDecoration(
-                              hintText: 'Type your custom feedback here...',
-                              hintStyle: TextStyle(fontSize: 11, color: Colors.grey),
-                              filled: true,
-                              fillColor: Colors.white,
-                              contentPadding: EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                              border: OutlineInputBorder(
-                                borderSide: BorderSide(color: Color(0xFFCBD5E1)),
-                                borderRadius: BorderRadius.all(Radius.circular(6)),
-                              ),
-                              enabledBorder: OutlineInputBorder(
-                                borderSide: BorderSide(color: Color(0xFFE2E8F0)),
-                                borderRadius: BorderRadius.all(Radius.circular(6)),
-                              ),
-                            ),
-                          ),
-                          const SizedBox(height: 8),
-                          SizedBox(
-                            width: double.infinity,
-                            child: ElevatedButton(
-                              style: ElevatedButton.styleFrom(
-                                backgroundColor: const Color(0xFF0F172A),
-                                foregroundColor: Colors.white,
-                                padding: const EdgeInsets.symmetric(vertical: 8),
-                                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
-                                elevation: 0,
-                              ),
-                              onPressed: () {
-                                final text = ord['tempFeedback'] ?? '';
-                                if (text.toString().trim().isEmpty) {
-                                  ScaffoldMessenger.of(context).showSnackBar(
-                                    const SnackBar(content: Text('⚠️ Please write some feedback before submitting.')),
-                                  );
-                                  return;
-                                }
-                                setState(() {
-                                  ord['buyerRating'] = ord['tempRating'] ?? 5;
-                                  ord['buyerFeedback'] = text;
-                                });
-                                ScaffoldMessenger.of(context).showSnackBar(
-                                  const SnackBar(content: Text('⭐ Rating & feedback sent successfully!')),
-                                );
-                              },
-                              child: const Text('Submit Review', style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold)),
-                            ),
-                          ),
-                        ],
-                      ),
-                    )
-                  ]
-                ]
               ],
             ),
-          );
-        }),
+          ),
+        ...active.map((ord) => _buildContractCard(ord)),
       ],
     );
   }
 
+  /// One sales contract card for "My Contract" and the contract History page.
+  /// [update] replaces setState so rating / review taps also rebuild History.
+  Widget _buildContractCard(Map<String, dynamic> ord, {void Function(VoidCallback fn)? update}) {
+    final void Function(VoidCallback fn) refresh = update ?? setState;
+    final isDelivered = _isOrderCompleted(ord);
+
+    return Container(
+      margin: const EdgeInsets.only(bottom: 12),
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: const Color(0xFFE2E8F0)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Text(
+                'CONTRACT #${ord['id']}',
+                style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13, fontFamily: 'monospace', color: Color(0xFF0F172A)),
+              ),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                decoration: BoxDecoration(
+                  color: isDelivered ? const Color(0xFFECFDF5) : const Color(0xFFFFFBEB),
+                  borderRadius: BorderRadius.circular(6),
+                ),
+                child: Text(
+                  ord['status'],
+                  style: TextStyle(
+                    color: isDelivered ? const Color(0xFF059669) : const Color(0xFFD97706),
+                    fontWeight: FontWeight.bold,
+                    fontSize: 10,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const Divider(height: 24, color: Color(0xFFE2E8F0)),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      ord['cropName'],
+                      style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14, color: Color(0xFF0F172A)),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      'Buyer: ${ord['buyer'] ?? 'Buyer'} • ${ord['quantity']} ${ord['unit'] ?? 'kg'}',
+                      style: const TextStyle(color: Color(0xFF2563EB), fontWeight: FontWeight.w600, fontSize: 11),
+                    ),
+                  ],
+                ),
+              ),
+              Text(
+                'RM ${ord['price'].toStringAsFixed(2)}',
+                style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14, color: Color(0xFF059669)),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Icon(LucideIcons.mapPin, size: 14, color: Colors.grey),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text(
+                  ord['method'] != null ? ord['address'] : 'Deliver to: ${ord['address']}',
+                  style: const TextStyle(color: Colors.grey, fontSize: 11),
+                ),
+              ),
+            ],
+          ),
+
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              Expanded(
+                child: OutlinedButton.icon(
+                  onPressed: () => _showInvoiceDialog(context, ord),
+                  icon: const Icon(LucideIcons.fileText, size: 13, color: Color(0xFF0F172A)),
+                  label: const Text(
+                    'View Trade Invoice',
+                    style: TextStyle(fontSize: 10, color: Color(0xFF0F172A), fontWeight: FontWeight.bold),
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  style: OutlinedButton.styleFrom(
+                    side: const BorderSide(color: Color(0xFFCBD5E1)),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                    padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 4),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: OutlinedButton.icon(
+                  onPressed: () => _showTransactionHistoryDialog(context, ord, isSeller: true),
+                  icon: const Icon(LucideIcons.history, size: 13, color: Color(0xFF2563EB)),
+                  label: const Text(
+                    'Transaction History',
+                    style: TextStyle(fontSize: 10, color: Color(0xFF2563EB), fontWeight: FontWeight.bold),
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  style: OutlinedButton.styleFrom(
+                    side: const BorderSide(color: Color(0xFF93C5FD)),
+                    backgroundColor: const Color(0xFFEFF6FF),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                    padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 4),
+                  ),
+                ),
+              ),
+            ],
+          ),
+
+          const SizedBox(height: 14),
+          // --- Fulfilment progress & photo proof (seller updates) ---
+          _buildOrderProgress(ord, isSeller: true),
+
+          if (isDelivered) ...[
+            const SizedBox(height: 12),
+            const Divider(color: Color(0xFFE2E8F0)),
+            if (ord['buyerRating'] != null) ...[
+              Container(
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFF0FDF4),
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(color: const Color(0xFFDCFCE7)),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text('⭐ Farm Rating for Buyer logged:', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Color(0xFF166534))),
+                    const SizedBox(height: 2),
+                    Row(
+                      children: List.generate(ord['buyerRating'], (i) => const Icon(Icons.star, color: Colors.amber, size: 14)),
+                    ),
+                    const SizedBox(height: 4),
+                    Text('"${ord['buyerFeedback']}"', style: const TextStyle(fontSize: 10, fontStyle: FontStyle.italic, color: Colors.grey)),
+                  ],
+                ),
+              )
+            ] else ...[
+              Container(
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFEEF2F6),
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text('Give Rating and Feedback to Buyer', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
+                    const SizedBox(height: 8),
+                    Row(
+                      children: List.generate(5, (index) {
+                        final int currentRatingSelection = ord['tempRating'] ?? 5;
+                        return GestureDetector(
+                          onTap: () {
+                            refresh(() {
+                              ord['tempRating'] = index + 1;
+                            });
+                          },
+                          child: Icon(
+                            index < currentRatingSelection ? Icons.star : Icons.star_border,
+                            color: Colors.amber,
+                            size: 24,
+                          ),
+                        );
+                      }),
+                    ),
+                    const SizedBox(height: 10),
+                    TextField(
+                      onChanged: (val) {
+                        ord['tempFeedback'] = val;
+                      },
+                      style: const TextStyle(fontSize: 12),
+                      decoration: const InputDecoration(
+                        hintText: 'Type your custom feedback here...',
+                        hintStyle: TextStyle(fontSize: 11, color: Colors.grey),
+                        filled: true,
+                        fillColor: Colors.white,
+                        contentPadding: EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                        border: OutlineInputBorder(
+                          borderSide: BorderSide(color: Color(0xFFCBD5E1)),
+                          borderRadius: BorderRadius.all(Radius.circular(6)),
+                        ),
+                        enabledBorder: OutlineInputBorder(
+                          borderSide: BorderSide(color: Color(0xFFE2E8F0)),
+                          borderRadius: BorderRadius.all(Radius.circular(6)),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    SizedBox(
+                      width: double.infinity,
+                      child: ElevatedButton(
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: const Color(0xFF0F172A),
+                          foregroundColor: Colors.white,
+                          padding: const EdgeInsets.symmetric(vertical: 8),
+                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
+                          elevation: 0,
+                        ),
+                        onPressed: ord['reviewSubmitting'] == true ? null : () => _submitOrderReview(ord, refresh),
+                        child: const Text('Submit Review', style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold)),
+                      ),
+                    ),
+                  ],
+                ),
+              )
+            ]
+          ]
+        ],
+      ),
+    );
+  }
+
   Widget _buildFarmerOrdersView() {
+    // Orders that finished every step (Arrived / Picked Up) move to History.
+    final active = _myOrders.where((o) => !_isOrderCompleted(o)).toList();
+    final completed = _myOrders.where(_isOrderCompleted).toList();
+
     if (_myOrders.isEmpty) {
       return Center(
         child: Padding(
@@ -4567,11 +5129,12 @@ class _FarmerScreenState extends State<FarmerScreen> {
       padding: const EdgeInsets.all(16.0),
       children: [
         Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
-            const Text(
-              'MY PURCHASES FROM OTHER FARMS',
-              style: TextStyle(fontWeight: FontWeight.bold, fontSize: 11, color: Colors.grey, letterSpacing: 1.1),
+            const Expanded(
+              child: Text(
+                'MY PURCHASES FROM OTHER FARMS',
+                style: TextStyle(fontWeight: FontWeight.bold, fontSize: 11, color: Colors.grey, letterSpacing: 1.1),
+              ),
             ),
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
@@ -4580,247 +5143,430 @@ class _FarmerScreenState extends State<FarmerScreen> {
                 borderRadius: BorderRadius.circular(12),
               ),
               child: Text(
-                '${_myOrders.length} Orders',
+                '${active.length} Active',
                 style: const TextStyle(fontSize: 10, color: Color(0xFF2563EB), fontWeight: FontWeight.bold),
               ),
-            )
+            ),
+            const SizedBox(width: 8),
+            _buildOrderHistoryButton(completed.length),
           ],
         ),
         const SizedBox(height: 12),
-        ..._myOrders.map((ord) {
-          final isDelivered = ord['status'] == 'Delivered';
-
-          return Container(
-            margin: const EdgeInsets.only(bottom: 12),
-            padding: const EdgeInsets.all(16),
+        if (active.isEmpty)
+          Container(
+            padding: const EdgeInsets.all(20),
             decoration: BoxDecoration(
               color: Colors.white,
               borderRadius: BorderRadius.circular(14),
               border: Border.all(color: const Color(0xFFE2E8F0)),
             ),
             child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    Text(
-                      'ORDER #${ord['id']}',
-                      style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13, fontFamily: 'monospace', color: Color(0xFF0F172A)),
-                    ),
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                      decoration: BoxDecoration(
-                        color: isDelivered ? const Color(0xFFECFDF5) : const Color(0xFFFFFBEB),
-                        borderRadius: BorderRadius.circular(6),
-                      ),
-                      child: Text(
-                        ord['status'],
-                        style: TextStyle(
-                          color: isDelivered ? const Color(0xFF059669) : const Color(0xFFD97706),
-                          fontWeight: FontWeight.bold,
-                          fontSize: 10,
-                        ),
-                      ),
-                    ),
-                  ],
+                const Icon(LucideIcons.checkCircle2, size: 36, color: Color(0xFF6EE7B7)),
+                const SizedBox(height: 8),
+                const Text('No active orders', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14, color: Color(0xFF0F172A))),
+                const SizedBox(height: 4),
+                Text(
+                  'All ${completed.length} of your orders are completed. Tap History to see them.',
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(fontSize: 11, color: Colors.grey),
                 ),
-                const Divider(height: 24, color: Color(0xFFE2E8F0)),
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            ord['cropName'],
-                            style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14, color: Color(0xFF0F172A)),
-                          ),
-                          const SizedBox(height: 2),
-                          Text(
-                            'Purchased from: ${ord['farmer'] ?? 'Other Farmer'} • ${ord['quantity']} ${ord['unit'] ?? 'kg'}',
-                            style: const TextStyle(color: Color(0xFF059669), fontWeight: FontWeight.w600, fontSize: 11),
-                          ),
-                        ],
-                      ),
-                    ),
-                    Text(
-                      'RM ${ord['price'].toStringAsFixed(2)}',
-                      style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14, color: Color(0xFF059669)),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 12),
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const Icon(LucideIcons.mapPin, size: 14, color: Colors.grey),
-                    const SizedBox(width: 6),
-                    Expanded(
-                      child: Text(
-                        ord['method'] != null ? ord['address'] : 'Delivery Address: ${ord['address']}',
-                        style: const TextStyle(color: Colors.grey, fontSize: 11),
-                      ),
-                    ),
-                  ],
-                ),
-
-                const SizedBox(height: 10),
-                Row(
-                  children: [
-                    Expanded(
-                      child: OutlinedButton.icon(
-                        onPressed: () => _showInvoiceDialog(context, ord),
-                        icon: const Icon(LucideIcons.fileText, size: 13, color: Color(0xFF0F172A)),
-                        label: const Text(
-                          'View Purchase Invoice',
-                          style: TextStyle(fontSize: 10, color: Color(0xFF0F172A), fontWeight: FontWeight.bold),
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                        style: OutlinedButton.styleFrom(
-                          side: const BorderSide(color: Color(0xFFCBD5E1)),
-                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-                          padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 4),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: OutlinedButton.icon(
-                        onPressed: () => _showTransactionHistoryDialog(context, ord, isSeller: false),
-                        icon: const Icon(LucideIcons.history, size: 13, color: Color(0xFF2563EB)),
-                        label: const Text(
-                          'Transaction History',
-                          style: TextStyle(fontSize: 10, color: Color(0xFF2563EB), fontWeight: FontWeight.bold),
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                        style: OutlinedButton.styleFrom(
-                          side: const BorderSide(color: Color(0xFF93C5FD)),
-                          backgroundColor: const Color(0xFFEFF6FF),
-                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-                          padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 4),
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-
-                if (isDelivered) ...[
-                  const SizedBox(height: 12),
-                  const Divider(color: Color(0xFFE2E8F0)),
-                  if (ord['sellerRating'] != null) ...[
-                    Container(
-                      padding: const EdgeInsets.all(10),
-                      decoration: BoxDecoration(
-                        color: const Color(0xFFF0FDF4),
-                        borderRadius: BorderRadius.circular(8),
-                        border: Border.all(color: const Color(0xFFDCFCE7)),
-                      ),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          const Text('⭐ Rating for Seller logged:', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Color(0xFF166534))),
-                          const SizedBox(height: 2),
-                          Row(
-                            children: List.generate(ord['sellerRating'], (i) => const Icon(Icons.star, color: Colors.amber, size: 14)),
-                          ),
-                          const SizedBox(height: 4),
-                          Text('"${ord['sellerFeedback']}"', style: const TextStyle(fontSize: 10, fontStyle: FontStyle.italic, color: Colors.grey)),
-                        ],
-                      ),
-                    )
-                  ] else ...[
-                    Container(
-                      padding: const EdgeInsets.all(12),
-                      decoration: BoxDecoration(
-                        color: const Color(0xFFEEF2F6),
-                        borderRadius: BorderRadius.circular(8),
-                      ),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          const Text('Give Rating and Feedback to Seller', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
-                          const SizedBox(height: 8),
-                          Row(
-                            children: List.generate(5, (index) {
-                              final int currentRatingSelection = ord['tempRating'] ?? 5;
-                              return GestureDetector(
-                                onTap: () {
-                                  setState(() {
-                                    ord['tempRating'] = index + 1;
-                                  });
-                                },
-                                child: Icon(
-                                  index < currentRatingSelection ? Icons.star : Icons.star_border,
-                                  color: Colors.amber,
-                                  size: 24,
-                                ),
-                              );
-                            }),
-                          ),
-                          const SizedBox(height: 10),
-                          TextField(
-                            onChanged: (val) {
-                              ord['tempFeedback'] = val;
-                            },
-                            style: const TextStyle(fontSize: 12),
-                            decoration: const InputDecoration(
-                              hintText: 'Type your feedback about the seller here...',
-                              hintStyle: TextStyle(fontSize: 11, color: Colors.grey),
-                              filled: true,
-                              fillColor: Colors.white,
-                              contentPadding: EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                              border: OutlineInputBorder(
-                                borderSide: BorderSide(color: Color(0xFFCBD5E1)),
-                                borderRadius: BorderRadius.all(Radius.circular(6)),
-                              ),
-                              enabledBorder: OutlineInputBorder(
-                                borderSide: BorderSide(color: Color(0xFFE2E8F0)),
-                                borderRadius: BorderRadius.all(Radius.circular(6)),
-                              ),
-                            ),
-                          ),
-                          const SizedBox(height: 8),
-                          SizedBox(
-                            width: double.infinity,
-                            child: ElevatedButton(
-                              style: ElevatedButton.styleFrom(
-                                backgroundColor: const Color(0xFF0F172A),
-                                foregroundColor: Colors.white,
-                                padding: const EdgeInsets.symmetric(vertical: 8),
-                                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
-                                elevation: 0,
-                              ),
-                              onPressed: () {
-                                final text = ord['tempFeedback'] ?? '';
-                                if (text.toString().trim().isEmpty) {
-                                  ScaffoldMessenger.of(context).showSnackBar(
-                                    const SnackBar(content: Text('⚠️ Please write some feedback before submitting.')),
-                                  );
-                                  return;
-                                }
-                                setState(() {
-                                  ord['sellerRating'] = ord['tempRating'] ?? 5;
-                                  ord['sellerFeedback'] = text;
-                                });
-                                ScaffoldMessenger.of(context).showSnackBar(
-                                  const SnackBar(content: Text('Review submitted successfully!')),
-                                );
-                              },
-                              child: const Text('Submit Review', style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold)),
-                            ),
-                          ),
-                        ],
-                      ),
-                    )
-                  ]
-                ]
               ],
             ),
-          );
-        }),
+          ),
+        ...active.map((ord) => _buildPurchaseOrderCard(ord)),
       ],
+    );
+  }
+
+  Widget _buildOrderHistoryButton(int count, {bool asSeller = false}) {
+    return OutlinedButton.icon(
+      style: OutlinedButton.styleFrom(
+        foregroundColor: const Color(0xFF0F172A),
+        side: const BorderSide(color: Color(0xFFCBD5E1)),
+        backgroundColor: Colors.white,
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+        minimumSize: const Size(0, 30),
+        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+      ),
+      onPressed: () => _openOrderHistory(asSeller: asSeller),
+      icon: const Icon(LucideIcons.history, size: 13),
+      label: Text('History ($count)', style: const TextStyle(fontSize: 10, fontWeight: FontWeight.bold)),
+    );
+  }
+
+  /// Full page listing completed orders (every step done), newest completion
+  /// first: the buyer's purchases ("My Order"), or with [asSeller] the
+  /// owner's sales contracts ("My Contract"). [focusId] is an order that just
+  /// completed: it is shown first with a prompt to rate the other side.
+  void _openOrderHistory({required bool asSeller, String? focusId}) {
+    if (_isHistoryOpen) return;
+    _isHistoryOpen = true;
+    if (focusId != null) _promptedReviewIds.add(focusId);
+
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => StatefulBuilder(
+          builder: (pageContext, setPage) {
+            final completed = (asSeller ? _myContracts : _myOrders).where(_isOrderCompleted).toList()
+              ..sort((x, y) {
+                if (focusId != null) {
+                  if (x['dbId']?.toString() == focusId) return -1;
+                  if (y['dbId']?.toString() == focusId) return 1;
+                }
+                final dx = x['proofAt'] as DateTime?;
+                final dy = y['proofAt'] as DateTime?;
+                if (dx == null && dy == null) return 0;
+                if (dx == null) return 1;
+                if (dy == null) return -1;
+                return dy.compareTo(dx);
+              });
+            final double totalAmount = completed.fold(0.0, (sum, o) => sum + ((o['price'] as num?) ?? 0).toDouble());
+            final focused = focusId == null
+                ? null
+                : completed.cast<Map<String, dynamic>?>().firstWhere(
+                      (o) => o!['dbId']?.toString() == focusId,
+                      orElse: () => null,
+                    );
+            // The review this user writes: the buyer rates the seller, the owner rates the buyer.
+            final bool askForReview = focused != null && focused[asSeller ? 'buyerRating' : 'sellerRating'] == null;
+
+            return Scaffold(
+              backgroundColor: const Color(0xFFF8FAFC),
+              appBar: AppBar(
+                backgroundColor: const Color(0xFFC4EFBD),
+                surfaceTintColor: const Color(0xFFC4EFBD),
+                foregroundColor: const Color(0xFF0F172A),
+                title: Text(asSeller ? 'Contract History' : 'Order History',
+                    style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 17)),
+              ),
+              body: completed.isEmpty
+                  ? Center(
+                      child: Padding(
+                        padding: const EdgeInsets.all(24),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            const Icon(LucideIcons.history, size: 48, color: Color(0xFFCBD5E1)),
+                            const SizedBox(height: 12),
+                            Text(asSeller ? 'No completed contracts yet' : 'No completed orders yet',
+                                style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16, color: Color(0xFF0F172A))),
+                            const SizedBox(height: 6),
+                            Text(
+                              '${asSeller ? 'Contracts' : 'Orders'} move here once they have arrived or been picked up with photo proof.',
+                              textAlign: TextAlign.center,
+                              style: const TextStyle(fontSize: 12, color: Colors.grey),
+                            ),
+                          ],
+                        ),
+                      ),
+                    )
+                  : ListView(
+                      padding: const EdgeInsets.all(16),
+                      children: [
+                        Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                asSeller ? 'COMPLETED CONTRACTS' : 'COMPLETED ORDERS',
+                                style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 11, color: Colors.grey, letterSpacing: 1.1),
+                              ),
+                            ),
+                            Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                              decoration: BoxDecoration(
+                                color: const Color(0xFFECFDF5),
+                                borderRadius: BorderRadius.circular(12),
+                              ),
+                              child: Text(
+                                '${completed.length} Completed • RM ${totalAmount.toStringAsFixed(2)} ${asSeller ? 'earned' : 'spent'}',
+                                style: const TextStyle(fontSize: 10, color: Color(0xFF059669), fontWeight: FontWeight.bold),
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 12),
+                        if (askForReview)
+                          Container(
+                            margin: const EdgeInsets.only(bottom: 12),
+                            padding: const EdgeInsets.all(12),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFFFFFBEB),
+                              borderRadius: BorderRadius.circular(12),
+                              border: Border.all(color: const Color(0xFFFDE68A)),
+                            ),
+                            child: Row(
+                              children: [
+                                const Icon(Icons.star_rounded, color: Colors.amber, size: 28),
+                                const SizedBox(width: 10),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        'Order ${focused['status'] == 'Picked Up' ? 'picked up' : 'arrived'}: ${focused['cropName']}',
+                                        style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12, color: Color(0xFF92400E)),
+                                      ),
+                                      const SizedBox(height: 2),
+                                      Text(
+                                        asSeller
+                                            ? 'How was ${focused['buyer'] ?? 'the buyer'} as a buyer? Leave a rating and feedback below.'
+                                            : 'How was your order from ${focused['farmer'] ?? 'the seller'}? Leave a rating and feedback below.',
+                                        style: const TextStyle(fontSize: 10, color: Color(0xFFB45309)),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ...completed.map((ord) {
+                          void update(VoidCallback fn) {
+                            setState(fn);
+                            setPage(() {});
+                          }
+
+                          return asSeller
+                              ? _buildContractCard(ord, update: update)
+                              : _buildPurchaseOrderCard(ord, update: update);
+                        }),
+                      ],
+                    ),
+            );
+          },
+        ),
+      ),
+    ).then((_) {
+      _isHistoryOpen = false;
+      if (mounted) setState(() {});
+    });
+  }
+
+  /// One purchase card for "My Order" and the order History page. [update]
+  /// replaces setState so rating / review taps also rebuild the History page.
+  Widget _buildPurchaseOrderCard(Map<String, dynamic> ord, {void Function(VoidCallback fn)? update}) {
+    final void Function(VoidCallback fn) refresh = update ?? setState;
+    final isDelivered = _isOrderCompleted(ord);
+
+    return Container(
+      margin: const EdgeInsets.only(bottom: 12),
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: const Color(0xFFE2E8F0)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Text(
+                'ORDER #${ord['id']}',
+                style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13, fontFamily: 'monospace', color: Color(0xFF0F172A)),
+              ),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                decoration: BoxDecoration(
+                  color: isDelivered ? const Color(0xFFECFDF5) : const Color(0xFFFFFBEB),
+                  borderRadius: BorderRadius.circular(6),
+                ),
+                child: Text(
+                  ord['status'],
+                  style: TextStyle(
+                    color: isDelivered ? const Color(0xFF059669) : const Color(0xFFD97706),
+                    fontWeight: FontWeight.bold,
+                    fontSize: 10,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const Divider(height: 24, color: Color(0xFFE2E8F0)),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      ord['cropName'],
+                      style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14, color: Color(0xFF0F172A)),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      'Purchased from: ${ord['farmer'] ?? 'Other Farmer'} • ${ord['quantity']} ${ord['unit'] ?? 'kg'}',
+                      style: const TextStyle(color: Color(0xFF059669), fontWeight: FontWeight.w600, fontSize: 11),
+                    ),
+                  ],
+                ),
+              ),
+              Text(
+                'RM ${ord['price'].toStringAsFixed(2)}',
+                style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14, color: Color(0xFF059669)),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Icon(LucideIcons.mapPin, size: 14, color: Colors.grey),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text(
+                  ord['method'] != null ? ord['address'] : 'Delivery Address: ${ord['address']}',
+                  style: const TextStyle(color: Colors.grey, fontSize: 11),
+                ),
+              ),
+            ],
+          ),
+
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              Expanded(
+                child: OutlinedButton.icon(
+                  onPressed: () => _showPurchaseInvoiceDialog(context, ord),
+                  icon: const Icon(LucideIcons.fileText, size: 13, color: Color(0xFF0F172A)),
+                  label: const Text(
+                    'View Purchase Invoice',
+                    style: TextStyle(fontSize: 10, color: Color(0xFF0F172A), fontWeight: FontWeight.bold),
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  style: OutlinedButton.styleFrom(
+                    side: const BorderSide(color: Color(0xFFCBD5E1)),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                    padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 4),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: OutlinedButton.icon(
+                  onPressed: () => _showTransactionHistoryDialog(context, ord, isSeller: false),
+                  icon: const Icon(LucideIcons.history, size: 13, color: Color(0xFF2563EB)),
+                  label: const Text(
+                    'Transaction History',
+                    style: TextStyle(fontSize: 10, color: Color(0xFF2563EB), fontWeight: FontWeight.bold),
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  style: OutlinedButton.styleFrom(
+                    side: const BorderSide(color: Color(0xFF93C5FD)),
+                    backgroundColor: const Color(0xFFEFF6FF),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                    padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 4),
+                  ),
+                ),
+              ),
+            ],
+          ),
+
+          const SizedBox(height: 14),
+          // --- Fulfilment progress & photo proof (read-only for buyer) ---
+          _buildOrderProgress(ord, isSeller: false),
+
+          if (isDelivered) ...[
+            const SizedBox(height: 12),
+            const Divider(color: Color(0xFFE2E8F0)),
+            if (ord['sellerRating'] != null) ...[
+              Container(
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFF0FDF4),
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(color: const Color(0xFFDCFCE7)),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text('⭐ Rating for Seller logged:', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Color(0xFF166534))),
+                    const SizedBox(height: 2),
+                    Row(
+                      children: List.generate(ord['sellerRating'], (i) => const Icon(Icons.star, color: Colors.amber, size: 14)),
+                    ),
+                    const SizedBox(height: 4),
+                    Text('"${ord['sellerFeedback']}"', style: const TextStyle(fontSize: 10, fontStyle: FontStyle.italic, color: Colors.grey)),
+                  ],
+                ),
+              )
+            ] else ...[
+              Container(
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFEEF2F6),
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text('Give Rating and Feedback to Seller', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
+                    const SizedBox(height: 8),
+                    Row(
+                      children: List.generate(5, (index) {
+                        final int currentRatingSelection = ord['tempRating'] ?? 5;
+                        return GestureDetector(
+                          onTap: () {
+                            refresh(() {
+                              ord['tempRating'] = index + 1;
+                            });
+                          },
+                          child: Icon(
+                            index < currentRatingSelection ? Icons.star : Icons.star_border,
+                            color: Colors.amber,
+                            size: 24,
+                          ),
+                        );
+                      }),
+                    ),
+                    const SizedBox(height: 10),
+                    TextField(
+                      onChanged: (val) {
+                        ord['tempFeedback'] = val;
+                      },
+                      style: const TextStyle(fontSize: 12),
+                      decoration: const InputDecoration(
+                        hintText: 'Type your feedback about the seller here...',
+                        hintStyle: TextStyle(fontSize: 11, color: Colors.grey),
+                        filled: true,
+                        fillColor: Colors.white,
+                        contentPadding: EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                        border: OutlineInputBorder(
+                          borderSide: BorderSide(color: Color(0xFFCBD5E1)),
+                          borderRadius: BorderRadius.all(Radius.circular(6)),
+                        ),
+                        enabledBorder: OutlineInputBorder(
+                          borderSide: BorderSide(color: Color(0xFFE2E8F0)),
+                          borderRadius: BorderRadius.all(Radius.circular(6)),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    SizedBox(
+                      width: double.infinity,
+                      child: ElevatedButton(
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: const Color(0xFF0F172A),
+                          foregroundColor: Colors.white,
+                          padding: const EdgeInsets.symmetric(vertical: 8),
+                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
+                          elevation: 0,
+                        ),
+                        onPressed: ord['reviewSubmitting'] == true ? null : () => _submitOrderReview(ord, refresh),
+                        child: const Text('Submit Review', style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold)),
+                      ),
+                    ),
+                  ],
+                ),
+              )
+            ]
+          ]
+        ],
+      ),
     );
   }
 
@@ -5005,7 +5751,7 @@ class _FarmerScreenState extends State<FarmerScreen> {
                         elevation: 0,
                       ),
                       onPressed: () {
-                        ScaffoldMessenger.of(context).showSnackBar(
+                        showCenterNotice(context, 
                           const SnackBar(
                             content: Text('📥 PDF Invoice downloaded successfully to device downloads!'),
                             backgroundColor: Color(0xFF059669),
@@ -5025,6 +5771,790 @@ class _FarmerScreenState extends State<FarmerScreen> {
     );
   }
 
+  // ---------------------------------------------------------------------------
+  // Order fulfilment status
+  //   Delivery:    Preparing -> Ready to Deliver -> On the Way -> Arrived (camera photo proof)
+  //   Self-pickup: Preparing -> Ready for Pickup -> Picked Up (camera photo proof)
+  // The seller moves the order forward from "My Contract". For self-pickup, the
+  // buyer confirms "Picked Up" with their own photo from "My Order".
+  // ---------------------------------------------------------------------------
+
+  static const List<String> _deliveryFlow = ['Preparing', 'Ready to Deliver', 'On the Way', 'Arrived'];
+  static const List<String> _pickupFlow = ['Preparing', 'Ready for Pickup', 'Picked Up'];
+
+  /// Orders whose status is currently being saved (by database id).
+  final Set<String> _updatingOrderIds = {};
+
+  bool _isPickupOrder(Map<String, dynamic> ord) => ord['method'] == 'collection';
+
+  List<String> _statusFlow(Map<String, dynamic> ord) => _isPickupOrder(ord) ? _pickupFlow : _deliveryFlow;
+
+  /// True once the order has arrived / been picked up (proof photo taken).
+  bool _isOrderCompleted(Map<String, dynamic> ord) =>
+      const ['Arrived', 'Picked Up', 'Delivered'].contains(ord['status']);
+
+  String _fmtDateTime(DateTime d) {
+    const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    final h = d.hour % 12 == 0 ? 12 : d.hour % 12;
+    final m = d.minute.toString().padLeft(2, '0');
+    return '${d.day} ${months[d.month - 1]} ${d.year} • $h:$m ${d.hour < 12 ? 'AM' : 'PM'}';
+  }
+
+  /// When the order reached [status], from its status history (null if not yet).
+  DateTime? _statusReachedAt(Map<String, dynamic> ord, String status) {
+    for (final h in (ord['statusHistory'] as List? ?? const [])) {
+      if (h is Map && h['status'] == status) return h['at'] as DateTime?;
+    }
+    return null;
+  }
+
+  /// Whether this side of the order does the next step. Self-pickup
+  /// "Picked Up" is confirmed by the buyer; every other step by the seller.
+  bool _isMyTurn(Map<String, dynamic> ord, {required bool isSeller}) {
+    final flow = _statusFlow(ord);
+    final index = flow.indexOf(ord['status']);
+    if (index == -1 || index + 1 >= flow.length) return false;
+    final buyersTurn = _isPickupOrder(ord) && index + 1 == flow.length - 1;
+    return buyersTurn ? !isSeller : isSeller;
+  }
+
+  /// Moves an order to its next step. The last step opens the camera so a
+  /// photo is taken as proof: by the seller on delivery arrival, by the buyer
+  /// on self-pickup.
+  Future<void> _advanceOrderStatus(Map<String, dynamic> ord) async {
+    final dbId = ord['dbId']?.toString();
+    final email = widget.userEmail?.toLowerCase().trim() ?? '';
+    if (dbId == null || email.isEmpty) return;
+
+    final flow = _statusFlow(ord);
+    final index = flow.indexOf(ord['status']);
+    if (index == -1 || index + 1 >= flow.length) return;
+    final next = flow[index + 1];
+    final isFinal = index + 1 == flow.length - 1;
+
+    String? proofImage;
+    if (isFinal) {
+      final photo = await _pickListingImage(source: ImageSource.camera, maxWidth: 1024, imageQuality: 70);
+      if (photo == null) return; // Camera cancelled: no proof, no status change.
+      proofImage = photo.dataUrl;
+    }
+
+    setState(() => _updatingOrderIds.add(dbId));
+    try {
+      final updated = await ApiService.updateOrderStatus(
+        orderId: dbId,
+        email: email,
+        status: next,
+        proofImage: proofImage,
+      );
+      if (!mounted) return;
+      setState(() {
+        final card = _orderToCard(updated);
+        for (final list in [_myContracts, _myOrders]) {
+          final i = list.indexWhere((o) => o['dbId']?.toString() == dbId);
+          if (i != -1) list[i] = card;
+        }
+        _updatingOrderIds.remove(dbId);
+      });
+      showCenterNotice(context, 
+        SnackBar(
+          content: Text(isFinal
+              ? 'Proof photo saved. Order marked as $next.'
+              : 'Order marked as $next.'),
+          backgroundColor: const Color(0xFF059669),
+        ),
+      );
+
+      // The order is complete (buyer confirmed a pickup, or seller marked a
+      // delivery as Arrived): go straight to History to rate the other side.
+      if (isFinal) {
+        _rememberOrderStatuses();
+        if (_myOrders.any((o) => o['dbId']?.toString() == dbId)) {
+          _openOrderHistory(asSeller: false, focusId: dbId);
+        } else if (_myContracts.any((o) => o['dbId']?.toString() == dbId)) {
+          _openOrderHistory(asSeller: true, focusId: dbId);
+        }
+      }
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _updatingOrderIds.remove(dbId));
+      showCenterNotice(context, 
+        SnackBar(content: Text(e.toString()), backgroundColor: Colors.red),
+      );
+    }
+  }
+
+  /// Opens a proof photo full size.
+  void _showProofImage(BuildContext context, String image, {String? caption}) {
+    final provider = _listingImageProvider(image);
+    if (provider == null) return;
+    showDialog(
+      context: context,
+      builder: (c) => Dialog(
+        clipBehavior: Clip.antiAlias,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            InteractiveViewer(child: Image(image: provider, fit: BoxFit.contain)),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(12, 8, 4, 8),
+              child: Row(
+                children: [
+                  Expanded(child: Text(caption ?? 'Proof photo', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold))),
+                  TextButton(onPressed: () => Navigator.pop(c), child: const Text('Close')),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// Status progress shown on order cards: the steps for this order's method,
+  /// the proof photo once taken, and (for the seller) the next-step button.
+  Widget _buildOrderProgress(Map<String, dynamic> ord, {required bool isSeller}) {
+    final flow = _statusFlow(ord);
+    final currentIndex = flow.indexOf(ord['status']);
+    final completed = _isOrderCompleted(ord);
+    final proof = ord['proofImage'] as String?;
+    final proofProvider = _listingImageProvider(proof);
+    final isUpdating = _updatingOrderIds.contains(ord['dbId']?.toString());
+    final next = (currentIndex != -1 && currentIndex + 1 < flow.length) ? flow[currentIndex + 1] : null;
+    final nextIsFinal = next != null && currentIndex + 1 == flow.length - 1;
+    final isPickup = _isPickupOrder(ord);
+
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: const Color(0xFFF8FAFC),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: const Color(0xFFE2E8F0)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Text(
+                isPickup ? 'SELF-PICKUP PROGRESS' : 'DELIVERY PROGRESS',
+                style: const TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: Color(0xFF64748B), letterSpacing: 0.8),
+              ),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                decoration: BoxDecoration(
+                  color: proofProvider != null ? const Color(0xFFD1FAE5) : const Color(0xFFFEE2E2),
+                  borderRadius: BorderRadius.circular(4),
+                ),
+                child: Text(
+                  proofProvider != null ? 'Photo proof attached' : 'No proof yet',
+                  style: TextStyle(
+                    fontSize: 8,
+                    fontWeight: FontWeight.bold,
+                    color: proofProvider != null ? const Color(0xFF065F46) : const Color(0xFF991B1B),
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          // Step indicator
+          Row(
+            children: [
+              for (var i = 0; i < flow.length; i++) ...[
+                Expanded(
+                  child: Column(
+                    children: [
+                      Container(
+                        width: 22,
+                        height: 22,
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: i <= currentIndex ? const Color(0xFF059669) : Colors.white,
+                          border: Border.all(color: i <= currentIndex ? const Color(0xFF059669) : const Color(0xFFCBD5E1)),
+                        ),
+                        child: Icon(
+                          i < currentIndex || (i == currentIndex && completed)
+                              ? Icons.check
+                              : (i == 0
+                                  ? LucideIcons.package
+                                  : i == flow.length - 1
+                                      ? LucideIcons.camera
+                                      : (isPickup ? LucideIcons.store : LucideIcons.truck)),
+                          size: 12,
+                          color: i <= currentIndex ? Colors.white : const Color(0xFF94A3B8),
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        flow[i],
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          fontSize: 9,
+                          fontWeight: i == currentIndex ? FontWeight.bold : FontWeight.w500,
+                          color: i <= currentIndex ? const Color(0xFF0F172A) : const Color(0xFF94A3B8),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                if (i < flow.length - 1)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 16),
+                    child: SizedBox(
+                      width: 18,
+                      child: Divider(thickness: 2, color: i < currentIndex ? const Color(0xFF059669) : const Color(0xFFE2E8F0)),
+                    ),
+                  ),
+              ],
+            ],
+          ),
+          // Owner of a delivery order: where to deliver, with map & directions.
+          if (isSeller && !isPickup && !completed) ...[
+            const SizedBox(height: 10),
+            if ((ord['deliveryAddress'] ?? '').toString().isNotEmpty)
+              _buildPickupPointCard(
+                title: 'DELIVER TO',
+                address: ord['deliveryAddress'].toString(),
+                lat: ord['deliveryLat'] as double?,
+                lng: ord['deliveryLng'] as double?,
+                note: 'Buyer: ${ord['buyer'] ?? 'Buyer'}',
+              )
+            else
+              Container(
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFFFFBEB),
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(color: const Color(0xFFFDE68A)),
+                ),
+                child: Row(
+                  children: [
+                    const Icon(LucideIcons.mapPin, size: 14, color: Color(0xFFB45309)),
+                    const SizedBox(width: 8),
+                    const Expanded(
+                      child: Text(
+                        'No delivery address yet. Ask the buyer where to deliver.',
+                        style: TextStyle(fontSize: 10, color: Color(0xFF92400E)),
+                      ),
+                    ),
+                    if ((ord['buyerEmail'] ?? '').toString().isNotEmpty)
+                      TextButton.icon(
+                        style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
+                        onPressed: () => _openChatWith(
+                          contactEmail: ord['buyerEmail'].toString(),
+                          contactName: (ord['buyer'] ?? '').toString(),
+                          initialMessage: 'Hi, where should I deliver order #${ord['id']} (${ord['cropName']})?',
+                        ),
+                        icon: const Icon(LucideIcons.messageCircle, size: 13, color: Color(0xFFB45309)),
+                        label: const Text('Chat', style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: Color(0xFFB45309))),
+                      ),
+                  ],
+                ),
+              ),
+          ],
+          if (isPickup && !completed && (ord['pickupLocation'] ?? '').toString().isNotEmpty) ...[
+            const SizedBox(height: 10),
+            _buildPickupPointCard(
+              address: ord['pickupLocation'].toString(),
+              lat: ord['pickupLat'] as double?,
+              lng: ord['pickupLng'] as double?,
+            ),
+          ],
+          if (proofProvider != null) ...[
+            const SizedBox(height: 10),
+            InkWell(
+              onTap: () => _showProofImage(
+                context,
+                proof!,
+                caption: '${isPickup ? 'Pickup' : 'Arrival'} proof • ${ord['proofAt'] != null ? _fmtDateTime(ord['proofAt']) : ''}',
+              ),
+              child: Row(
+                children: [
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(8),
+                    child: Image(image: proofProvider, width: 50, height: 50, fit: BoxFit.cover),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          isPickup ? 'Pickup proof photo' : 'Arrival proof photo',
+                          style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Colors.black87),
+                        ),
+                        Text(
+                          '${ord['proofAt'] != null ? _fmtDateTime(ord['proofAt']) : ''} • Tap to view',
+                          style: const TextStyle(fontSize: 9, color: Colors.grey),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+          if (next != null) ...[
+            const SizedBox(height: 10),
+            if (_isMyTurn(ord, isSeller: isSeller))
+              SizedBox(
+                width: double.infinity,
+                child: ElevatedButton.icon(
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: const Color(0xFF0F172A),
+                    foregroundColor: Colors.white,
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
+                    elevation: 0,
+                  ),
+                  onPressed: isUpdating || ord['dbId'] == null ? null : () => _advanceOrderStatus(ord),
+                  icon: isUpdating
+                      ? const SizedBox(width: 12, height: 12, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+                      : Icon(nextIsFinal ? LucideIcons.camera : (isPickup ? LucideIcons.store : LucideIcons.truck), size: 12),
+                  label: Text(
+                    !isSeller
+                        ? 'I Have Picked Up (Take Photo Proof)'
+                        : nextIsFinal
+                            ? 'Mark as $next (Take Photo Proof)'
+                            : 'Mark as $next',
+                    style: const TextStyle(fontSize: 10, fontWeight: FontWeight.bold),
+                  ),
+                ),
+              )
+            else
+              Text(
+                isSeller
+                    ? 'Waiting for the buyer to collect the order. The buyer takes a photo to confirm the pickup.'
+                    : ord['status'] == 'On the Way'
+                        ? 'Your order is on the way. The seller will take a photo as proof when it arrives.'
+                        : ord['status'] == 'Ready to Deliver'
+                            ? 'Your order is packed and will be sent out soon.'
+                            : 'The seller is preparing your order.',
+                style: const TextStyle(fontSize: 10, color: Colors.grey),
+              ),
+            if (!isSeller && ord['status'] == 'Ready for Pickup') ...[
+              const SizedBox(height: 6),
+              const Text(
+                'Your order is ready. After you collect it, take a photo of the produce to confirm the pickup.',
+                style: TextStyle(fontSize: 10, color: Colors.grey),
+              ),
+            ],
+          ],
+        ],
+      ),
+    );
+  }
+
+  /// Collects everything the purchase invoice shows (dialog and PDF) for an
+  /// order from "My Order", where the current user is the buyer.
+  Map<String, dynamic> _purchaseInvoiceData(Map<String, dynamic> ord) {
+    final num qty = ord['quantity'] as num? ?? 0;
+    final double total = (ord['price'] as num? ?? 0).toDouble();
+    final double fee = (ord['serviceFee'] as num? ?? 0).toDouble();
+    final double subtotal = total - fee;
+    final double rate = (ord['pricePerUnit'] as num?)?.toDouble() ?? (qty > 0 ? subtotal / qty : 0);
+    final String orderNo = (ord['id'] ?? '').toString();
+    final String method = ord['method'] == 'delivery'
+        ? 'Delivery'
+        : ord['method'] == 'collection'
+            ? 'Self-collection'
+            : 'Delivery';
+
+    return {
+      'invoiceNo': 'INV-${orderNo.replaceFirst(RegExp(r'^(ORD|SWK)-'), '')}',
+      'orderNo': orderNo,
+      'dateIssued': ord['date'] ?? 'Today',
+      'status': (ord['status'] ?? 'Preparing').toString(),
+      'sellerName': ord['farmer'] ?? 'Seller',
+      'sellerEmail': ord['sellerEmail'],
+      'buyerName': ord['buyer'] ?? widget.userName ?? 'You',
+      'buyerEmail': ord['buyerEmail'] ?? widget.userEmail,
+      'method': method,
+      // Marketplace orders store a free-text delivery address instead of a date.
+      'fulfilment': ord['scheduledDate'] != null
+          ? '$method on ${ord['scheduledDate']}'
+          : ord['method'] == null
+              ? 'Deliver to: ${ord['address'] ?? '-'}'
+              : (ord['address'] ?? method),
+      'item': ord['cropName'] ?? 'Produce',
+      'qty': qty == qty.roundToDouble() ? qty.toInt().toString() : qty.toString(),
+      'unit': ord['unit'] ?? 'kg',
+      'rate': rate,
+      'subtotal': subtotal,
+      'fee': fee,
+      'total': total,
+    };
+  }
+
+  void _showPurchaseInvoiceDialog(BuildContext context, Map<String, dynamic> ord) {
+    final inv = _purchaseInvoiceData(ord);
+    final double total = inv['total'];
+    final double rate = inv['rate'];
+    final double subtotal = inv['subtotal'];
+    final double fee = inv['fee'];
+    final bool isDelivered = _isOrderCompleted(ord);
+
+    Widget label(String text, {Color color = Colors.grey}) =>
+        Text(text, style: TextStyle(fontSize: 8, color: color, fontWeight: FontWeight.bold));
+
+    Widget detailRow(String title, String value) => Padding(
+          padding: const EdgeInsets.symmetric(vertical: 3),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              SizedBox(width: 90, child: Text(title, style: const TextStyle(fontSize: 9, color: Colors.grey))),
+              Expanded(child: Text(value, style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w600, color: Color(0xFF0F172A)))),
+            ],
+          ),
+        );
+
+    showDialog(
+      context: context,
+      builder: (BuildContext dialogContext) {
+        return Dialog(
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+          child: Container(
+            padding: const EdgeInsets.all(20),
+            constraints: const BoxConstraints(maxWidth: 400),
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      const Row(
+                        children: [
+                          Icon(LucideIcons.sprout, color: Color(0xFF059669), size: 20),
+                          SizedBox(width: 6),
+                          Text('SwkHarvest', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16, color: Color(0xFF059669))),
+                        ],
+                      ),
+                      IconButton(
+                        icon: const Icon(Icons.close, size: 18),
+                        onPressed: () => Navigator.pop(dialogContext),
+                      ),
+                    ],
+                  ),
+                  const Divider(color: Color(0xFFE2E8F0)),
+                  const SizedBox(height: 10),
+                  const Center(
+                    child: Text(
+                      'PURCHASE INVOICE',
+                      style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: Color(0xFF1E293B), letterSpacing: 0.8),
+                    ),
+                  ),
+                  const SizedBox(height: 15),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          label('INVOICE NO'),
+                          Text(inv['invoiceNo'], style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 11, fontFamily: 'monospace')),
+                          const SizedBox(height: 6),
+                          label('ORDER REF'),
+                          Text('#${inv['orderNo']}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 11, fontFamily: 'monospace')),
+                        ],
+                      ),
+                      Column(
+                        crossAxisAlignment: CrossAxisAlignment.end,
+                        children: [
+                          label('DATE ISSUED'),
+                          Text(inv['dateIssued'], style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 11)),
+                          const SizedBox(height: 6),
+                          label('ORDER STATUS'),
+                          Container(
+                            margin: const EdgeInsets.only(top: 2),
+                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                            decoration: BoxDecoration(
+                              color: isDelivered ? const Color(0xFFECFDF5) : const Color(0xFFFFFBEB),
+                              borderRadius: BorderRadius.circular(4),
+                            ),
+                            child: Text(
+                              inv['status'],
+                              style: TextStyle(
+                                fontSize: 9,
+                                fontWeight: FontWeight.bold,
+                                color: isDelivered ? const Color(0xFF059669) : const Color(0xFFD97706),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 15),
+                  Container(
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFF8FAFC),
+                      borderRadius: BorderRadius.circular(8),
+                      border: Border.all(color: const Color(0xFFE2E8F0)),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        label('PURCHASED FROM (SELLER)', color: const Color(0xFF059669)),
+                        const SizedBox(height: 2),
+                        Text(inv['sellerName'], style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 11)),
+                        if (inv['sellerEmail'] != null)
+                          Text(inv['sellerEmail'], style: const TextStyle(fontSize: 9, color: Colors.grey)),
+                        const Divider(height: 12),
+                        label('BILLED TO (YOU)', color: const Color(0xFF1D4ED8)),
+                        const SizedBox(height: 2),
+                        Text(inv['buyerName'], style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 11)),
+                        if (inv['buyerEmail'] != null)
+                          Text(inv['buyerEmail'], style: const TextStyle(fontSize: 9, color: Colors.grey)),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  detailRow('Fulfilment', inv['fulfilment']),
+                  const SizedBox(height: 12),
+                  label('PURCHASED ITEMS'),
+                  const SizedBox(height: 6),
+                  Container(
+                    decoration: BoxDecoration(
+                      border: Border.all(color: const Color(0xFFE2E8F0)),
+                      borderRadius: BorderRadius.circular(6),
+                    ),
+                    child: Column(
+                      children: [
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                          color: const Color(0xFFF1F5F9),
+                          child: const Row(
+                            children: [
+                              Expanded(child: Text('Crop Produce', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 9))),
+                              SizedBox(width: 50, child: Text('Qty', textAlign: TextAlign.right, style: TextStyle(fontWeight: FontWeight.bold, fontSize: 9))),
+                              SizedBox(width: 70, child: Text('Rate', textAlign: TextAlign.right, style: TextStyle(fontWeight: FontWeight.bold, fontSize: 9))),
+                              SizedBox(width: 70, child: Text('Subtotal', textAlign: TextAlign.right, style: TextStyle(fontWeight: FontWeight.bold, fontSize: 9))),
+                            ],
+                          ),
+                        ),
+                        Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+                          child: Row(
+                            children: [
+                              Expanded(child: Text(inv['item'], style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w500))),
+                              SizedBox(width: 50, child: Text('${inv['qty']} ${inv['unit']}', textAlign: TextAlign.right, style: const TextStyle(fontSize: 10))),
+                              SizedBox(
+                                width: 70,
+                                child: Text('RM${rate.toStringAsFixed(2)}/${inv['unit']}', textAlign: TextAlign.right, style: const TextStyle(fontSize: 10)),
+                              ),
+                              SizedBox(
+                                width: 70,
+                                child: Text('RM${subtotal.toStringAsFixed(2)}', textAlign: TextAlign.right, style: const TextStyle(fontSize: 10, fontWeight: FontWeight.bold)),
+                              ),
+                            ],
+                          ),
+                        ),
+                        if (fee > 0)
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                            decoration: const BoxDecoration(border: Border(top: BorderSide(color: Color(0xFFE2E8F0)))),
+                            child: Row(
+                              children: [
+                                const Expanded(child: Text('Logistics & Escrow Fee', style: TextStyle(fontSize: 10))),
+                                Text('RM${fee.toStringAsFixed(2)}', style: const TextStyle(fontSize: 10, fontWeight: FontWeight.bold)),
+                              ],
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 15),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          label('GOVERNMENT TAX'),
+                          const Text('SST 0% Exempted', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 10, color: Color(0xFF059669))),
+                        ],
+                      ),
+                      Column(
+                        crossAxisAlignment: CrossAxisAlignment.end,
+                        children: [
+                          label('TOTAL PAYABLE'),
+                          Text('RM ${total.toStringAsFixed(2)}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14, color: Color(0xFF059669))),
+                        ],
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+                  SizedBox(
+                    width: double.infinity,
+                    child: ElevatedButton.icon(
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: const Color(0xFF059669),
+                        foregroundColor: Colors.white,
+                        padding: const EdgeInsets.symmetric(vertical: 10),
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
+                        elevation: 0,
+                      ),
+                      onPressed: () async {
+                        try {
+                          await _exportPurchaseInvoicePdf(inv);
+                        } catch (e) {
+                          if (!dialogContext.mounted) return;
+                          showCenterNotice(dialogContext, 
+                            SnackBar(content: Text('Could not create the PDF invoice: $e'), backgroundColor: Colors.red),
+                          );
+                        }
+                      },
+                      icon: const Icon(LucideIcons.download, size: 12),
+                      label: const Text('Save Invoice (PDF)', style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold)),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  /// Builds the purchase invoice as a PDF and opens the system print / save sheet.
+  Future<void> _exportPurchaseInvoicePdf(Map<String, dynamic> inv) async {
+    final double total = inv['total'];
+    final double rate = inv['rate'];
+    final double subtotal = inv['subtotal'];
+    final double fee = inv['fee'];
+    const green = PdfColor.fromInt(0xFF059669);
+    const grey = PdfColor.fromInt(0xFF64748B);
+
+    pw.Widget small(String text, {PdfColor color = grey}) =>
+        pw.Text(text, style: pw.TextStyle(fontSize: 8, color: color, fontWeight: pw.FontWeight.bold));
+
+    final doc = pw.Document();
+    doc.addPage(
+      pw.Page(
+        pageFormat: PdfPageFormat.a4,
+        margin: const pw.EdgeInsets.all(32),
+        build: (_) => pw.Column(
+          crossAxisAlignment: pw.CrossAxisAlignment.start,
+          children: [
+            pw.Text('SwkHarvest', style: pw.TextStyle(fontSize: 22, fontWeight: pw.FontWeight.bold, color: green)),
+            pw.Text('Sarawak local produce sourcing platform', style: const pw.TextStyle(fontSize: 9, color: grey)),
+            pw.Divider(),
+            pw.SizedBox(height: 8),
+            pw.Center(
+              child: pw.Text('PURCHASE INVOICE', style: pw.TextStyle(fontSize: 16, fontWeight: pw.FontWeight.bold, letterSpacing: 1)),
+            ),
+            pw.SizedBox(height: 16),
+            pw.Row(
+              mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
+              children: [
+                pw.Column(
+                  crossAxisAlignment: pw.CrossAxisAlignment.start,
+                  children: [
+                    small('INVOICE NO'),
+                    pw.Text(inv['invoiceNo'], style: pw.TextStyle(fontWeight: pw.FontWeight.bold)),
+                    pw.SizedBox(height: 6),
+                    small('ORDER REF'),
+                    pw.Text('#${inv['orderNo']}', style: pw.TextStyle(fontWeight: pw.FontWeight.bold)),
+                  ],
+                ),
+                pw.Column(
+                  crossAxisAlignment: pw.CrossAxisAlignment.end,
+                  children: [
+                    small('DATE ISSUED'),
+                    pw.Text(inv['dateIssued'], style: pw.TextStyle(fontWeight: pw.FontWeight.bold)),
+                    pw.SizedBox(height: 6),
+                    small('ORDER STATUS'),
+                    pw.Text(inv['status'], style: pw.TextStyle(fontWeight: pw.FontWeight.bold)),
+                  ],
+                ),
+              ],
+            ),
+            pw.SizedBox(height: 16),
+            pw.Container(
+              padding: const pw.EdgeInsets.all(10),
+              decoration: pw.BoxDecoration(border: pw.Border.all(color: PdfColors.grey300), borderRadius: pw.BorderRadius.circular(6)),
+              child: pw.Row(
+                crossAxisAlignment: pw.CrossAxisAlignment.start,
+                children: [
+                  pw.Expanded(
+                    child: pw.Column(
+                      crossAxisAlignment: pw.CrossAxisAlignment.start,
+                      children: [
+                        small('PURCHASED FROM (SELLER)', color: green),
+                        pw.Text(inv['sellerName'], style: pw.TextStyle(fontWeight: pw.FontWeight.bold)),
+                        if (inv['sellerEmail'] != null) pw.Text(inv['sellerEmail'], style: const pw.TextStyle(fontSize: 9, color: grey)),
+                      ],
+                    ),
+                  ),
+                  pw.Expanded(
+                    child: pw.Column(
+                      crossAxisAlignment: pw.CrossAxisAlignment.start,
+                      children: [
+                        small('BILLED TO', color: PdfColors.blue800),
+                        pw.Text(inv['buyerName'], style: pw.TextStyle(fontWeight: pw.FontWeight.bold)),
+                        if (inv['buyerEmail'] != null) pw.Text(inv['buyerEmail'], style: const pw.TextStyle(fontSize: 9, color: grey)),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            pw.SizedBox(height: 10),
+            pw.Text('Fulfilment: ${inv['fulfilment']}', style: const pw.TextStyle(fontSize: 10)),
+            pw.SizedBox(height: 16),
+            pw.TableHelper.fromTextArray(
+              headers: ['Crop Produce', 'Qty', 'Rate', 'Subtotal'],
+              data: [
+                [
+                  inv['item'],
+                  '${inv['qty']} ${inv['unit']}',
+                  'RM ${rate.toStringAsFixed(2)} / ${inv['unit']}',
+                  'RM ${subtotal.toStringAsFixed(2)}',
+                ],
+                if (fee > 0) ['Logistics & Escrow Fee', '', '', 'RM ${fee.toStringAsFixed(2)}'],
+              ],
+              headerStyle: pw.TextStyle(fontWeight: pw.FontWeight.bold, fontSize: 10),
+              headerDecoration: const pw.BoxDecoration(color: PdfColors.grey200),
+              cellStyle: const pw.TextStyle(fontSize: 10),
+              cellAlignments: {
+                0: pw.Alignment.centerLeft,
+                1: pw.Alignment.centerRight,
+                2: pw.Alignment.centerRight,
+                3: pw.Alignment.centerRight,
+              },
+            ),
+            pw.SizedBox(height: 12),
+            pw.Row(
+              mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
+              children: [
+                pw.Text('SST 0% Exempted', style: const pw.TextStyle(fontSize: 10, color: grey)),
+                pw.Text(
+                  'TOTAL PAYABLE: RM ${total.toStringAsFixed(2)}',
+                  style: pw.TextStyle(fontSize: 13, fontWeight: pw.FontWeight.bold, color: green),
+                ),
+              ],
+            ),
+            pw.Spacer(),
+            pw.Divider(),
+            pw.Text('Thank you for sourcing through SwkHarvest.', style: const pw.TextStyle(fontSize: 9, color: grey)),
+          ],
+        ),
+      ),
+    );
+
+    await Printing.layoutPdf(
+      name: '${inv['invoiceNo']}.pdf',
+      onLayout: (_) async => doc.save(),
+    );
+  }
+
   void _showTransactionHistoryDialog(BuildContext context, Map<String, dynamic> ord, {bool isSeller = true}) {
     showDialog(
       context: context,
@@ -5037,7 +6567,12 @@ class _FarmerScreenState extends State<FarmerScreen> {
             final String buyerName = ord['buyer'] ?? 'Kuching Food Terminal';
             final String orderId = ord['id'] ?? 'SWK-0000';
             final String dateStr = ord['date'] ?? 'Today';
-            final bool isDelivered = ord['status'] == 'Delivered';
+            final bool isDelivered = _isOrderCompleted(ord);
+            final List<String> flow = _statusFlow(ord);
+            final int currentIndex = flow.indexOf(ord['status']);
+            final bool isPickup = _isPickupOrder(ord);
+            final String? proof = ord['proofImage'] as String?;
+            final ImageProvider? proofProvider = _listingImageProvider(proof);
             final String? pdfName = ord['paymentPdfName'];
             final String? pdfDate = ord['paymentPdfDate'];
 
@@ -5423,33 +6958,86 @@ class _FarmerScreenState extends State<FarmerScreen> {
                         icon: LucideIcons.checkCircle2,
                       ),
 
-                      // Ledger timeline step 2
-                      _buildTimelineItem(
-                        title: '2. Item Delivery Completed',
-                        subtitle: 'Delivered to ${ord['address'] ?? 'Agro Hub'}',
-                        time: isDelivered ? '${dateStr} • 11:00 AM' : 'In Progress',
-                        statusText: isDelivered ? 'COMPLETED' : 'IN PROGRESS',
-                        statusColor: isDelivered ? const Color(0xFF059669) : const Color(0xFF2563EB),
-                        statusBg: isDelivered ? const Color(0xFFECFDF5) : const Color(0xFFEFF6FF),
-                        icon: isDelivered ? LucideIcons.checkCircle2 : LucideIcons.truck,
-                      ),
+                      // Fulfilment steps: one per status, with the time it was
+                      // reached and the photo proof on the final step.
+                      for (var i = 0; i < flow.length; i++)
+                        Builder(builder: (_) {
+                          final reachedAt = _statusReachedAt(ord, flow[i]);
+                          final done = i < currentIndex || (i == currentIndex && isDelivered);
+                          final active = i == currentIndex && !isDelivered;
+                          final isFinalStep = i == flow.length - 1;
+                          final subtitle = switch (flow[i]) {
+                            'Preparing' => isSeller ? 'Seller is preparing the produce' : 'Seller ($farmerName) is preparing your order',
+                            'Ready to Deliver' => 'Produce packed and ready to be sent out',
+                            'On the Way' => 'Seller is delivering to ${ord['deliveryAddress'] ?? 'the buyer'}',
+                            'Ready for Pickup' => 'Ready for collection at ${(ord['pickupLocation'] ?? '').toString().isNotEmpty ? ord['pickupLocation'] : 'the farm'}',
+                            'Arrived' => 'Arrived at ${ord['deliveryAddress'] ?? 'the buyer'} • seller takes a photo as proof',
+                            'Picked Up' => isSeller
+                                ? 'Buyer ($buyerName) confirms pickup with a photo'
+                                : 'You confirm the pickup with a photo',
+                            _ => '',
+                          };
+                          return _buildTimelineItem(
+                            title: '${i + 2}. ${flow[i]}',
+                            subtitle: subtitle,
+                            time: reachedAt != null
+                                ? _fmtDateTime(reachedAt)
+                                : (i == 0 ? dateStr : 'Pending'),
+                            statusText: done ? 'COMPLETED' : (active ? 'IN PROGRESS' : 'PENDING'),
+                            statusColor: done
+                                ? const Color(0xFF059669)
+                                : (active ? const Color(0xFF2563EB) : const Color(0xFF94A3B8)),
+                            statusBg: done
+                                ? const Color(0xFFECFDF5)
+                                : (active ? const Color(0xFFEFF6FF) : const Color(0xFFF1F5F9)),
+                            icon: done
+                                ? LucideIcons.checkCircle2
+                                : (isFinalStep
+                                    ? LucideIcons.camera
+                                    : (i == 0 ? LucideIcons.package : (isPickup ? LucideIcons.store : LucideIcons.truck))),
+                            extra: isFinalStep && proofProvider != null
+                                ? GestureDetector(
+                                    onTap: () => _showProofImage(
+                                      context,
+                                      proof!,
+                                      caption: '${isPickup ? 'Pickup' : 'Arrival'} proof • '
+                                          '${ord['proofAt'] != null ? _fmtDateTime(ord['proofAt']) : ''}',
+                                    ),
+                                    child: Padding(
+                                      padding: const EdgeInsets.only(top: 6),
+                                      child: Row(
+                                        children: [
+                                          ClipRRect(
+                                            borderRadius: BorderRadius.circular(6),
+                                            child: Image(image: proofProvider, width: 56, height: 56, fit: BoxFit.cover),
+                                          ),
+                                          const SizedBox(width: 8),
+                                          const Text('Photo proof • tap to view',
+                                              style: TextStyle(fontSize: 9, color: Color(0xFF059669), fontWeight: FontWeight.bold)),
+                                        ],
+                                      ),
+                                    ),
+                                  )
+                                : null,
+                          );
+                        }),
 
-                      // Ledger timeline step 3
+                      // Payment release step
                       _buildTimelineItem(
-                        title: '3. Post-Delivery Payment Release',
+                        title: '${flow.length + 2}. Post-${isPickup ? 'Pickup' : 'Delivery'} Payment Release',
                         subtitle: isDelivered
-                            ? 'Payment processed a few days after successful delivery'
-                            : 'Awaiting item delivery completion',
-                        time: isDelivered ? '2-3 Days Post Delivery' : 'Pending',
+                            ? 'Payment processed a few days after successful ${isPickup ? 'pickup' : 'delivery'}'
+                            : 'Awaiting ${isPickup ? 'pickup' : 'delivery'} photo proof',
+                        time: isDelivered ? '2-3 Days Post ${isPickup ? 'Pickup' : 'Delivery'}' : 'Pending',
                         statusText: isDelivered ? 'PROCESSING' : 'PENDING',
                         statusColor: const Color(0xFFD97706),
                         statusBg: const Color(0xFFFFFBEB),
                         icon: LucideIcons.clock,
                       ),
 
-                      // Ledger timeline step 4
+                      // Buyer PDF step
                       _buildTimelineItem(
-                        title: '4. Buyer Transaction PDF Upload',
+                        title: '${flow.length + 3}. Buyer Transaction PDF Upload',
                         subtitle: pdfName != null
                             ? 'Uploaded by buyer (${buyerName}): ${pdfName}'
                             : (isSeller
@@ -5561,7 +7149,7 @@ class _FarmerScreenState extends State<FarmerScreen> {
                         Navigator.pop(uploadContext);
                         onUploaded(fileName);
 
-                        ScaffoldMessenger.of(context).showSnackBar(
+                        showCenterNotice(context, 
                           SnackBar(
                             content: Text('📄 Transaction PDF "${fileName}" uploaded and logged for tracking!'),
                             backgroundColor: const Color(0xFF15803D),
@@ -5666,7 +7254,7 @@ class _FarmerScreenState extends State<FarmerScreen> {
                         child: OutlinedButton.icon(
                           onPressed: () {
                             Navigator.pop(previewContext);
-                            ScaffoldMessenger.of(context).showSnackBar(
+                            showCenterNotice(context, 
                               SnackBar(content: Text('⬇️ Downloading ${pdfName} to local downloads...')),
                             );
                           },
@@ -5702,6 +7290,7 @@ class _FarmerScreenState extends State<FarmerScreen> {
     required Color statusBg,
     required IconData icon,
     bool isLast = false,
+    Widget? extra,
   }) {
     return Row(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -5719,7 +7308,7 @@ class _FarmerScreenState extends State<FarmerScreen> {
             if (!isLast)
               Container(
                 width: 2,
-                height: 28,
+                height: extra != null ? 90 : 28,
                 color: const Color(0xFFE2E8F0),
               ),
           ],
@@ -5740,6 +7329,7 @@ class _FarmerScreenState extends State<FarmerScreen> {
                       const SizedBox(height: 1),
                       Text(subtitle, style: const TextStyle(fontSize: 9, color: Colors.grey)),
                       Text(time, style: const TextStyle(fontSize: 9, color: Color(0xFF94A3B8))),
+                      if (extra != null) extra,
                     ],
                   ),
                 ),
