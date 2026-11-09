@@ -5,6 +5,7 @@ import 'package:printing/printing.dart';
 import 'chat_screen.dart';
 import 'login_screen.dart';
 import 'notification_screen.dart';
+import 'widgets/center_notice.dart';
 
 class BuyerScreen extends StatefulWidget {
   const BuyerScreen({super.key});
@@ -1632,7 +1633,7 @@ class _BuyerScreenState extends State<BuyerScreen> {
                               });
 
                               Navigator.pop(bc);
-                              ScaffoldMessenger.of(context).showSnackBar(
+                              showCenterNotice(context, 
                                 SnackBar(
                                   content: Text(
                                     'Sourcing contract requested for ${qty}kg of ${crop['name']}!',
@@ -1979,9 +1980,7 @@ class _BuyerScreenState extends State<BuyerScreen> {
                                         setState(() {
                                           _buyerRequests.removeAt(index);
                                         });
-                                        ScaffoldMessenger.of(
-                                          context,
-                                        ).showSnackBar(
+                                        showCenterNotice(context,
                                           const SnackBar(
                                             content: Text(
                                               'Sourcing request deleted.',
@@ -2021,7 +2020,7 @@ class _BuyerScreenState extends State<BuyerScreen> {
                                 height: 34,
                                 child: OutlinedButton.icon(
                                   onPressed: () {
-                                    ScaffoldMessenger.of(context).showSnackBar(
+                                    showCenterNotice(context, 
                                       const SnackBar(
                                         content: Text(
                                           'Sourcing request is live. Farmers are actively reviewing your target price.',
@@ -2311,7 +2310,7 @@ class _BuyerScreenState extends State<BuyerScreen> {
                       ),
                       onPressed: () {
                         if (titleController.text.isEmpty) {
-                          ScaffoldMessenger.of(context).showSnackBar(
+                          showCenterNotice(context, 
                             const SnackBar(
                               content: Text(
                                 'Please specify a title for the crop request.',
@@ -2375,7 +2374,7 @@ class _BuyerScreenState extends State<BuyerScreen> {
                         });
 
                         Navigator.pop(bc);
-                        ScaffoldMessenger.of(context).showSnackBar(
+                        showCenterNotice(context, 
                           const SnackBar(
                             content: Text(
                               'Sourcing request successfully broadcasted over Sarawak harvest networks!',
@@ -2703,9 +2702,7 @@ class _BuyerScreenState extends State<BuyerScreen> {
                                         setState(() {
                                           ord['status'] = 'Delivered';
                                         });
-                                        ScaffoldMessenger.of(
-                                          context,
-                                        ).showSnackBar(
+                                        showCenterNotice(context,
                                           const SnackBar(
                                             content: Text(
                                               'Delivery confirmed! Payment released to farmer successfully.',
@@ -2752,7 +2749,7 @@ class _BuyerScreenState extends State<BuyerScreen> {
                               ord['deliveryProofImg'] =
                                   'https://images.unsplash.com/photo-1586528116311-ad8dd3c8310d?auto=format&fit=crop&w=400&q=80';
                             });
-                            ScaffoldMessenger.of(context).showSnackBar(
+                            showCenterNotice(context, 
                               const SnackBar(
                                 content: Text(
                                   'Simulated delivery proof received from Farmer.',
@@ -2912,7 +2909,7 @@ class _BuyerScreenState extends State<BuyerScreen> {
                               onPressed: () {
                                 final text = ord['tempFeedback'] ?? '';
                                 if (text.toString().trim().isEmpty) {
-                                  ScaffoldMessenger.of(context).showSnackBar(
+                                  showCenterNotice(context, 
                                     const SnackBar(
                                       content: Text(
                                         '⚠️ Please write some feedback before submitting.',
@@ -2925,7 +2922,7 @@ class _BuyerScreenState extends State<BuyerScreen> {
                                   ord['farmerRating'] = ord['tempRating'] ?? 5;
                                   ord['farmerFeedback'] = text;
                                 });
-                                ScaffoldMessenger.of(context).showSnackBar(
+                                showCenterNotice(context, 
                                   const SnackBar(
                                     content: Text(
                                       '⭐ Rating & feedback logged! Visible on community listings.',
@@ -3326,7 +3323,7 @@ class _BuyerScreenState extends State<BuyerScreen> {
                         elevation: 0,
                       ),
                       onPressed: () {
-                        ScaffoldMessenger.of(context).showSnackBar(
+                        showCenterNotice(context, 
                           SnackBar(
                             backgroundColor: const Color(0xFF059669),
                             content: const Row(
@@ -4114,9 +4111,7 @@ class _BuyerScreenState extends State<BuyerScreen> {
                                       setState(() {
                                         _buyerSales.removeAt(index);
                                       });
-                                      ScaffoldMessenger.of(
-                                        context,
-                                      ).showSnackBar(
+                                      showCenterNotice(context,
                                         const SnackBar(
                                           content: Text(
                                             'Sale listing taken down.',
@@ -4485,7 +4480,7 @@ class _BuyerScreenState extends State<BuyerScreen> {
                       ),
                       onPressed: () {
                         if (titleController.text.isEmpty) {
-                          ScaffoldMessenger.of(context).showSnackBar(
+                          showCenterNotice(context, 
                             const SnackBar(
                               content: Text(
                                 'Please specify a title for the product sale.',
@@ -4536,7 +4531,7 @@ class _BuyerScreenState extends State<BuyerScreen> {
                         });
 
                         Navigator.pop(bc);
-                        ScaffoldMessenger.of(context).showSnackBar(
+                        showCenterNotice(context, 
                           SnackBar(
                             content: Text(
                               'Updated "${titleController.text}" successfully!',
@@ -4813,7 +4808,7 @@ class _BuyerScreenState extends State<BuyerScreen> {
                       ),
                       onPressed: () {
                         if (titleController.text.isEmpty) {
-                          ScaffoldMessenger.of(context).showSnackBar(
+                          showCenterNotice(context, 
                             const SnackBar(
                               content: Text(
                                 'Please specify a title for the crop request.',
@@ -4881,7 +4876,7 @@ class _BuyerScreenState extends State<BuyerScreen> {
                         });
 
                         Navigator.pop(bc);
-                        ScaffoldMessenger.of(context).showSnackBar(
+                        showCenterNotice(context, 
                           SnackBar(
                             content: Text(
                               'Revised Sourcing request successfully!',
@@ -5237,7 +5232,7 @@ class _BuyerScreenState extends State<BuyerScreen> {
                       ),
                       onPressed: () {
                         if (titleController.text.isEmpty) {
-                          ScaffoldMessenger.of(context).showSnackBar(
+                          showCenterNotice(context, 
                             const SnackBar(
                               content: Text(
                                 'Please specify a title for the product sale.',
@@ -5284,7 +5279,7 @@ class _BuyerScreenState extends State<BuyerScreen> {
                         });
 
                         Navigator.pop(bc);
-                        ScaffoldMessenger.of(context).showSnackBar(
+                        showCenterNotice(context, 
                           SnackBar(
                             content: Text(
                               'Listed "${titleController.text}" successfully for sale!',

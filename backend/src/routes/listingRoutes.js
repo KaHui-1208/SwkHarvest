@@ -23,8 +23,31 @@ const publicListing = (listing) => ({
   durationUnit: listing.durationUnit,
   offersSelfPickup: listing.offersSelfPickup !== false,
   offersDelivery: listing.offersDelivery === true,
+  pickupAddress: listing.pickupAddress || '',
+  pickupLat: listing.pickupLat,
+  pickupLng: listing.pickupLng,
   createdAt: listing.createdAt,
 });
+
+// Reads the pickup point from a request body. Coordinates are kept only when
+// both are valid numbers.
+const readPickup = (body) => {
+  const lat = Number(body.pickupLat);
+  const lng = Number(body.pickupLng);
+  const hasCoords =
+    body.pickupLat !== null && body.pickupLat !== undefined && body.pickupLat !== '' &&
+    body.pickupLng !== null && body.pickupLng !== undefined && body.pickupLng !== '' &&
+    Number.isFinite(lat) && Number.isFinite(lng) &&
+    Math.abs(lat) <= 90 && Math.abs(lng) <= 180;
+  return {
+    pickupAddress: body.pickupAddress ? String(body.pickupAddress).trim() : '',
+    pickupLat: hasCoords ? lat : null,
+    pickupLng: hasCoords ? lng : null,
+  };
+};
+
+const PICKUP_REQUIRED_MESSAGE =
+  'Self-pickup needs a pickup address: type it in or select the location on the map';
 
 // GET /api/listings
 // Returns every published listing across all farmers, newest first, for the
@@ -82,6 +105,11 @@ router.post('/', async (req, res) => {
         .json({ success: false, message: 'Choose at least one option: self-pickup or delivery' });
     }
 
+    const pickupPoint = readPickup(req.body);
+    if (pickup && !pickupPoint.pickupAddress && pickupPoint.pickupLat === null) {
+      return res.status(400).json({ success: false, message: PICKUP_REQUIRED_MESSAGE });
+    }
+
     const listing = await Listing.create({
       name: String(name).trim(),
       price: isFree ? 0 : Number(price) || 0,
@@ -96,6 +124,7 @@ router.post('/', async (req, res) => {
       durationUnit: durationUnit === 'Days' ? 'Days' : 'Hours',
       offersSelfPickup: pickup,
       offersDelivery: delivery,
+      ...(pickup ? pickupPoint : {}),
       farmerName: farmerName ? String(farmerName).trim() : 'Farmer',
       farmerEmail: String(farmerEmail).toLowerCase().trim(),
     });
@@ -190,6 +219,14 @@ router.put('/:id', async (req, res) => {
       return res
         .status(400)
         .json({ success: false, message: 'Choose at least one option: self-pickup or delivery' });
+    }
+
+    // Only replace the pickup point when the app sends one.
+    if (req.body.pickupAddress !== undefined || req.body.pickupLat !== undefined) {
+      Object.assign(listing, readPickup(req.body));
+    }
+    if (listing.offersSelfPickup && !listing.pickupAddress && listing.pickupLat == null) {
+      return res.status(400).json({ success: false, message: PICKUP_REQUIRED_MESSAGE });
     }
 
     await listing.save();

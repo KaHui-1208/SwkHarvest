@@ -9,6 +9,7 @@ import 'package:http/http.dart' as http;
 import 'package:latlong2/latlong.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 import 'package:url_launcher/url_launcher.dart';
+import 'widgets/center_notice.dart';
 
 const _green = Color(0xFF059669);
 
@@ -75,7 +76,17 @@ Future<List<Map<String, dynamic>>> _searchPlaces(String query) async {
 /// Full-screen map: drag the map under the centre pin, then send that spot.
 /// Pops with a [PickedLocation], or null if cancelled.
 class LocationPickerScreen extends StatefulWidget {
-  const LocationPickerScreen({super.key});
+  const LocationPickerScreen({
+    super.key,
+    this.title = 'Send location',
+    this.confirmLabel = 'Send pinned location',
+    this.currentLocationLabel = 'Send your current location',
+  });
+
+  /// Wording, so the picker can be reused outside chat (e.g. a pickup point).
+  final String title;
+  final String confirmLabel;
+  final String currentLocationLabel;
 
   @override
   State<LocationPickerScreen> createState() => _LocationPickerScreenState();
@@ -160,7 +171,7 @@ class _LocationPickerScreenState extends State<LocationPickerScreen> {
     if (!mounted) return null;
     if (pos != null) setState(() => _myPosition = pos);
     if (problem != null && !silent) {
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(problem)));
+      showCenterNotice(context, SnackBar(content: Text(problem)));
     }
     return pos;
   }
@@ -201,7 +212,7 @@ class _LocationPickerScreenState extends State<LocationPickerScreen> {
       _isSearching = false;
     });
     if (results.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('No places found.')));
+      showCenterNotice(context, const SnackBar(content: Text('No places found.')));
     }
   }
 
@@ -227,7 +238,7 @@ class _LocationPickerScreenState extends State<LocationPickerScreen> {
         backgroundColor: const Color(0xFFC4EFBD),
         surfaceTintColor: const Color(0xFFC4EFBD),
         foregroundColor: const Color(0xFF0F172A),
-        title: const Text('Send location', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 17)),
+        title: Text(widget.title, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 17)),
       ),
       body: Stack(
         children: [
@@ -405,9 +416,9 @@ class _LocationPickerScreenState extends State<LocationPickerScreen> {
                               child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
-                                  const Text(
-                                    'Send your current location',
-                                    style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: Color(0xFF0F172A)),
+                                  Text(
+                                    widget.currentLocationLabel,
+                                    style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: Color(0xFF0F172A)),
                                   ),
                                   Text(
                                     _myPosition != null
@@ -450,7 +461,7 @@ class _LocationPickerScreenState extends State<LocationPickerScreen> {
                       ),
                       onPressed: _send,
                       icon: const Icon(LucideIcons.send, size: 16),
-                      label: const Text('Send pinned location', style: TextStyle(fontWeight: FontWeight.bold)),
+                      label: Text(widget.confirmLabel, style: const TextStyle(fontWeight: FontWeight.bold)),
                     ),
                   ],
                 ),
