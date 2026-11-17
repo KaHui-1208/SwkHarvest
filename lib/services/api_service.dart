@@ -5,7 +5,7 @@ import 'package:http/http.dart' as http;
 class ApiService {
   // Wi-Fi IP of the PC running the backend (check with ipconfig).
   // Used by the APK on tablets, phones and the Android emulator.
-  static const String _pcIp = '192.168.1.13';
+  static const String _pcIp = '192.168.1.2';
 
   // Optional override: flutter run --dart-define=API_BASE_URL=http://<host>:5000/api
   static const String _apiBaseUrl = String.fromEnvironment('API_BASE_URL');
@@ -307,7 +307,7 @@ class ApiService {
     );
   }
 
-  /// Updates an existing harvest listing (name, price, stock, tags, photo, …).
+  /// Updates an existing harvest listing (name, price, stock, tags, photo, â€¦).
   ///
   /// Returns the decoded response body (`{ success, message, listing }`) on
   /// success. Throws [ApiException] with a readable message otherwise.
@@ -465,7 +465,7 @@ class ApiService {
     );
   }
 
-  /// Public profile of another user (name, role, division, photo, …).
+  /// Public profile of another user (name, role, division, photo, â€¦).
   static Future<Map<String, dynamic>> getUserProfile(String email) async {
     final body = await _chatRequest(
       () => http.get(Uri.parse('$baseUrl/users/profile?email=${Uri.encodeQueryComponent(email)}')),
@@ -669,6 +669,42 @@ class ApiService {
     return (body['order'] as Map?)?.cast<String, dynamic>() ?? {};
   }
 
+  /// Starts (or reuses) a Stripe Checkout payment for an order the user is
+  /// buying. Returns the Stripe-hosted payment page URL to open.
+  static Future<String> createCheckoutSession({
+    required String orderId,
+    required String email,
+  }) async {
+    final body = await _chatRequest(
+      () => http.post(
+        Uri.parse('$baseUrl/payments/checkout-session'),
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode({'orderId': orderId, 'email': email}),
+      ),
+      'Failed to start payment',
+    );
+    final url = body['url'];
+    if (url is! String || url.isEmpty) throw ApiException('Stripe did not return a payment page');
+    return url;
+  }
+
+  /// Asks the server to check the order's Stripe payment and returns the
+  /// (possibly now paid) order.
+  static Future<Map<String, dynamic>> verifyPayment({
+    required String orderId,
+    required String email,
+  }) async {
+    final body = await _chatRequest(
+      () => http.post(
+        Uri.parse('$baseUrl/payments/verify'),
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode({'orderId': orderId, 'email': email}),
+      ),
+      'Failed to check payment',
+    );
+    return (body['order'] as Map?)?.cast<String, dynamic>() ?? {};
+  }
+
   /// Places an order on a marketplace listing. The order is saved in the
   /// database, so the seller sees it under "My Contract". Returns the order.
   static Future<Map<String, dynamic>> createOrder({
@@ -680,6 +716,8 @@ class ApiService {
     String? deliveryAddress,
     double? deliveryLat,
     double? deliveryLng,
+    List<String> services = const [],
+    String paymentOption = 'online', // 'online' (Stripe) or 'cash' (on delivery / pickup)
   }) async {
     final body = await _chatRequest(
       () => http.post(
@@ -694,11 +732,49 @@ class ApiService {
           'deliveryAddress': deliveryAddress,
           'deliveryLat': deliveryLat,
           'deliveryLng': deliveryLng,
+          'services': services,
+          'paymentOption': paymentOption,
         }),
       ),
       'Failed to place order',
     );
     return (body['order'] as Map?)?.cast<String, dynamic>() ?? {};
+  }
+
+  /// Vehicle sizes, additional services and the mileage rule used to price
+  /// delivery: { vehicles: [{id, label, baseFare}], services: [{id, label, price}],
+  /// freeKm, perKm }.
+  static Future<Map<String, dynamic>> getDeliveryOptions() async {
+    final body = await _chatRequest(
+      () => http.get(Uri.parse('$baseUrl/orders/delivery-options')),
+      'Failed to load delivery options',
+    );
+    return body.cast<String, dynamic>();
+  }
+
+  /// The Logistics & Escrow Fee for delivering a listing to a map pin with the
+  /// seller's vehicle and the chosen services, worked out by the server
+  /// (road distance).
+  static Future<Map<String, dynamic>> getDeliveryQuote({
+    required String listingId,
+    required double deliveryLat,
+    required double deliveryLng,
+    List<String> services = const [],
+  }) async {
+    final body = await _chatRequest(
+      () => http.post(
+        Uri.parse('$baseUrl/orders/delivery-quote'),
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode({
+          'listingId': listingId,
+          'deliveryLat': deliveryLat,
+          'deliveryLng': deliveryLng,
+          'services': services,
+        }),
+      ),
+      'Failed to work out the delivery fee',
+    );
+    return (body['quote'] as Map?)?.cast<String, dynamic>() ?? {};
   }
 }
 

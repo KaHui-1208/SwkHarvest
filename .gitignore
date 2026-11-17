@@ -43,3 +43,7 @@ app.*.map.json
 /android/app/debug
 /android/app/profile
 /android/app/release
+
+# Backend secrets (MongoDB URI, Stripe keys) - never commit
+backend/.env
+.env
