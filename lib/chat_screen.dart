@@ -593,7 +593,7 @@ class _ChatConversationScreenState extends State<ChatConversationScreen> {
       if (order != null) {
         showCenterNotice(context, 
           SnackBar(
-            content: Text('Order ${order['orderNumber']} created. You can find it in the Orders tab.'),
+            content: Text('Order ${order['orderNumber']} created. Pay for it in Orders > My Order.'),
             backgroundColor: _green,
           ),
         );

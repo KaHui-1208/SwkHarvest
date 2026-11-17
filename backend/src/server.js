@@ -11,10 +11,14 @@ const chatRoutes = require('./routes/chatRoutes');
 const userRoutes = require('./routes/userRoutes');
 const requestRoutes = require('./routes/requestRoutes');
 const orderRoutes = require('./routes/orderRoutes');
+const paymentRoutes = require('./routes/paymentRoutes');
 
 const app = express();
 
 app.use(cors());
+// Stripe webhooks are verified against the exact raw body, so this route must
+// be registered before express.json() parses (and changes) the body.
+app.post('/api/payments/webhook', express.raw({ type: 'application/json' }), paymentRoutes.webhookHandler);
 // Larger limit so base64 identity-card images fit in the JSON body
 app.use(express.json({ limit: '10mb' }));
 
@@ -27,6 +31,7 @@ app.use('/api/chats', chatRoutes);
 app.use('/api/users', userRoutes);
 app.use('/api/requests', requestRoutes);
 app.use('/api/orders', orderRoutes);
+app.use('/api/payments', paymentRoutes);
 
 app.get('/', (req, res) => {
   res.json({

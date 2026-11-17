@@ -74,6 +74,12 @@ const listingSchema = new mongoose.Schema(
       type: Number,
       default: null,
     },
+    // The seller's own delivery vehicle (an id from utils/deliveryFare.js,
+    // e.g. 'van'). Required when delivery is offered; sets the base fare.
+    deliveryVehicle: {
+      type: String,
+      default: '',
+    },
     pickupLng: {
       type: Number,
       default: null,

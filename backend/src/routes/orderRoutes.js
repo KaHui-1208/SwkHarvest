@@ -5,8 +5,13 @@ const mongoose = require('mongoose');
 const Order = require('../models/Order');
 const Listing = require('../models/Listing');
 const User = require('../models/User');
+const { quoteDelivery, deliveryOptions, FareError, ESCROW_FEE } = require('../utils/deliveryFare');
 
 const router = express.Router();
+
+// SwkHarvest's cut of an order. Older orders have no platformFee: there the
+// whole service fee was the platform's.
+const platformFeeOf = (order) => (order.platformFee == null ? Number(order.serviceFee || 0) : order.platformFee);
 
 // Shape a Mongo order document the way the app's UI expects.
 const publicOrder = (order) => ({
@@ -26,6 +31,8 @@ const publicOrder = (order) => ({
   pickupLat: order.pickupLat,
   pickupLng: order.pickupLng,
   serviceFee: order.serviceFee,
+  platformFee: platformFeeOf(order),
+  deliveryFare: order.deliveryFare || null,
   source: order.source,
   listingId: order.listing,
   status: order.status,
@@ -36,6 +43,14 @@ const publicOrder = (order) => ({
       : [{ status: 'Preparing', at: order.createdAt, by: '' }],
   proofImage: order.proofImage || null,
   proofAt: order.proofAt,
+  paymentStatus: order.paymentStatus || 'unpaid',
+  paymentOption: order.paymentOption || 'online',
+  paidAt: order.paidAt,
+  amountPaid: order.amountPaid,
+  paymentMethod: order.paymentMethod || '',
+  sellerPayment: order.sellerPayment || 'none',
+  sellerAmount: order.sellerAmount || 0,
+  sellerPaymentReleasedAt: order.sellerPaymentReleasedAt,
   sellerRating: order.sellerRating,
   sellerFeedback: order.sellerFeedback || '',
   sellerReviewedAt: order.sellerReviewedAt,
@@ -101,14 +116,50 @@ router.get('/', async (req, res) => {
   }
 });
 
-// Logistics & escrow fee charged at marketplace checkout (matches the app).
-const MARKETPLACE_SERVICE_FEE = 20;
+// GET /api/orders/delivery-options
+// Vehicle sizes, additional services and mileage rule for the checkout screen.
+router.get('/delivery-options', (req, res) => res.json({ success: true, ...deliveryOptions() }));
+
+// The seller's farm pin, the start point of a delivery.
+const farmPinOf = (listing) => ({ lat: listing.pickupLat, lng: listing.pickupLng });
+
+// POST /api/orders/delivery-quote
+// Body: { listingId, deliveryLat, deliveryLng, services: [id] }
+// The vehicle is the seller's own, set on the listing.
+// Returns { quote } with the fee breakdown, so the buyer sees the price before
+// ordering. The order itself is priced again on the server when placed.
+router.post('/delivery-quote', async (req, res) => {
+  try {
+    const listingId = req.body.listingId ? String(req.body.listingId) : '';
+    if (!mongoose.isValidObjectId(listingId)) {
+      return res.status(400).json({ success: false, message: 'A valid listingId is required' });
+    }
+    const listing = await Listing.findById(listingId).select('pickupLat pickupLng deliveryVehicle');
+    if (!listing) {
+      return res.status(404).json({ success: false, message: 'This listing is no longer available' });
+    }
+    const quote = await quoteDelivery({
+      from: farmPinOf(listing),
+      to: { lat: req.body.deliveryLat, lng: req.body.deliveryLng },
+      vehicle: listing.deliveryVehicle,
+      services: req.body.services,
+    });
+    return res.json({ success: true, quote });
+  } catch (error) {
+    if (error instanceof FareError) return res.status(400).json({ success: false, message: error.message });
+    console.error('Delivery quote failed:', error.message);
+    return res.status(500).json({ success: false, message: 'Could not work out the delivery fee, please try again' });
+  }
+});
 
 // POST /api/orders
 // Body: { buyerEmail, buyerName?, listingId, quantity,
 //         method: 'delivery' | 'collection', deliveryAddress?,
-//         deliveryLat?, deliveryLng? }
-// The method must be one the listing offers; delivery needs an address.
+//         deliveryLat?, deliveryLng?, services?,
+//         paymentOption?: 'online' | 'cash' }
+// The method must be one the listing offers. Delivery needs an address, a map
+// pin; its Logistics & Escrow Fee is worked out here from the seller's
+// vehicle (see utils/deliveryFare.js). Self-pickup has no fee.
 // Places an order on a marketplace listing. Price and seller come from the
 // listing in the database (not from the app), and the listing's stock is
 // reduced so it can't be oversold.
@@ -127,6 +178,7 @@ router.post('/', async (req, res) => {
       Number.isFinite(pinLat) && Number.isFinite(pinLng) &&
       Math.abs(pinLat) <= 90 && Math.abs(pinLng) <= 180;
     const method = req.body.method ? String(req.body.method) : 'delivery';
+    const paymentOption = req.body.paymentOption ? String(req.body.paymentOption) : 'online';
 
     if (!buyerEmail) {
       return res.status(400).json({ success: false, message: 'buyerEmail is required' });
@@ -139,6 +191,9 @@ router.post('/', async (req, res) => {
     }
     if (method !== 'delivery' && method !== 'collection') {
       return res.status(400).json({ success: false, message: "method must be 'delivery' or 'collection'" });
+    }
+    if (paymentOption !== 'online' && paymentOption !== 'cash') {
+      return res.status(400).json({ success: false, message: "paymentOption must be 'online' or 'cash'" });
     }
     if (method === 'delivery' && !deliveryAddress) {
       return res.status(400).json({ success: false, message: 'Please enter a delivery address' });
@@ -158,6 +213,26 @@ router.post('/', async (req, res) => {
     if (method === 'collection' && listing.offersSelfPickup === false) {
       return res.status(400).json({ success: false, message: 'This seller does not offer self-pickup' });
     }
+
+    // Price the delivery before reserving stock (it may call the routing service).
+    let fare = null;
+    if (method === 'delivery') {
+      try {
+        fare = await quoteDelivery({
+          from: farmPinOf(listing),
+          to: hasDeliveryPin ? { lat: pinLat, lng: pinLng } : null,
+          vehicle: listing.deliveryVehicle,
+          services: req.body.services,
+        });
+      } catch (error) {
+        if (error instanceof FareError) return res.status(400).json({ success: false, message: error.message });
+        throw error;
+      }
+    }
+    const serviceFee = fare ? fare.total : 0;
+    // The seller delivers, so the fee is theirs minus SwkHarvest's escrow fee
+    // (online payments only; cash goes straight to the seller).
+    const platformFee = fare && paymentOption === 'online' ? Math.min(ESCROW_FEE, serviceFee) : 0;
 
     // Reserve the stock atomically so two buyers can't take the same produce.
     const reserved = await Listing.findOneAndUpdate(
@@ -186,8 +261,11 @@ router.post('/', async (req, res) => {
         quantity,
         unit: 'kg',
         pricePerUnit,
-        serviceFee: MARKETPLACE_SERVICE_FEE,
-        totalPrice: subtotal + MARKETPLACE_SERVICE_FEE,
+        serviceFee,
+        platformFee,
+        deliveryFare: fare,
+        paymentOption,
+        totalPrice: Math.round((subtotal + serviceFee) * 100) / 100,
         method,
         deliveryAddress: method === 'delivery' ? deliveryAddress : '',
         deliveryLat: method === 'delivery' && hasDeliveryPin ? pinLat : null,
@@ -216,18 +294,42 @@ router.post('/', async (req, res) => {
   }
 });
 
-// The order of fulfilment steps for each method. The last step needs a photo.
+// What the seller receives for an order, in RM: the total minus SwkHarvest's
+// escrow fee (the seller keeps the delivery fee, since they deliver).
+const sellerShareOf = (order) =>
+  Math.round(Math.max(0, Number(order.totalPrice || 0) - platformFeeOf(order)) * 100) / 100;
+
+// The order of fulfilment steps for each method.
+//   delivery:   ... -> Arrived (seller, photo) -> Received (buyer confirms)
+//   collection: ... -> Picked Up (buyer, photo)
+// The seller's payment stays held until the buyer confirms with the last step,
+// so for delivery both sides confirm: the seller with "Arrived", the buyer with
+// "Received".
 const STATUS_FLOW = {
-  delivery: ['Preparing', 'Ready to Deliver', 'On the Way', 'Arrived'],
+  delivery: ['Preparing', 'Ready to Deliver', 'On the Way', 'Arrived', 'Received'],
   collection: ['Preparing', 'Ready for Pickup', 'Picked Up'],
 };
+// Cash orders end with the seller confirming the cash was collected, so both
+// sides confirm the hand-over of goods and money.
+const CASH_STEP = 'Cash Collected';
+const isCash = (order) => order.paymentOption === 'cash';
+const flowOf = (order) => {
+  const flow = STATUS_FLOW[order.method] || STATUS_FLOW.delivery;
+  return isCash(order) ? [...flow, CASH_STEP] : flow;
+};
+// True once the order has finished its last step.
+const isCompleted = (order) => order.status === 'Delivered' || flowOf(order).slice(-1)[0] === order.status;
+// Steps that need a camera photo as proof.
+const PHOTO_STEPS = ['Arrived', 'Picked Up'];
+// Steps the buyer does; the seller does every other step.
+const BUYER_STEPS = ['Received', 'Picked Up'];
 
 // PATCH /api/orders/:id/status
 // Body: { email, status, proofImage? }
-// Moves an order to its next step. Steps can't be skipped or undone, and the
-// final step (Arrived / Picked Up) needs a camera photo as proof, sent as a
-// base64 image data URL. The seller does every step except self-pickup
-// "Picked Up", which the buyer confirms with their own photo.
+// Moves an order to its next step. Steps can't be skipped or undone.
+// "Arrived" and "Picked Up" need a camera photo as proof, sent as a base64
+// image data URL. The buyer confirms "Received" (delivery) and "Picked Up"
+// (self-pickup); that last step releases the seller's held payment.
 router.patch('/:id/status', async (req, res) => {
   try {
     const email = req.body.email ? String(req.body.email).toLowerCase().trim() : '';
@@ -249,7 +351,7 @@ router.patch('/:id/status', async (req, res) => {
       return res.status(403).json({ success: false, message: 'You are not part of this order' });
     }
 
-    const flow = STATUS_FLOW[order.method] || STATUS_FLOW.delivery;
+    const flow = flowOf(order);
     const current = flow.indexOf(order.status);
     const expected = flow[current + 1];
     if (!expected) {
@@ -260,20 +362,27 @@ router.patch('/:id/status', async (req, res) => {
     }
 
     const isFinal = current + 1 === flow.length - 1;
+    const needsPhoto = PHOTO_STEPS.includes(expected);
 
-    // Self-pickup: the buyer confirms "Picked Up" with their own photo.
-    // Every other step (and delivery "Arrived") is done by the seller.
-    const actor = isFinal && order.method === 'collection' ? 'buyer' : 'seller';
+    // Nothing is prepared, sent out or handed over before the buyer has paid
+    // online. Cash orders are paid at the hand-over instead.
+    if (!isCash(order) && order.paymentStatus !== 'paid') {
+      return res.status(409).json({ success: false, message: "Waiting for the buyer's payment before this order can continue" });
+    }
+
+    const actor = BUYER_STEPS.includes(expected) ? 'buyer' : 'seller';
     if ((actor === 'buyer' ? order.buyerEmail : order.sellerEmail) !== email) {
       return res.status(403).json({
         success: false,
         message:
           actor === 'buyer'
-            ? 'Only the buyer can confirm the pickup'
+            ? expected === 'Received'
+              ? 'Only the buyer can confirm the order was received'
+              : 'Only the buyer can confirm the pickup'
             : `Only the seller can mark this order as ${expected}`,
       });
     }
-    if (isFinal && !/^data:image\/[a-z+.-]+;base64,/i.test(proofImage)) {
+    if (needsPhoto && !/^data:image\/[a-z+.-]+;base64,/i.test(proofImage)) {
       return res.status(400).json({ success: false, message: 'A photo is required as proof for this step' });
     }
 
@@ -282,9 +391,26 @@ router.patch('/:id/status', async (req, res) => {
       $set: { status: nextStatus },
       $push: { statusHistory: { status: nextStatus, at: now, by: email } },
     };
-    if (isFinal) {
+    if (needsPhoto) {
       update.$set.proofImage = proofImage;
       update.$set.proofAt = now;
+    }
+    if (isFinal && isCash(order)) {
+      // Seller confirmed the buyer's cash: the whole amount went to the seller.
+      Object.assign(update.$set, {
+        paymentStatus: 'paid',
+        paidAt: now,
+        amountPaid: order.totalPrice,
+        paymentMethod: 'Cash',
+        sellerPayment: 'released',
+        sellerPaymentReleasedAt: now,
+        sellerAmount: order.totalPrice,
+      });
+    } else if (isFinal) {
+      // The buyer confirmed they have the goods: release the seller's held payment.
+      update.$set.sellerPayment = 'released';
+      update.$set.sellerPaymentReleasedAt = now;
+      update.$set.sellerAmount = sellerShareOf(order);
     }
 
     // Older orders may have no history; record the Preparing step first.
@@ -310,8 +436,6 @@ router.patch('/:id/status', async (req, res) => {
   }
 });
 
-// Statuses at which an order has finished every step.
-const COMPLETED_STATUSES = ['Arrived', 'Picked Up', 'Delivered'];
 
 // Average of `field` over the orders matching `match`, as { rating, ratingCount }.
 const averageRating = async (match, field) => {
@@ -362,7 +486,7 @@ router.post('/:id/review', async (req, res) => {
     else if (order.sellerEmail === email) prefix = 'buyer';
     else return res.status(403).json({ success: false, message: 'You are not part of this order' });
 
-    if (!COMPLETED_STATUSES.includes(order.status)) {
+    if (!isCompleted(order)) {
       return res.status(409).json({ success: false, message: 'You can review this order once it is completed' });
     }
 
@@ -402,4 +526,6 @@ router.post('/:id/review', async (req, res) => {
 
 module.exports = router;
 module.exports.publicOrder = publicOrder;
+module.exports.sellerShareOf = sellerShareOf;
+module.exports.isCompleted = isCompleted;
 module.exports.createOrderFromDeal = createOrderFromDeal;

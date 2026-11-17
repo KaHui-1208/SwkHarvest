@@ -71,6 +71,6 @@
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>SwkHarvest needs access to your photo library so you can attach photos to your harvest listings and identity documents.</string>
 	<key>NSCameraUsageDescription</key>
-	<string>SwkHarvest uses the camera so you can take a photo as proof when an order arrives or is picked up.</string>
+	<string>SwkHarvest uses the camera so you can take photos of your crops for listings, and a photo as proof when an order arrives or is picked up.</string>
 </dict>
 </plist>

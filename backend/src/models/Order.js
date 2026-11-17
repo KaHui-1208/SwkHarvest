@@ -81,6 +81,32 @@ const orderSchema = new mongoose.Schema(
       type: Number,
       default: 0,
     },
+    // SwkHarvest's escrow cut of the fee, in RM. The seller gets
+    // totalPrice - platformFee. Null on orders made before 17 Nov 2026, where
+    // the whole serviceFee was the platform's.
+    platformFee: {
+      type: Number,
+      default: null,
+    },
+    // How serviceFee was worked out for delivery orders (see
+    // utils/deliveryFare.js). Null for self-pickup and deal orders.
+    deliveryFare: {
+      type: {
+        _id: false,
+        vehicle: String,
+        vehicleLabel: String,
+        baseFare: Number,
+        distanceKm: Number,
+        // 'road' = driving distance; 'estimate' = routing was unavailable.
+        distanceSource: String,
+        extraKm: Number,
+        mileageFee: Number,
+        services: [{ _id: false, id: String, label: String, price: Number }],
+        servicesFee: Number,
+        total: Number,
+      },
+      default: null,
+    },
     source: {
       type: String,
       enum: ['deal', 'marketplace'],
@@ -93,7 +119,9 @@ const orderSchema = new mongoose.Schema(
       default: null,
     },
     // Fulfilment progress:
-    //   delivery:   Preparing -> Ready to Deliver -> On the Way -> Arrived (photo proof)
+    //   delivery:   Preparing -> Ready to Deliver -> On the Way -> Arrived (seller, photo proof)
+    //               -> Received (buyer confirms; releases the seller's payment)
+    //   cash orders add a last step: -> Cash Collected (seller confirms)
     //   collection: Preparing -> Ready for Pickup -> Picked Up (photo proof)
     status: {
       type: String,
@@ -121,6 +149,40 @@ const orderSchema = new mongoose.Schema(
       type: Date,
       default: null,
     },
+    // Online payment through Stripe Checkout. The seller can only start
+    // fulfilling the order (Preparing -> next step) once it is paid.
+    paymentStatus: {
+      type: String,
+      enum: ['unpaid', 'paid'],
+      default: 'unpaid',
+    },
+    // How the buyer pays: 'online' (Stripe, before the order starts) or 'cash'
+    // (cash on delivery / pickup). Cash orders start without payment and end
+    // with both sides confirming: the buyer confirms receiving the goods and
+    // paying, then the seller confirms the cash was collected.
+    paymentOption: {
+      type: String,
+      enum: ['online', 'cash'],
+      default: 'online',
+    },
+    paidAt: { type: Date, default: null },
+    amountPaid: { type: Number, default: 0 },
+    // e.g. "Visa •••• 4242" or "FPX Online Banking".
+    paymentMethod: { type: String, default: '' },
+    stripeSessionId: { type: String, default: '' },
+    stripePaymentIntentId: { type: String, default: '' },
+    // The buyer's charge (useful for refunds in the Stripe Dashboard).
+    stripeChargeId: { type: String, default: '' },
+    // In-app escrow for the seller's share (total minus the service fee):
+    // 'held' once the buyer has paid, 'released' when the goods arrive /
+    // are picked up. This is a record only - no money is transferred.
+    sellerPayment: {
+      type: String,
+      enum: ['none', 'held', 'released'],
+      default: 'none',
+    },
+    sellerAmount: { type: Number, default: 0 },
+    sellerPaymentReleasedAt: { type: Date, default: null },
     // Review the buyer gives the seller once the order is completed.
     sellerRating: { type: Number, min: 1, max: 5, default: null },
     sellerFeedback: { type: String, trim: true, default: '' },

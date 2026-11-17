@@ -1,12 +1,14 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 import 'package:printing/printing.dart';
+import 'package:url_launcher/url_launcher.dart';
 import 'chat_screen.dart';
 import 'location_picker_screen.dart';
 import 'login_screen.dart';
@@ -35,7 +37,7 @@ class FarmerScreen extends StatefulWidget {
   State<FarmerScreen> createState() => _FarmerScreenState();
 }
 
-class _FarmerScreenState extends State<FarmerScreen> {
+class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver {
   int _bottomNavIndex = 0; // 0: Crops, 1: Orders, 2: Messages
   bool _showNotifications = false;
 
@@ -153,6 +155,7 @@ class _FarmerScreenState extends State<FarmerScreen> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _loadMyListings();
     _loadMyProfilePhoto();
     _loadMarketplaceListings();
@@ -161,12 +164,27 @@ class _FarmerScreenState extends State<FarmerScreen> {
   }
 
   // Loads this user's orders (sales and purchases) from the backend database.
+  // When the orders (and so My Earnings) were last refreshed from the server.
+  DateTime? _ordersLoadedAt;
+  bool _ordersRequestRunning = false;
+
   Future<void> _loadOrders() async {
     final email = widget.userEmail?.toLowerCase().trim() ?? '';
     if (email.isEmpty) {
       setState(() => _isLoadingOrders = false);
       return;
     }
+    // A poll, a pull-to-refresh and a resume can overlap; one request is enough.
+    if (_ordersRequestRunning) return;
+    _ordersRequestRunning = true;
+    try {
+      await _fetchOrders(email);
+    } finally {
+      _ordersRequestRunning = false;
+    }
+  }
+
+  Future<void> _fetchOrders(String email) async {
 
     setState(() {
       _isLoadingOrders = _myContracts.isEmpty && _myOrders.isEmpty;
@@ -201,7 +219,7 @@ class _FarmerScreenState extends State<FarmerScreen> {
       ];
 
       // An order that should send the user to History for review: one that
-      // reached Arrived / Picked Up since the last load or, on the first load,
+      // reached Received / Picked Up since the last load or, on the first load,
       // the latest one completed in the past 7 days that this user hasn't
       // reviewed yet. [ratingKey] is the review this user writes on it.
       final weekAgo = DateTime.now().subtract(const Duration(days: 7));
@@ -214,7 +232,7 @@ class _FarmerScreenState extends State<FarmerScreen> {
             }
             if (known == null) return (o['proofAt'] as DateTime?)?.isAfter(weekAgo) == true;
             final before = known[id];
-            return before != null && !const ['Arrived', 'Picked Up', 'Delivered'].contains(before);
+            return before != null && before != o['status'];
           },
           orElse: () => const {},
         );
@@ -228,6 +246,7 @@ class _FarmerScreenState extends State<FarmerScreen> {
         _myContracts = newContracts;
         _myOrders = newOrders;
         _isLoadingOrders = false;
+        _ordersLoadedAt = DateTime.now();
       });
       _rememberOrderStatuses();
 
@@ -319,8 +338,9 @@ class _FarmerScreenState extends State<FarmerScreen> {
 
   void _startOrdersPolling() {
     _ordersPollTimer?.cancel();
-    _ordersPollTimer = Timer.periodic(const Duration(seconds: 20), (_) {
-      // Paused while History is open so a review being typed isn't disturbed.
+    _ordersPollTimer = Timer.periodic(const Duration(seconds: 8), (_) {
+      // Paused while History is open so a review being typed isn't disturbed;
+      // closing History reloads straight away.
       if (mounted && _bottomNavIndex == 1 && !_isHistoryOpen) _loadOrders();
     });
   }
@@ -330,8 +350,18 @@ class _FarmerScreenState extends State<FarmerScreen> {
     _ordersPollTimer = null;
   }
 
+  // Back from the background (e.g. after the Stripe page or another app):
+  // the other side may have paid or confirmed meanwhile, so reload now.
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && mounted && _bottomNavIndex == 1 && !_isHistoryOpen) {
+      _loadOrders();
+    }
+  }
+
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _stopOrdersPolling();
     super.dispose();
   }
@@ -368,6 +398,9 @@ class _FarmerScreenState extends State<FarmerScreen> {
       'deliveryLat': (o['deliveryLat'] as num?)?.toDouble(),
       'deliveryLng': (o['deliveryLng'] as num?)?.toDouble(),
       'serviceFee': (o['serviceFee'] as num? ?? 0).toDouble(),
+      // SwkHarvest's escrow cut; the seller gets the rest (incl. delivery fee).
+      'platformFee': (o['platformFee'] as num? ?? o['serviceFee'] as num? ?? 0).toDouble(),
+      'deliveryFare': (o['deliveryFare'] as Map?)?.cast<String, dynamic>(),
       'date': created == null ? 'Today' : fmt(created),
       // Extra details used by the purchase invoice.
       'pricePerUnit': (o['pricePerUnit'] as num?)?.toDouble(),
@@ -377,6 +410,17 @@ class _FarmerScreenState extends State<FarmerScreen> {
           if (h is Map) {'status': h['status'], 'at': DateTime.tryParse(h['at']?.toString() ?? '')?.toLocal()},
       ],
       'proofImage': o['proofImage'],
+      // Stripe payment
+      'paymentStatus': o['paymentStatus'] ?? 'unpaid',
+      'paymentOption': o['paymentOption'] ?? 'online',
+      'paidAt': DateTime.tryParse(o['paidAt']?.toString() ?? '')?.toLocal(),
+      'amountPaid': (o['amountPaid'] as num? ?? 0).toDouble(),
+      'paymentMethod': (o['paymentMethod'] ?? '').toString(),
+      // In-app escrow of the seller's share: held after payment, released
+      // when the buyer confirms receiving / picking up the goods.
+      'sellerPayment': (o['sellerPayment'] ?? 'none').toString(),
+      'sellerAmount': (o['sellerAmount'] as num? ?? 0).toDouble(),
+      'sellerPaymentReleasedAt': DateTime.tryParse(o['sellerPaymentReleasedAt']?.toString() ?? '')?.toLocal(),
       // Reviews: sellerRating = the buyer's rating of the seller, buyerRating =
       // the seller's rating of the buyer.
       'sellerRating': (o['sellerRating'] as num?)?.toInt(),
@@ -534,6 +578,39 @@ class _FarmerScreenState extends State<FarmerScreen> {
   }
 
   final ImagePicker _picker = ImagePicker();
+
+  /// Asks whether to take a new photo with the camera or pick one from the
+  /// gallery. Returns null if the sheet was dismissed.
+  Future<ImageSource?> _chooseImageSource() {
+    return showModalBottomSheet<ImageSource>(
+      context: context,
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(16))),
+      builder: (c) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Padding(
+              padding: EdgeInsets.fromLTRB(16, 16, 16, 4),
+              child: Text('Crop Display Image', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
+            ),
+            ListTile(
+              leading: const Icon(LucideIcons.camera, color: Color(0xFF059669)),
+              title: const Text('Take Photo'),
+              subtitle: const Text('Use the camera', style: TextStyle(fontSize: 11)),
+              onTap: () => Navigator.pop(c, ImageSource.camera),
+            ),
+            ListTile(
+              leading: const Icon(LucideIcons.image, color: Color(0xFF059669)),
+              title: const Text('Choose from Gallery'),
+              subtitle: const Text('Pick a photo already on your device', style: TextStyle(fontSize: 11)),
+              onTap: () => Navigator.pop(c, ImageSource.gallery),
+            ),
+            const SizedBox(height: 8),
+          ],
+        ),
+      ),
+    );
+  }
 
   /// Opens the device's photo gallery, reads the picked image, and returns
   /// it as a `data:` URL (base64) along with the original file name. Returns
@@ -2026,6 +2103,167 @@ class _FarmerScreenState extends State<FarmerScreen> {
     );
   }
 
+  // Vehicle sizes, services and the escrow fee from the server, loaded once.
+  Future<Map<String, dynamic>>? _deliveryOptionsFuture;
+  Future<Map<String, dynamic>> _deliveryOptions() {
+    final future = _deliveryOptionsFuture ??= ApiService.getDeliveryOptions();
+    // Let a failed load be retried next time.
+    future.catchError((_) {
+      _deliveryOptionsFuture = null;
+      return <String, dynamic>{};
+    });
+    return future;
+  }
+
+  List<Map<String, dynamic>> _optionList(Map<String, dynamic>? options, String key) =>
+      ((options?[key] as List?) ?? []).map((v) => (v as Map).cast<String, dynamic>()).toList();
+
+  // Listing form: the vehicle the seller delivers with (sets the base fare).
+  Widget _buildDeliveryVehiclePicker({required String? selected, required void Function(String id) onChanged}) {
+    return FutureBuilder<Map<String, dynamic>>(
+      future: _deliveryOptions(),
+      builder: (context, snap) {
+        final vehicles = _optionList(snap.data, 'vehicles');
+        return Container(
+          padding: const EdgeInsets.all(12),
+          decoration: BoxDecoration(
+            color: const Color(0xFFF8FAFC),
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(color: selected == null ? Colors.red : const Color(0xFFE2E8F0)),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const Text('Your delivery vehicle *', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12, color: Color(0xFF334155))),
+              const Text(
+                'You deliver the order yourself. The base fare covers the first 5 km, then RM 1/km. '
+                'You receive the delivery fee (minus a small SwkHarvest escrow fee on online payments).',
+                style: TextStyle(fontSize: 10, color: Colors.grey),
+              ),
+              const SizedBox(height: 8),
+              if (snap.hasError)
+                Text(snap.error.toString(), style: const TextStyle(fontSize: 10, color: Colors.red))
+              else if (vehicles.isEmpty)
+                const Center(child: SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)))
+              else
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: [
+                    for (final v in vehicles)
+                      ChoiceChip(
+                        label: Text('${v['label']} · RM ${(v['baseFare'] as num).toStringAsFixed(0)}', style: const TextStyle(fontSize: 11)),
+                        selected: selected == v['id'],
+                        selectedColor: const Color(0xFFA7F3D0),
+                        onSelected: (_) => onChanged(v['id'] as String),
+                      ),
+                  ],
+                ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  // Checkout: the seller's vehicle and additional services for delivery orders.
+  Widget _buildDeliveryExtras({
+    required List<Map<String, dynamic>> vehicles,
+    required List<Map<String, dynamic>> extraServices,
+    required String? optionsError,
+    required String? vehicle,
+    required Set<String> services,
+    required bool enabled,
+    required void Function(String id, bool on) onService,
+  }) {
+    const label = TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: Color(0xFF64748B), letterSpacing: 0.5);
+    if (optionsError != null) {
+      return Text(optionsError, style: const TextStyle(fontSize: 11, color: Colors.red));
+    }
+    if (vehicles.isEmpty) {
+      return const Padding(
+        padding: EdgeInsets.symmetric(vertical: 8),
+        child: Center(child: SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))),
+      );
+    }
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const Text('SELLER DELIVERS WITH', style: label),
+        const SizedBox(height: 4),
+        Builder(builder: (_) {
+          final v = vehicles.cast<Map<String, dynamic>?>().firstWhere((x) => x!['id'] == vehicle, orElse: () => null);
+          return Row(
+            children: [
+              Icon(LucideIcons.truck, size: 14, color: v == null ? Colors.red : const Color(0xFF059669)),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text(
+                  v == null
+                      ? 'The seller has not set a delivery vehicle yet, so delivery cannot be priced.'
+                      : '${v['label']} · base fare RM ${(v['baseFare'] as num).toStringAsFixed(2)} for the first 5 km, then RM 1/km',
+                  style: TextStyle(fontSize: 11, color: v == null ? Colors.red : const Color(0xFF334155)),
+                ),
+              ),
+            ],
+          );
+        }),
+        if (extraServices.isNotEmpty) ...[
+          const SizedBox(height: 10),
+          const Text('ADDITIONAL SERVICES', style: label),
+          const SizedBox(height: 6),
+          Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            children: [
+              for (final sv in extraServices)
+                FilterChip(
+                  label: Text('${sv['label']} · +RM ${(sv['price'] as num).toStringAsFixed(0)}', style: const TextStyle(fontSize: 11)),
+                  selected: services.contains(sv['id']),
+                  selectedColor: const Color(0xFFA7F3D0),
+                  onSelected: enabled ? (on) => onService(sv['id'] as String, on) : null,
+                ),
+            ],
+          ),
+        ],
+      ],
+    );
+  }
+
+  // Lines that make up a delivery's Logistics & Escrow Fee (from the server's
+  // quote or an order's saved deliveryFare).
+  Widget _buildFareBreakdown(Map<String, dynamic> fare, {double fontSize = 10}) {
+    String rm(Object? n) => 'RM ${((n as num?) ?? 0).toDouble().toStringAsFixed(2)}';
+    final km = (fare['distanceKm'] as num?)?.toDouble() ?? 0;
+    final extraKm = (fare['extraKm'] as num?)?.toInt() ?? 0;
+    final estimated = fare['distanceSource'] == 'estimate';
+    final rows = <List<String>>[
+      ['${fare['vehicleLabel'] ?? 'Vehicle'} base fare (first 5 km)', rm(fare['baseFare'])],
+      [
+        'Distance ${km.toStringAsFixed(1)} km${estimated ? ' (est.)' : ''}'
+            '${extraKm > 0 ? ' · $extraKm km × RM 1' : ' · within 5 km'}',
+        rm(fare['mileageFee']),
+      ],
+      for (final sv in (fare['services'] as List? ?? []))
+        [(sv as Map)['label']?.toString() ?? 'Service', rm(sv['price'])],
+    ];
+    final style = TextStyle(fontSize: fontSize, color: const Color(0xFF047857));
+    return Padding(
+      padding: const EdgeInsets.only(left: 8, top: 2),
+      child: Column(
+        children: [
+          for (final r in rows)
+            Row(
+              children: [
+                Expanded(child: Text('• ${r[0]}', style: style)),
+                Text(r[1], style: style),
+              ],
+            ),
+        ],
+      ),
+    );
+  }
+
   void _showOrderPlacementSheet(BuildContext context, Map<String, dynamic> crop) {
     // Stock left on the listing; the order can't be more than this.
     final num stockLeft = (crop['stock'] as num?) ?? 0;
@@ -2039,6 +2277,80 @@ class _FarmerScreenState extends State<FarmerScreen> {
     final bool canPickup = _offersSelfPickup(crop);
     // Default to delivery when the seller offers it, otherwise self-pickup.
     String method = canDeliver ? 'delivery' : 'collection';
+    // 'online' = pay now with Stripe; 'cash' = pay the seller in cash on
+    // delivery / pickup.
+    String paymentOption = 'online';
+
+    // Delivery pricing: the buyer picks a vehicle and extra services; the
+    // server works out the Logistics & Escrow Fee from the road distance.
+    List<Map<String, dynamic>> vehicles = [];
+    List<Map<String, dynamic>> extraServices = [];
+    String? optionsError;
+    // The seller's own delivery vehicle, set on the listing.
+    final String? vehicle = (crop['deliveryVehicle'] ?? '').toString().isEmpty ? null : crop['deliveryVehicle'].toString();
+    final Set<String> services = {};
+    Map<String, dynamic>? quote;
+    String? quoteError;
+    bool quoting = false;
+    int quoteRequest = 0;
+    StateSetter? sheetSetter;
+    void setSheet(VoidCallback fn) {
+      final set = sheetSetter;
+      if (set != null) {
+        try {
+          set(fn);
+          return;
+        } catch (_) {} // sheet already closed
+      }
+      fn();
+    }
+
+    Future<void> refreshQuote() async {
+      if (method != 'delivery' || vehicle == null || deliveryLat == null || deliveryLng == null) {
+        setSheet(() {
+          quote = null;
+          quoteError = null;
+          quoting = false;
+        });
+        return;
+      }
+      final request = ++quoteRequest;
+      setSheet(() {
+        quoting = true;
+        quoteError = null;
+      });
+      try {
+        final q = await ApiService.getDeliveryQuote(
+          listingId: crop['id'].toString(),
+          deliveryLat: deliveryLat!,
+          deliveryLng: deliveryLng!,
+          services: services.toList(),
+        );
+        if (request != quoteRequest) return; // a newer quote is on its way
+        setSheet(() {
+          quote = q;
+          quoting = false;
+        });
+      } catch (e) {
+        if (request != quoteRequest) return;
+        setSheet(() {
+          quote = null;
+          quoteError = e.toString();
+          quoting = false;
+        });
+      }
+    }
+
+    if (canDeliver) {
+      _deliveryOptions().then((o) {
+        setSheet(() {
+          vehicles = _optionList(o, 'vehicles');
+          extraServices = _optionList(o, 'services');
+        });
+      }).catchError((e) {
+        setSheet(() => optionsError = e.toString());
+      });
+    }
 
     showModalBottomSheet(
       context: context,
@@ -2047,9 +2359,13 @@ class _FarmerScreenState extends State<FarmerScreen> {
       builder: (bc) {
         return StatefulBuilder(
           builder: (context, setSheetState) {
+            sheetSetter = setSheetState;
             double qty = double.tryParse(qtyController.text) ?? 0.0;
             double rawPrice = qty * (crop['price'] as num).toDouble();
-            double serviceFee = 20.0;
+            // Self-pickup pays no fee; delivery pays the server's quote.
+            final bool isDelivery = method == 'delivery';
+            final double serviceFee = isDelivery ? ((quote?['total'] as num?)?.toDouble() ?? 0) : 0;
+            final bool feeReady = !isDelivery || (quote != null && !quoting);
             double totalPrice = rawPrice + serviceFee;
 
             return Container(
@@ -2228,7 +2544,10 @@ class _FarmerScreenState extends State<FarmerScreen> {
                             subtitle: canDeliver ? 'Seller delivers to you' : 'Not offered by seller',
                             selected: method == 'delivery',
                             enabled: canDeliver && !isPlacing,
-                            onTap: () => setSheetState(() => method = 'delivery'),
+                            onTap: () {
+                              setSheetState(() => method = 'delivery');
+                              refreshQuote();
+                            },
                           ),
                         ),
                         const SizedBox(width: 8),
@@ -2239,7 +2558,10 @@ class _FarmerScreenState extends State<FarmerScreen> {
                             subtitle: canPickup ? 'Collect from the farm' : 'Not offered by seller',
                             selected: method == 'collection',
                             enabled: canPickup && !isPlacing,
-                            onTap: () => setSheetState(() => method = 'collection'),
+                            onTap: () {
+                              setSheetState(() => method = 'collection');
+                              refreshQuote();
+                            },
                           ),
                         ),
                       ],
@@ -2251,12 +2573,16 @@ class _FarmerScreenState extends State<FarmerScreen> {
                         controller: addressController,
                         lat: deliveryLat,
                         lng: deliveryLng,
-                        onChanged: (lat, lng) => setSheetState(() {
-                          deliveryLat = lat;
-                          deliveryLng = lng;
-                        }),
+                        onChanged: (lat, lng) {
+                          final pinMoved = lat != deliveryLat || lng != deliveryLng;
+                          setSheetState(() {
+                            deliveryLat = lat;
+                            deliveryLng = lng;
+                          });
+                          if (pinMoved) refreshQuote();
+                        },
                         title: 'Delivery address *',
-                        helper: 'The seller will see this address and map pin to deliver your order.',
+                        helper: 'Select it on the map: the delivery fee is based on the road distance from the farm.',
                         fieldLabel: 'Delivery Address / Storage Terminal',
                         hint: 'e.g. Kuching Port Cold Warehouse, Block 12',
                         pickerTitle: 'Delivery location',
@@ -2268,6 +2594,61 @@ class _FarmerScreenState extends State<FarmerScreen> {
                         lng: (crop['pickupLng'] as num?)?.toDouble(),
                         note: 'The seller will mark the order "Ready for Pickup" when you can collect it.',
                       ),
+                    if (method == 'delivery') ...[
+                      const SizedBox(height: 12),
+                      _buildDeliveryExtras(
+                        vehicles: vehicles,
+                        extraServices: extraServices,
+                        optionsError: optionsError,
+                        vehicle: vehicle,
+                        services: services,
+                        enabled: !isPlacing,
+                        onService: (id, on) {
+                          setSheetState(() => on ? services.add(id) : services.remove(id));
+                          refreshQuote();
+                        },
+                      ),
+                    ],
+                    const SizedBox(height: 16),
+
+                    const Text(
+                      'HOW DO YOU WANT TO PAY?',
+                      style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: Color(0xFF64748B), letterSpacing: 0.5),
+                    ),
+                    const SizedBox(height: 6),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: _buildCheckoutMethodOption(
+                            icon: LucideIcons.creditCard,
+                            title: 'Pay Online',
+                            subtitle: 'Card / FPX via Stripe, now',
+                            selected: paymentOption == 'online',
+                            enabled: !isPlacing,
+                            onTap: () => setSheetState(() => paymentOption = 'online'),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: _buildCheckoutMethodOption(
+                            icon: LucideIcons.banknote,
+                            title: 'Cash',
+                            subtitle: method == 'delivery' ? 'Pay the seller on delivery' : 'Pay the seller at pickup',
+                            selected: paymentOption == 'cash',
+                            enabled: !isPlacing,
+                            onTap: () => setSheetState(() => paymentOption = 'cash'),
+                          ),
+                        ),
+                      ],
+                    ),
+                    if (paymentOption == 'cash') ...[
+                      const SizedBox(height: 6),
+                      Text(
+                        'Prepare RM ${totalPrice.toStringAsFixed(2)} in cash. When you get the produce, you confirm '
+                        'you received it and paid, then the seller confirms they collected the cash.',
+                        style: const TextStyle(fontSize: 10, color: Color(0xFF64748B)),
+                      ),
+                    ],
                     const SizedBox(height: 16),
 
                     Container(
@@ -2290,9 +2671,40 @@ class _FarmerScreenState extends State<FarmerScreen> {
                             mainAxisAlignment: MainAxisAlignment.spaceBetween,
                             children: [
                               const Text('Logistics & Escrow Fee:', style: TextStyle(fontSize: 11, color: Color(0xFF065F46))),
-                              Text('RM ${serviceFee.toStringAsFixed(2)}', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Color(0xFF065F46))),
+                              Text(
+                                !isDelivery
+                                    ? 'RM 0.00'
+                                    : quoting
+                                        ? 'Calculating...'
+                                        : quote == null
+                                            ? '—'
+                                            : 'RM ${serviceFee.toStringAsFixed(2)}',
+                                style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Color(0xFF065F46)),
+                              ),
                             ],
                           ),
+                          if (!isDelivery)
+                            const Align(
+                              alignment: Alignment.centerLeft,
+                              child: Text('No fee for self-pickup', style: TextStyle(fontSize: 9, color: Color(0xFF047857))),
+                            )
+                          else if (quoteError != null)
+                            Align(
+                              alignment: Alignment.centerLeft,
+                              child: Text(quoteError!, style: const TextStyle(fontSize: 10, color: Colors.red)),
+                            )
+                          else if (quote == null && !quoting)
+                            Align(
+                              alignment: Alignment.centerLeft,
+                              child: Text(
+                                vehicle == null
+                                    ? 'The seller has not set a delivery vehicle yet'
+                                    : 'Select your delivery location on the map to see the fee',
+                                style: const TextStyle(fontSize: 9, color: Color(0xFF047857)),
+                              ),
+                            )
+                          else if (quote != null && !quoting)
+                            _buildFareBreakdown(quote!),
                           const Divider(color: Color(0xFFA7F3D0)),
                           Row(
                             mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -2314,7 +2726,7 @@ class _FarmerScreenState extends State<FarmerScreen> {
                         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
                         elevation: 0,
                       ),
-                      onPressed: isPlacing
+                      onPressed: isPlacing || !feeReady
                           ? null
                           : () async {
                         if (qty <= 0) return;
@@ -2362,6 +2774,8 @@ class _FarmerScreenState extends State<FarmerScreen> {
                                     : '${deliveryLat!.toStringAsFixed(5)}, ${deliveryLng!.toStringAsFixed(5)}',
                             deliveryLat: method == 'delivery' ? deliveryLat : null,
                             deliveryLng: method == 'delivery' ? deliveryLng : null,
+                            services: method == 'delivery' ? services.toList() : const [],
+                            paymentOption: paymentOption,
                           );
                         } catch (e) {
                           if (bc.mounted) setSheetState(() => isPlacing = false);
@@ -2390,14 +2804,29 @@ class _FarmerScreenState extends State<FarmerScreen> {
                         if (bc.mounted) Navigator.pop(bc);
                         // Stock went down, so refresh the marketplace.
                         _loadMarketplaceListings();
-                        showCenterNotice(this.context, 
+                        if (paymentOption == 'cash') {
+                          showCenterNotice(this.context,
+                            SnackBar(
+                              content: Text('Order #$newOrderId placed. Pay RM ${totalPrice.toStringAsFixed(2)} in cash '
+                                  '${method == 'delivery' ? 'on delivery' : 'at pickup'}.'),
+                              backgroundColor: const Color(0xFF059669),
+                            ),
+                          );
+                          return;
+                        }
+                        showCenterNotice(this.context,
                           SnackBar(
-                            content: Text('Order #$newOrderId for ${crop['name']} placed successfully! Check Orders > My Order.'),
+                            content: Text('Order #$newOrderId placed. Opening Stripe to pay...'),
                             backgroundColor: const Color(0xFF059669),
                           ),
                         );
+                        // Take the buyer straight to the Stripe payment page.
+                        _payForOrder(card);
                       },
-                      child: const Text('Confirm Order & Authorize Escrow', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+                      child: Text(
+                        paymentOption == 'cash' ? 'Confirm Order (Pay Cash)' : 'Confirm Order & Pay with Stripe',
+                        style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
+                      ),
                     ),
                   ],
                 ),
@@ -3745,6 +4174,7 @@ class _FarmerScreenState extends State<FarmerScreen> {
     final pickupAddressController = TextEditingController(text: (crop['pickupAddress'] ?? '').toString());
     double? pickupLat = (crop['pickupLat'] as num?)?.toDouble();
     double? pickupLng = (crop['pickupLng'] as num?)?.toDouble();
+    String? deliveryVehicle = (crop['deliveryVehicle'] ?? '').toString().isEmpty ? null : crop['deliveryVehicle'].toString();
     const categoryOptions = ['Grains', 'Spices', 'Vegetables', 'Fruits', 'Other'];
     String selectedCategory = categoryOptions.contains(crop['category']) ? crop['category'] : 'Vegetables';
 
@@ -3993,7 +4423,7 @@ class _FarmerScreenState extends State<FarmerScreen> {
                         offersDelivery = delivery;
                       }),
                     ),
-                    if (offersSelfPickup) ...[
+                    if (offersSelfPickup || offersDelivery) ...[
                       const SizedBox(height: 12),
                       _buildPickupLocationField(
                         controller: pickupAddressController,
@@ -4003,6 +4433,18 @@ class _FarmerScreenState extends State<FarmerScreen> {
                           pickupLat = lat;
                           pickupLng = lng;
                         }),
+                        title: offersSelfPickup ? 'Pickup / farm location *' : 'Farm location *',
+                        helper: offersDelivery
+                            ? 'Select it on the map: deliveries start here and the fee is based on the road distance.'
+                                '${offersSelfPickup ? ' Self-pickup buyers will see this address.' : ''}'
+                            : 'Buyers who choose self-pickup will see this address.',
+                      ),
+                    ],
+                    if (offersDelivery) ...[
+                      const SizedBox(height: 12),
+                      _buildDeliveryVehiclePicker(
+                        selected: deliveryVehicle,
+                        onChanged: (id) => setStateState(() => deliveryVehicle = id),
                       ),
                     ],
                     const SizedBox(height: 16),
@@ -4022,7 +4464,9 @@ class _FarmerScreenState extends State<FarmerScreen> {
                     const SizedBox(height: 8),
                     InkWell(
                       onTap: () async {
-                        final img = await _pickListingImage();
+                        final source = await _chooseImageSource();
+                        if (source == null) return;
+                        final img = await _pickListingImage(source: source);
                         if (img == null) return;
                         setStateState(() {
                           isCustomImageUploaded = true;
@@ -4070,7 +4514,7 @@ class _FarmerScreenState extends State<FarmerScreen> {
                                     ),
                                   ),
                                   const Text(
-                                    'Tap to choose a photo from your device',
+                                    'Tap to take a photo or choose one from your gallery',
                                     style: TextStyle(fontSize: 9, color: Colors.grey),
                                   ),
                                 ],
@@ -4093,6 +4537,24 @@ class _FarmerScreenState extends State<FarmerScreen> {
                           showCenterNotice(context, 
                             const SnackBar(
                               content: Text('Choose at least one option: self-pickup or delivery.'),
+                              backgroundColor: Colors.red,
+                            ),
+                          );
+                          return;
+                        }
+                        if (offersDelivery && deliveryVehicle == null) {
+                          showCenterNotice(context,
+                            const SnackBar(
+                              content: Text('Delivery needs your delivery vehicle. Choose the vehicle you deliver with.'),
+                              backgroundColor: Colors.red,
+                            ),
+                          );
+                          return;
+                        }
+                        if (offersDelivery && pickupLat == null) {
+                          showCenterNotice(context,
+                            const SnackBar(
+                              content: Text('Delivery needs your farm location. Tap "Select on Map" so the delivery fee can be worked out.'),
                               backgroundColor: Colors.red,
                             ),
                           );
@@ -4134,9 +4596,10 @@ class _FarmerScreenState extends State<FarmerScreen> {
                             'durationUnit': durationUnit,
                             'offersSelfPickup': offersSelfPickup,
                             'offersDelivery': offersDelivery,
-                            'pickupAddress': offersSelfPickup ? pickupAddressController.text.trim() : '',
-                            'pickupLat': offersSelfPickup ? pickupLat : null,
-                            'pickupLng': offersSelfPickup ? pickupLng : null,
+                            'pickupAddress': offersSelfPickup || offersDelivery ? pickupAddressController.text.trim() : '',
+                            'pickupLat': offersSelfPickup || offersDelivery ? pickupLat : null,
+                            'pickupLng': offersSelfPickup || offersDelivery ? pickupLng : null,
+                            'deliveryVehicle': offersDelivery ? deliveryVehicle : '',
                             'farmerEmail': widget.userEmail ?? '',
                           });
 
@@ -4207,6 +4670,7 @@ class _FarmerScreenState extends State<FarmerScreen> {
     String durationUnit = 'Hours';
     bool offersSelfPickup = true;
     bool offersDelivery = false;
+    String? deliveryVehicle;
     final pickupAddressController = TextEditingController();
     double? pickupLat;
     double? pickupLng;
@@ -4453,7 +4917,7 @@ class _FarmerScreenState extends State<FarmerScreen> {
                         offersDelivery = delivery;
                       }),
                     ),
-                    if (offersSelfPickup) ...[
+                    if (offersSelfPickup || offersDelivery) ...[
                       const SizedBox(height: 12),
                       _buildPickupLocationField(
                         controller: pickupAddressController,
@@ -4463,6 +4927,18 @@ class _FarmerScreenState extends State<FarmerScreen> {
                           pickupLat = lat;
                           pickupLng = lng;
                         }),
+                        title: offersSelfPickup ? 'Pickup / farm location *' : 'Farm location *',
+                        helper: offersDelivery
+                            ? 'Select it on the map: deliveries start here and the fee is based on the road distance.'
+                                '${offersSelfPickup ? ' Self-pickup buyers will see this address.' : ''}'
+                            : 'Buyers who choose self-pickup will see this address.',
+                      ),
+                    ],
+                    if (offersDelivery) ...[
+                      const SizedBox(height: 12),
+                      _buildDeliveryVehiclePicker(
+                        selected: deliveryVehicle,
+                        onChanged: (id) => setStateState(() => deliveryVehicle = id),
                       ),
                     ],
                     const SizedBox(height: 16),
@@ -4483,7 +4959,9 @@ class _FarmerScreenState extends State<FarmerScreen> {
                     const SizedBox(height: 8),
                     InkWell(
                       onTap: () async {
-                        final img = await _pickListingImage();
+                        final source = await _chooseImageSource();
+                        if (source == null) return;
+                        final img = await _pickListingImage(source: source);
                         if (img == null) return;
                         setStateState(() {
                           isCustomImageUploaded = true;
@@ -4531,7 +5009,7 @@ class _FarmerScreenState extends State<FarmerScreen> {
                                     ),
                                   ),
                                   const Text(
-                                    'Tap to choose a photo from your device',
+                                    'Tap to take a photo or choose one from your gallery',
                                     style: TextStyle(fontSize: 9, color: Colors.grey),
                                   ),
                                 ],
@@ -4554,6 +5032,24 @@ class _FarmerScreenState extends State<FarmerScreen> {
                           showCenterNotice(context, 
                             const SnackBar(
                               content: Text('Choose at least one option: self-pickup or delivery.'),
+                              backgroundColor: Colors.red,
+                            ),
+                          );
+                          return;
+                        }
+                        if (offersDelivery && deliveryVehicle == null) {
+                          showCenterNotice(context,
+                            const SnackBar(
+                              content: Text('Delivery needs your delivery vehicle. Choose the vehicle you deliver with.'),
+                              backgroundColor: Colors.red,
+                            ),
+                          );
+                          return;
+                        }
+                        if (offersDelivery && pickupLat == null) {
+                          showCenterNotice(context,
+                            const SnackBar(
+                              content: Text('Delivery needs your farm location. Tap "Select on Map" so the delivery fee can be worked out.'),
                               backgroundColor: Colors.red,
                             ),
                           );
@@ -4606,9 +5102,10 @@ class _FarmerScreenState extends State<FarmerScreen> {
                             'durationUnit': durationUnit,
                             'offersSelfPickup': offersSelfPickup,
                             'offersDelivery': offersDelivery,
-                            'pickupAddress': offersSelfPickup ? pickupAddressController.text.trim() : '',
-                            'pickupLat': offersSelfPickup ? pickupLat : null,
-                            'pickupLng': offersSelfPickup ? pickupLng : null,
+                            'pickupAddress': offersSelfPickup || offersDelivery ? pickupAddressController.text.trim() : '',
+                            'pickupLat': offersSelfPickup || offersDelivery ? pickupLat : null,
+                            'pickupLng': offersSelfPickup || offersDelivery ? pickupLng : null,
+                            'deliveryVehicle': offersDelivery ? deliveryVehicle : '',
                             'farmerName': farmerName,
                             'farmerEmail': farmerEmail,
                           });
@@ -4787,26 +5284,32 @@ class _FarmerScreenState extends State<FarmerScreen> {
     final completed = _myContracts.where(_isOrderCompleted).toList();
 
     if (_myContracts.isEmpty) {
-      return Center(
-        child: Padding(
-          padding: const EdgeInsets.all(24.0),
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              const Icon(LucideIcons.fileCheck, size: 48, color: Color(0xFFCBD5E1)),
-              const SizedBox(height: 12),
-              const Text('No Sales Contracts Active', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16, color: Color(0xFF0F172A))),
-              const SizedBox(height: 6),
-              const Text('When a buyer accepts a deal you proposed in chat, the order appears here.', textAlign: TextAlign.center, style: TextStyle(fontSize: 12, color: Colors.grey)),
-            ],
-          ),
-        ),
+      return RefreshIndicator(
+        onRefresh: _loadOrders,
+        child: ListView(
+        physics: const AlwaysScrollableScrollPhysics(),
+        padding: const EdgeInsets.all(16.0),
+        children: [
+          _buildEarningsCard(),
+          const SizedBox(height: 48),
+          const Icon(LucideIcons.fileCheck, size: 48, color: Color(0xFFCBD5E1)),
+          const SizedBox(height: 12),
+          const Text('No Sales Contracts Active', textAlign: TextAlign.center, style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16, color: Color(0xFF0F172A))),
+          const SizedBox(height: 6),
+          const Text('When a buyer accepts a deal you proposed in chat, or orders your listing, the order appears here.', textAlign: TextAlign.center, style: TextStyle(fontSize: 12, color: Colors.grey)),
+        ],
+      ),
       );
     }
 
-    return ListView(
+    return RefreshIndicator(
+      onRefresh: _loadOrders,
+      child: ListView(
+      physics: const AlwaysScrollableScrollPhysics(),
       padding: const EdgeInsets.all(16.0),
       children: [
+        _buildEarningsCard(),
+        const SizedBox(height: 14),
         Row(
           children: [
             const Expanded(
@@ -4855,6 +5358,7 @@ class _FarmerScreenState extends State<FarmerScreen> {
           ),
         ...active.map((ord) => _buildContractCard(ord)),
       ],
+    ),
     );
   }
 
@@ -5255,7 +5759,7 @@ class _FarmerScreenState extends State<FarmerScreen> {
                                 style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16, color: Color(0xFF0F172A))),
                             const SizedBox(height: 6),
                             Text(
-                              '${asSeller ? 'Contracts' : 'Orders'} move here once they have arrived or been picked up with photo proof.',
+                              '${asSeller ? 'Contracts' : 'Orders'} move here once the buyer confirms receiving or picking them up.',
                               textAlign: TextAlign.center,
                               style: const TextStyle(fontSize: 12, color: Colors.grey),
                             ),
@@ -5306,7 +5810,7 @@ class _FarmerScreenState extends State<FarmerScreen> {
                                     crossAxisAlignment: CrossAxisAlignment.start,
                                     children: [
                                       Text(
-                                        'Order ${focused['status'] == 'Picked Up' ? 'picked up' : 'arrived'}: ${focused['cropName']}',
+                                        'Order ${focused['status'] == 'Picked Up' ? 'picked up' : 'received'}: ${focused['cropName']}',
                                         style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12, color: Color(0xFF92400E)),
                                       ),
                                       const SizedBox(height: 2),
@@ -5340,7 +5844,10 @@ class _FarmerScreenState extends State<FarmerScreen> {
       ),
     ).then((_) {
       _isHistoryOpen = false;
-      if (mounted) setState(() {});
+      if (mounted) {
+        setState(() {});
+        _loadOrders(); // catch up on anything that changed while History was open
+      }
     });
   }
 
@@ -5773,13 +6280,19 @@ class _FarmerScreenState extends State<FarmerScreen> {
 
   // ---------------------------------------------------------------------------
   // Order fulfilment status
-  //   Delivery:    Preparing -> Ready to Deliver -> On the Way -> Arrived (camera photo proof)
-  //   Self-pickup: Preparing -> Ready for Pickup -> Picked Up (camera photo proof)
-  // The seller moves the order forward from "My Contract". For self-pickup, the
-  // buyer confirms "Picked Up" with their own photo from "My Order".
+  //   Delivery:    Preparing -> Ready to Deliver -> On the Way -> Arrived (seller, photo proof)
+  //                -> Received (buyer confirms)
+  //   Self-pickup: Preparing -> Ready for Pickup -> Picked Up (buyer, photo proof)
+  // The seller moves the order forward from "My Contract". The buyer confirms
+  // the last step from "My Order"; only then is the seller's payment released.
   // ---------------------------------------------------------------------------
 
-  static const List<String> _deliveryFlow = ['Preparing', 'Ready to Deliver', 'On the Way', 'Arrived'];
+  static const List<String> _deliveryFlow = ['Preparing', 'Ready to Deliver', 'On the Way', 'Arrived', 'Received'];
+  // Steps that need a camera photo, and steps the buyer does.
+  static const List<String> _photoSteps = ['Arrived', 'Picked Up'];
+  static const List<String> _buyerSteps = ['Received', 'Picked Up'];
+  // Cash orders end with the seller confirming the cash was collected.
+  static const String _cashStep = 'Cash Collected';
   static const List<String> _pickupFlow = ['Preparing', 'Ready for Pickup', 'Picked Up'];
 
   /// Orders whose status is currently being saved (by database id).
@@ -5787,11 +6300,21 @@ class _FarmerScreenState extends State<FarmerScreen> {
 
   bool _isPickupOrder(Map<String, dynamic> ord) => ord['method'] == 'collection';
 
-  List<String> _statusFlow(Map<String, dynamic> ord) => _isPickupOrder(ord) ? _pickupFlow : _deliveryFlow;
+  bool _isCashOrder(Map<String, dynamic> ord) => ord['paymentOption'] == 'cash';
 
-  /// True once the order has arrived / been picked up (proof photo taken).
+  List<String> _statusFlow(Map<String, dynamic> ord) {
+    final flow = _isPickupOrder(ord) ? _pickupFlow : _deliveryFlow;
+    return _isCashOrder(ord) ? [...flow, _cashStep] : flow;
+  }
+
+  // The order can move forward: paid online, or paid in cash at the hand-over.
+  bool _canProgress(Map<String, dynamic> ord) => ord['paymentStatus'] == 'paid' || _isCashOrder(ord);
+
+  /// True once the order finished its last step: the buyer confirmed
+  /// receiving / picking up the goods, and for cash orders the seller also
+  /// confirmed collecting the cash.
   bool _isOrderCompleted(Map<String, dynamic> ord) =>
-      const ['Arrived', 'Picked Up', 'Delivered'].contains(ord['status']);
+      ord['status'] == 'Delivered' || ord['status'] == _statusFlow(ord).last;
 
   String _fmtDateTime(DateTime d) {
     const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -5808,13 +6331,420 @@ class _FarmerScreenState extends State<FarmerScreen> {
     return null;
   }
 
+  // ---------------------------------------------------------------------------
+  // Stripe payment
+  //   The buyer pays on Stripe's hosted Checkout page (opened in the browser).
+  //   The server marks the order paid once Stripe confirms it; the seller can
+  //   only start fulfilling the order after that.
+  // ---------------------------------------------------------------------------
+
+  /// Orders whose Stripe payment page is being opened (by database id).
+  final Set<String> _payingOrderIds = {};
+
+  /// Applies a fresh copy of an order from the server to every list holding
+  /// it, in place, so open pages and unsaved review drafts are kept.
+  void _applyOrderUpdate(Map<String, dynamic> updated) {
+    if (updated.isEmpty) return;
+    final card = _orderToCard(updated);
+    setState(() {
+      for (final list in [_myOrders, _myContracts]) {
+        for (final o in list) {
+          if (o['dbId'] != null && o['dbId'] == card['dbId']) o.addAll(card);
+        }
+      }
+    });
+  }
+
+  /// Opens Stripe Checkout for an order the user is buying, then waits for the
+  /// payment to be confirmed.
+  Future<void> _payForOrder(Map<String, dynamic> ord) async {
+    final dbId = ord['dbId']?.toString();
+    final email = widget.userEmail?.toLowerCase().trim() ?? '';
+    if (dbId == null || email.isEmpty || ord['paymentStatus'] == 'paid') return;
+    if (_payingOrderIds.contains(dbId)) return;
+
+    setState(() => _payingOrderIds.add(dbId));
+    String url;
+    try {
+      url = await ApiService.createCheckoutSession(orderId: dbId, email: email);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _payingOrderIds.remove(dbId));
+      showCenterNotice(context, SnackBar(content: Text(e.toString()), backgroundColor: Colors.red));
+      // e.g. "already paid": refresh so the card shows it.
+      try {
+        _applyOrderUpdate(await ApiService.verifyPayment(orderId: dbId, email: email));
+      } catch (_) {}
+      return;
+    }
+    if (!mounted) return;
+    setState(() => _payingOrderIds.remove(dbId));
+
+    Future<bool> openPage() => launchUrl(
+          Uri.parse(url),
+          mode: kIsWeb ? LaunchMode.platformDefault : LaunchMode.externalApplication,
+          webOnlyWindowName: '_blank',
+        );
+
+    if (!await openPage()) {
+      if (!mounted) return;
+      showCenterNotice(context, const SnackBar(content: Text('Could not open the Stripe payment page.'), backgroundColor: Colors.red));
+      return;
+    }
+    if (!mounted) return;
+
+    final paid = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => _PaymentWaitDialog(
+        amount: (ord['price'] as num? ?? 0).toDouble(),
+        orderNo: (ord['id'] ?? '').toString(),
+        onReopen: openPage,
+        checkPaid: () async {
+          final updated = await ApiService.verifyPayment(orderId: dbId, email: email);
+          if (!mounted) return false;
+          _applyOrderUpdate(updated);
+          return updated['paymentStatus'] == 'paid';
+        },
+      ),
+    );
+
+    if (!mounted) return;
+    showCenterNotice(
+      context,
+      SnackBar(
+        content: Text(paid == true
+            ? 'Payment received! The seller can now prepare your order.'
+            : 'Payment not completed yet. You can pay any time with Pay Now in My Order.'),
+        backgroundColor: paid == true ? const Color(0xFF059669) : const Color(0xFFD97706),
+      ),
+    );
+  }
+
+  // ---------------------------------------------------------------------------
+  // Pay on delivery for the seller (in-app escrow)
+  //   After the buyer pays, the seller's share (total minus the service fee)
+  //   is HELD by SwkHarvest. It is RELEASED to the seller only when the goods
+  //   arrive (delivery) or are picked up (self-pickup). This is an in-app
+  //   record: no money is transferred to a bank.
+  // ---------------------------------------------------------------------------
+
+  /// 'unpaid', 'held' or 'released' for the seller's share of an order.
+  String _sellerPaymentState(Map<String, dynamic> ord) {
+    if (_isCashOrder(ord) && ord['paymentStatus'] != 'paid') return 'cash';
+    if (ord['paymentStatus'] != 'paid') return 'unpaid';
+    if (ord['sellerPayment'] == 'released' || _isOrderCompleted(ord)) return 'released';
+    return 'held';
+  }
+
+  /// The seller's share of an order in RM (total minus the service fee).
+  double _sellerAmountOf(Map<String, dynamic> ord) {
+    final saved = (ord['sellerAmount'] as num? ?? 0).toDouble();
+    if (saved > 0) return saved;
+    final total = (ord['price'] as num? ?? 0).toDouble();
+    final fee = (ord['platformFee'] as num? ?? ord['serviceFee'] as num? ?? 0).toDouble();
+    return (total - fee).clamp(0, double.infinity).toDouble();
+  }
+
+  /// Seller's line on a paid contract: held until delivery, or released.
+  Widget _buildSellerPaymentLine(Map<String, dynamic> ord) {
+    final amount = _sellerAmountOf(ord);
+    final fee = (ord['platformFee'] as num? ?? ord['serviceFee'] as num? ?? 0).toDouble();
+    final feeNote = fee > 0 ? ' (after RM ${fee.toStringAsFixed(2)} SwkHarvest escrow fee)' : '';
+    final released = _sellerPaymentState(ord) == 'released';
+    final releasedAt = ord['sellerPaymentReleasedAt'] as DateTime? ?? ord['proofAt'] as DateTime?;
+    final color = released ? const Color(0xFF047857) : const Color(0xFFB45309);
+    if (_isCashOrder(ord)) {
+      return Row(
+        children: [
+          const Icon(LucideIcons.banknote, size: 13, color: Color(0xFF047857)),
+          const SizedBox(width: 6),
+          Expanded(
+            child: Text(
+              'RM ${amount.toStringAsFixed(2)} collected by you in cash'
+              '${releasedAt != null ? ' • ${_fmtDateTime(releasedAt)}' : ''}',
+              style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w600, color: Color(0xFF047857)),
+            ),
+          ),
+        ],
+      );
+    }
+
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Icon(released ? LucideIcons.wallet : LucideIcons.lock, size: 13, color: color),
+        const SizedBox(width: 6),
+        Expanded(
+          child: Text(
+            released
+                ? 'RM ${amount.toStringAsFixed(2)} released to you$feeNote'
+                    '${releasedAt != null ? ' • ${_fmtDateTime(releasedAt)}' : ''}'
+                : 'RM ${amount.toStringAsFixed(2)}$feeNote is held until the buyer confirms '
+                    '${_isPickupOrder(ord) ? 'the pickup' : 'receiving the order'}.',
+            style: TextStyle(fontSize: 10, fontWeight: FontWeight.w600, color: color),
+          ),
+        ),
+      ],
+    );
+  }
+
+  /// Earnings summary at the top of My Contract: money held for orders still
+  /// on the way, and money already released after delivery.
+  Widget _buildEarningsCard() {
+    double held = 0, released = 0, cashDue = 0;
+    int heldCount = 0, releasedCount = 0, cashCount = 0;
+    for (final o in _myContracts) {
+      switch (_sellerPaymentState(o)) {
+        case 'cash':
+          cashDue += (o['price'] as num? ?? 0).toDouble();
+          cashCount++;
+        case 'held':
+          held += _sellerAmountOf(o);
+          heldCount++;
+        case 'released':
+          released += _sellerAmountOf(o);
+          releasedCount++;
+      }
+    }
+
+    Widget figure(String label, double amount, int count, Color color, IconData icon) => Expanded(
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+            decoration: BoxDecoration(color: const Color(0xFFF8FAFC), borderRadius: BorderRadius.circular(8)),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Icon(icon, size: 11, color: color),
+                    const SizedBox(width: 4),
+                    Text(label, style: const TextStyle(fontSize: 8, fontWeight: FontWeight.bold, color: Color(0xFF94A3B8))),
+                  ],
+                ),
+                const SizedBox(height: 2),
+                Text('RM ${amount.toStringAsFixed(2)}', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w800, color: color)),
+                Text('$count order${count == 1 ? '' : 's'}', style: const TextStyle(fontSize: 9, color: Colors.grey)),
+              ],
+            ),
+          ),
+        );
+
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: const Color(0xFFA7F3D0)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const Icon(LucideIcons.wallet, size: 18, color: Color(0xFF059669)),
+              const SizedBox(width: 8),
+              const Expanded(
+                child: Text('My Earnings', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: Color(0xFF0F172A))),
+              ),
+              if (_ordersLoadedAt != null)
+                Text(
+                  'Updated ${_ordersLoadedAt!.hour.toString().padLeft(2, '0')}:'
+                  '${_ordersLoadedAt!.minute.toString().padLeft(2, '0')}:'
+                  '${_ordersLoadedAt!.second.toString().padLeft(2, '0')}',
+                  style: const TextStyle(fontSize: 9, color: Colors.grey),
+                ),
+              IconButton(
+                tooltip: 'Refresh',
+                visualDensity: VisualDensity.compact,
+                icon: const Icon(LucideIcons.refreshCw, size: 15, color: Color(0xFF059669)),
+                onPressed: _loadOrders,
+              ),
+            ],
+          ),
+          const SizedBox(height: 2),
+          const Text(
+            'Online payments are held by SwkHarvest and released to you when the buyer confirms receiving or picking up the goods. '
+            'Cash orders count once you confirm the cash was collected.',
+            style: TextStyle(fontSize: 10, color: Color(0xFF64748B)),
+          ),
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              figure('HELD UNTIL DELIVERY', held, heldCount, const Color(0xFFD97706), LucideIcons.lock),
+              const SizedBox(width: 8),
+              figure('RELEASED TO YOU', released, releasedCount, const Color(0xFF059669), LucideIcons.checkCircle2),
+            ],
+          ),
+          if (cashCount > 0) ...[
+            const SizedBox(height: 8),
+            Row(
+              children: [
+                const Icon(LucideIcons.banknote, size: 13, color: Color(0xFF2563EB)),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(
+                    'RM ${cashDue.toStringAsFixed(2)} to collect in cash • $cashCount order${cashCount == 1 ? '' : 's'}',
+                    style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w600, color: Color(0xFF1D4ED8)),
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  /// Payment state shown at the top of the order progress box: a Pay Now
+  /// button for the buyer, "waiting for payment" for the seller, or the paid
+  /// receipt line once Stripe has confirmed it.
+  Widget _buildPaymentBanner(Map<String, dynamic> ord, {required bool isSeller}) {
+    final amount = (ord['price'] as num? ?? 0).toDouble();
+
+    if (ord['paymentStatus'] == 'paid') {
+      final method = (ord['paymentMethod'] ?? '').toString();
+      final paidAt = ord['paidAt'] as DateTime?;
+      final paidLine = Row(
+        children: [
+          const Icon(LucideIcons.badgeCheck, size: 14, color: Color(0xFF059669)),
+          const SizedBox(width: 6),
+          Expanded(
+            child: Text(
+              'Paid RM ${((ord['amountPaid'] as num?) ?? amount).toStringAsFixed(2)}'
+              '${method.isNotEmpty ? ' • $method' : ''}'
+              '${paidAt != null ? ' • ${_fmtDateTime(paidAt)}' : ''}',
+              style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w600, color: Color(0xFF047857)),
+            ),
+          ),
+        ],
+      );
+      if (!isSeller) {
+        // Reassure the buyer that the money only moves once the goods arrive.
+        if (_sellerPaymentState(ord) == 'released') return paidLine;
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            paidLine,
+            const SizedBox(height: 4),
+            Row(
+              children: [
+                const Icon(LucideIcons.shieldCheck, size: 13, color: Color(0xFF2563EB)),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(
+                    'Your payment is held by SwkHarvest and released to the seller only after you confirm '
+                    '${_isPickupOrder(ord) ? 'the pickup' : 'receiving your order'}.',
+                    style: const TextStyle(fontSize: 10, color: Color(0xFF1D4ED8)),
+                  ),
+                ),
+              ],
+            ),
+          ],
+        );
+      }
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [paidLine, const SizedBox(height: 4), _buildSellerPaymentLine(ord)],
+      );
+    }
+
+    if (_isCashOrder(ord)) {
+      final where = _isPickupOrder(ord) ? 'at pickup' : 'on delivery';
+      return Container(
+        padding: const EdgeInsets.all(10),
+        decoration: BoxDecoration(
+          color: const Color(0xFFEFF6FF),
+          borderRadius: BorderRadius.circular(8),
+          border: Border.all(color: const Color(0xFFBFDBFE)),
+        ),
+        child: Row(
+          children: [
+            const Icon(LucideIcons.banknote, size: 16, color: Color(0xFF2563EB)),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Cash ${_isPickupOrder(ord) ? 'at pickup' : 'on delivery'}',
+                    style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Color(0xFF1E40AF)),
+                  ),
+                  Text(
+                    isSeller
+                        ? 'Collect RM ${amount.toStringAsFixed(2)} in cash from the buyer $where, then confirm it here.'
+                        : 'Pay RM ${amount.toStringAsFixed(2)} in cash to the seller $where.',
+                    style: const TextStyle(fontSize: 9.5, color: Color(0xFF1D4ED8)),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    final isPaying = _payingOrderIds.contains(ord['dbId']?.toString());
+    return Container(
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(
+        color: const Color(0xFFFFFBEB),
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: const Color(0xFFFDE68A)),
+      ),
+      child: Row(
+        children: [
+          const Icon(LucideIcons.creditCard, size: 16, color: Color(0xFFB45309)),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  isSeller ? 'Waiting for buyer payment' : 'Payment pending',
+                  style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Color(0xFF92400E)),
+                ),
+                Text(
+                  isSeller
+                      ? 'RM ${amount.toStringAsFixed(2)} • You can start preparing once it is paid.'
+                      : 'RM ${amount.toStringAsFixed(2)} • Pay securely with Stripe to start your order.',
+                  style: const TextStyle(fontSize: 9.5, color: Color(0xFFB45309)),
+                ),
+              ],
+            ),
+          ),
+          if (!isSeller) ...[
+            const SizedBox(width: 8),
+            ElevatedButton.icon(
+              style: ElevatedButton.styleFrom(
+                backgroundColor: const Color(0xFF635BFF), // Stripe purple
+                foregroundColor: Colors.white,
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                minimumSize: const Size(0, 34),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                elevation: 0,
+              ),
+              onPressed: isPaying || ord['dbId'] == null ? null : () => _payForOrder(ord),
+              icon: isPaying
+                  ? const SizedBox(width: 12, height: 12, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+                  : const Icon(LucideIcons.lock, size: 12),
+              label: const Text('Pay Now', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
   /// Whether this side of the order does the next step. Self-pickup
   /// "Picked Up" is confirmed by the buyer; every other step by the seller.
   bool _isMyTurn(Map<String, dynamic> ord, {required bool isSeller}) {
     final flow = _statusFlow(ord);
     final index = flow.indexOf(ord['status']);
     if (index == -1 || index + 1 >= flow.length) return false;
-    final buyersTurn = _isPickupOrder(ord) && index + 1 == flow.length - 1;
+    // Nothing happens before the buyer pays online (cash is paid at the hand-over).
+    if (!_canProgress(ord)) return false;
+    final buyersTurn = _buyerSteps.contains(flow[index + 1]);
     return buyersTurn ? !isSeller : isSeller;
   }
 
@@ -5831,9 +6761,56 @@ class _FarmerScreenState extends State<FarmerScreen> {
     if (index == -1 || index + 1 >= flow.length) return;
     final next = flow[index + 1];
     final isFinal = index + 1 == flow.length - 1;
+    final needsPhoto = _photoSteps.contains(next);
+
+    // Confirming receipt releases the seller's payment, and confirming cash
+    // closes the order, so ask first.
+    final cash = _isCashOrder(ord);
+    final amount = 'RM ${((ord['price'] as num?) ?? 0).toDouble().toStringAsFixed(2)}';
+    final confirmText = switch (next) {
+      'Received' => (
+          'Confirm you received the order?',
+          cash
+              ? 'Only confirm once you have the ${ord['cropName'] ?? 'produce'} and have paid $amount in cash to the seller. '
+                  'The seller will then confirm they collected the cash. This cannot be undone.'
+              : 'Only confirm once you have the ${ord['cropName'] ?? 'produce'} and checked it. '
+                  'Your payment will then be released to the seller. This cannot be undone.',
+          cash ? 'Yes, received & paid' : 'Yes, I received it',
+        ),
+      'Picked Up' when cash => (
+          'Confirm pickup and cash payment?',
+          'Only confirm once you have collected the ${ord['cropName'] ?? 'produce'} and paid $amount in cash to the seller. '
+              'Next you will take a photo as proof.',
+          'Yes, picked up & paid',
+        ),
+      _ when next == _cashStep => (
+          'Confirm you collected the cash?',
+          'Only confirm once the buyer has paid you $amount in cash. This completes the order and cannot be undone.',
+          'Yes, cash collected',
+        ),
+      _ => null,
+    };
+    if (confirmText != null) {
+      final ok = await showDialog<bool>(
+        context: context,
+        builder: (c) => AlertDialog(
+          title: Text(confirmText.$1),
+          content: Text(confirmText.$2),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Not yet')),
+            ElevatedButton(
+              style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF059669), foregroundColor: Colors.white),
+              onPressed: () => Navigator.pop(c, true),
+              child: Text(confirmText.$3),
+            ),
+          ],
+        ),
+      );
+      if (ok != true) return;
+    }
 
     String? proofImage;
-    if (isFinal) {
+    if (needsPhoto) {
       final photo = await _pickListingImage(source: ImageSource.camera, maxWidth: 1024, imageQuality: 70);
       if (photo == null) return; // Camera cancelled: no proof, no status change.
       proofImage = photo.dataUrl;
@@ -5858,15 +6835,21 @@ class _FarmerScreenState extends State<FarmerScreen> {
       });
       showCenterNotice(context, 
         SnackBar(
-          content: Text(isFinal
-              ? 'Proof photo saved. Order marked as $next.'
-              : 'Order marked as $next.'),
+          content: Text(next == _cashStep
+              ? 'Cash payment confirmed. Order completed.'
+              : next == 'Received' && cash
+                  ? 'Thanks! Order confirmed as received. Waiting for the seller to confirm the cash.'
+              : next == 'Received'
+              ? 'Thanks! Order confirmed as received. Payment released to the seller.'
+              : needsPhoto
+                  ? 'Proof photo saved. Order marked as $next.'
+                  : 'Order marked as $next.'),
           backgroundColor: const Color(0xFF059669),
         ),
       );
 
-      // The order is complete (buyer confirmed a pickup, or seller marked a
-      // delivery as Arrived): go straight to History to rate the other side.
+      // The order is complete (buyer confirmed the pickup or that the
+      // delivery was received): go straight to History to rate the other side.
       if (isFinal) {
         _rememberOrderStatuses();
         if (_myOrders.any((o) => o['dbId']?.toString() == dbId)) {
@@ -5922,7 +6905,7 @@ class _FarmerScreenState extends State<FarmerScreen> {
     final proofProvider = _listingImageProvider(proof);
     final isUpdating = _updatingOrderIds.contains(ord['dbId']?.toString());
     final next = (currentIndex != -1 && currentIndex + 1 < flow.length) ? flow[currentIndex + 1] : null;
-    final nextIsFinal = next != null && currentIndex + 1 == flow.length - 1;
+    final nextNeedsPhoto = next != null && _photoSteps.contains(next);
     final isPickup = _isPickupOrder(ord);
 
     return Container(
@@ -5960,6 +6943,8 @@ class _FarmerScreenState extends State<FarmerScreen> {
             ],
           ),
           const SizedBox(height: 10),
+          _buildPaymentBanner(ord, isSeller: isSeller),
+          const SizedBox(height: 10),
           // Step indicator
           Row(
             children: [
@@ -5980,9 +6965,13 @@ class _FarmerScreenState extends State<FarmerScreen> {
                               ? Icons.check
                               : (i == 0
                                   ? LucideIcons.package
-                                  : i == flow.length - 1
-                                      ? LucideIcons.camera
-                                      : (isPickup ? LucideIcons.store : LucideIcons.truck)),
+                                  : flow[i] == _cashStep
+                                      ? LucideIcons.banknote
+                                  : flow[i] == 'Received'
+                                      ? LucideIcons.packageCheck
+                                      : _photoSteps.contains(flow[i])
+                                          ? LucideIcons.camera
+                                          : (isPickup ? LucideIcons.store : LucideIcons.truck)),
                           size: 12,
                           color: i <= currentIndex ? Colors.white : const Color(0xFF94A3B8),
                         ),
@@ -6097,7 +7086,7 @@ class _FarmerScreenState extends State<FarmerScreen> {
               ),
             ),
           ],
-          if (next != null) ...[
+          if (next != null && _canProgress(ord)) ...[
             const SizedBox(height: 10),
             if (_isMyTurn(ord, isSeller: isSeller))
               SizedBox(
@@ -6113,13 +7102,25 @@ class _FarmerScreenState extends State<FarmerScreen> {
                   onPressed: isUpdating || ord['dbId'] == null ? null : () => _advanceOrderStatus(ord),
                   icon: isUpdating
                       ? const SizedBox(width: 12, height: 12, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
-                      : Icon(nextIsFinal ? LucideIcons.camera : (isPickup ? LucideIcons.store : LucideIcons.truck), size: 12),
+                      : Icon(
+                          next == _cashStep
+                              ? LucideIcons.banknote
+                              : next == 'Received'
+                              ? LucideIcons.packageCheck
+                              : nextNeedsPhoto
+                                  ? LucideIcons.camera
+                                  : (isPickup ? LucideIcons.store : LucideIcons.truck),
+                          size: 12),
                   label: Text(
-                    !isSeller
-                        ? 'I Have Picked Up (Take Photo Proof)'
-                        : nextIsFinal
-                            ? 'Mark as $next (Take Photo Proof)'
-                            : 'Mark as $next',
+                    next == _cashStep
+                        ? 'Confirm Cash Collected'
+                        : next == 'Received'
+                        ? (_isCashOrder(ord) ? 'Confirm Received & Cash Paid' : 'Confirm Order Received')
+                        : !isSeller
+                            ? 'I Have Picked Up (Take Photo Proof)'
+                            : nextNeedsPhoto
+                                ? 'Mark as $next (Take Photo Proof)'
+                                : 'Mark as $next',
                     style: const TextStyle(fontSize: 10, fontWeight: FontWeight.bold),
                   ),
                 ),
@@ -6127,7 +7128,13 @@ class _FarmerScreenState extends State<FarmerScreen> {
             else
               Text(
                 isSeller
-                    ? 'Waiting for the buyer to collect the order. The buyer takes a photo to confirm the pickup.'
+                    ? ord['status'] == 'Arrived'
+                        ? (_isCashOrder(ord)
+                            ? 'Delivered. Collect the cash, then wait for the buyer to confirm they received the order and paid.'
+                            : 'Delivered. Waiting for the buyer to confirm they received the order. Your payment is released once they confirm.')
+                        : 'Waiting for the buyer to collect the order. The buyer takes a photo to confirm the pickup.'
+                    : ['Received', 'Picked Up'].contains(ord['status'])
+                        ? 'Waiting for the seller to confirm they collected your cash payment.'
                     : ord['status'] == 'On the Way'
                         ? 'Your order is on the way. The seller will take a photo as proof when it arrives.'
                         : ord['status'] == 'Ready to Deliver'
@@ -6135,6 +7142,17 @@ class _FarmerScreenState extends State<FarmerScreen> {
                             : 'The seller is preparing your order.',
                 style: const TextStyle(fontSize: 10, color: Colors.grey),
               ),
+            if (!isSeller && ord['status'] == 'Arrived') ...[
+              const SizedBox(height: 6),
+              Text(
+                _isCashOrder(ord)
+                    ? 'The seller says your order has arrived (see the photo above). Check the produce, pay the seller '
+                        'RM ${((ord['price'] as num?) ?? 0).toDouble().toStringAsFixed(2)} in cash, then confirm.'
+                    : 'The seller says your order has arrived (see the photo above). Check the produce, then confirm. '
+                        'Your payment stays held until you confirm.',
+                style: const TextStyle(fontSize: 10, color: Colors.grey),
+              ),
+            ],
             if (!isSeller && ord['status'] == 'Ready for Pickup') ...[
               const SizedBox(height: 6),
               const Text(
@@ -6173,6 +7191,12 @@ class _FarmerScreenState extends State<FarmerScreen> {
       'buyerName': ord['buyer'] ?? widget.userName ?? 'You',
       'buyerEmail': ord['buyerEmail'] ?? widget.userEmail,
       'method': method,
+      'payment': ord['paymentStatus'] == 'paid'
+          ? 'PAID${ord['paidAt'] != null ? ' on ${_fmtDateTime(ord['paidAt'])}' : ''}'
+              '${(ord['paymentMethod'] ?? '').toString().isNotEmpty ? ' • ${ord['paymentMethod']}' : ''} (Stripe)'
+          : _isCashOrder(ord)
+              ? 'CASH ${_isPickupOrder(ord) ? 'at pickup' : 'on delivery'} - not paid yet'
+              : 'UNPAID - awaiting payment',
       // Marketplace orders store a free-text delivery address instead of a date.
       'fulfilment': ord['scheduledDate'] != null
           ? '$method on ${ord['scheduledDate']}'
@@ -6185,8 +7209,22 @@ class _FarmerScreenState extends State<FarmerScreen> {
       'rate': rate,
       'subtotal': subtotal,
       'fee': fee,
+      'deliveryFare': ord['deliveryFare'],
       'total': total,
     };
+  }
+
+  // One-line summary of a delivery fare for the PDF invoice, e.g.
+  // "Van RM 40.00 + 12.4 km (7 km × RM 1) RM 7.00 + Loading help RM 10.00".
+  String _fareSummary(Map<String, dynamic> fare) {
+    String rm(Object? n) => 'RM ${((n as num?) ?? 0).toDouble().toStringAsFixed(2)}';
+    final extraKm = (fare['extraKm'] as num?)?.toInt() ?? 0;
+    return [
+      '${fare['vehicleLabel']} ${rm(fare['baseFare'])}',
+      '${((fare['distanceKm'] as num?) ?? 0).toStringAsFixed(1)} km'
+          '${extraKm > 0 ? ' ($extraKm km × RM 1) ${rm(fare['mileageFee'])}' : ' (within 5 km)'}',
+      for (final sv in (fare['services'] as List? ?? [])) '${(sv as Map)['label']} ${rm(sv['price'])}',
+    ].join(' + ');
   }
 
   void _showPurchaseInvoiceDialog(BuildContext context, Map<String, dynamic> ord) {
@@ -6316,6 +7354,7 @@ class _FarmerScreenState extends State<FarmerScreen> {
                   ),
                   const SizedBox(height: 12),
                   detailRow('Fulfilment', inv['fulfilment']),
+                  detailRow('Payment', inv['payment']),
                   const SizedBox(height: 12),
                   label('PURCHASED ITEMS'),
                   const SizedBox(height: 6),
@@ -6359,10 +7398,16 @@ class _FarmerScreenState extends State<FarmerScreen> {
                           Container(
                             padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
                             decoration: const BoxDecoration(border: Border(top: BorderSide(color: Color(0xFFE2E8F0)))),
-                            child: Row(
+                            child: Column(
                               children: [
-                                const Expanded(child: Text('Logistics & Escrow Fee', style: TextStyle(fontSize: 10))),
-                                Text('RM${fee.toStringAsFixed(2)}', style: const TextStyle(fontSize: 10, fontWeight: FontWeight.bold)),
+                                Row(
+                                  children: [
+                                    const Expanded(child: Text('Logistics & Escrow Fee', style: TextStyle(fontSize: 10))),
+                                    Text('RM${fee.toStringAsFixed(2)}', style: const TextStyle(fontSize: 10, fontWeight: FontWeight.bold)),
+                                  ],
+                                ),
+                                if (inv['deliveryFare'] is Map)
+                                  _buildFareBreakdown((inv['deliveryFare'] as Map).cast<String, dynamic>(), fontSize: 9),
                               ],
                             ),
                           ),
@@ -6508,6 +7553,7 @@ class _FarmerScreenState extends State<FarmerScreen> {
             ),
             pw.SizedBox(height: 10),
             pw.Text('Fulfilment: ${inv['fulfilment']}', style: const pw.TextStyle(fontSize: 10)),
+            pw.Text('Payment: ${inv['payment']}', style: const pw.TextStyle(fontSize: 10)),
             pw.SizedBox(height: 16),
             pw.TableHelper.fromTextArray(
               headers: ['Crop Produce', 'Qty', 'Rate', 'Subtotal'],
@@ -6518,7 +7564,15 @@ class _FarmerScreenState extends State<FarmerScreen> {
                   'RM ${rate.toStringAsFixed(2)} / ${inv['unit']}',
                   'RM ${subtotal.toStringAsFixed(2)}',
                 ],
-                if (fee > 0) ['Logistics & Escrow Fee', '', '', 'RM ${fee.toStringAsFixed(2)}'],
+                if (fee > 0)
+                  [
+                    inv['deliveryFare'] is Map
+                        ? 'Logistics & Escrow Fee\n${_fareSummary((inv['deliveryFare'] as Map).cast<String, dynamic>())}'
+                        : 'Logistics & Escrow Fee',
+                    '',
+                    '',
+                    'RM ${fee.toStringAsFixed(2)}',
+                  ],
               ],
               headerStyle: pw.TextStyle(fontWeight: pw.FontWeight.bold, fontSize: 10),
               headerDecoration: const pw.BoxDecoration(color: PdfColors.grey200),
@@ -6568,13 +7622,13 @@ class _FarmerScreenState extends State<FarmerScreen> {
             final String orderId = ord['id'] ?? 'SWK-0000';
             final String dateStr = ord['date'] ?? 'Today';
             final bool isDelivered = _isOrderCompleted(ord);
+            final bool isPaid = ord['paymentStatus'] == 'paid';
+            final bool isCash = _isCashOrder(ord);
             final List<String> flow = _statusFlow(ord);
             final int currentIndex = flow.indexOf(ord['status']);
             final bool isPickup = _isPickupOrder(ord);
             final String? proof = ord['proofImage'] as String?;
             final ImageProvider? proofProvider = _listingImageProvider(proof);
-            final String? pdfName = ord['paymentPdfName'];
-            final String? pdfDate = ord['paymentPdfDate'];
 
             return Dialog(
               shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
@@ -6646,7 +7700,11 @@ class _FarmerScreenState extends State<FarmerScreen> {
                                     borderRadius: BorderRadius.circular(4),
                                   ),
                                   child: Text(
-                                    isDelivered ? 'PENDING RELEASE (POST-DELIVERY)' : 'ESCROW LOCKED',
+                                    !isPaid
+                                        ? (isCash ? 'CASH ${isPickup ? 'AT PICKUP' : 'ON DELIVERY'}' : 'AWAITING PAYMENT')
+                                        : isDelivered
+                                            ? 'COMPLETED'
+                                            : 'PAID',
                                     style: TextStyle(
                                       fontSize: 8,
                                       fontWeight: FontWeight.bold,
@@ -6662,7 +7720,7 @@ class _FarmerScreenState extends State<FarmerScreen> {
 
                       const SizedBox(height: 14),
 
-                      // Status Callout Box - Explaining payment release after delivery
+                      // Status Callout Box - Explaining the payment state
                       Container(
                         padding: const EdgeInsets.all(12),
                         decoration: BoxDecoration(
@@ -6686,7 +7744,13 @@ class _FarmerScreenState extends State<FarmerScreen> {
                                   Row(
                                     children: [
                                       Text(
-                                        isDelivered ? 'PAYMENT SCHEDULE: 2-3 DAYS POST-DELIVERY' : 'PAYMENT SCHEDULE: HELD IN ESCROW',
+                                        isCash
+                                            ? (isPaid ? 'PAYMENT: PAID IN CASH' : 'PAYMENT: CASH ${isPickup ? 'AT PICKUP' : 'ON DELIVERY'}')
+                                            : !isPaid
+                                            ? 'PAYMENT: AWAITING BUYER PAYMENT'
+                                            : isDelivered
+                                                ? 'PAYMENT: RELEASED TO SELLER'
+                                                : 'PAYMENT: HELD UNTIL ${isPickup ? 'PICKUP' : 'DELIVERY'}',
                                         style: TextStyle(
                                           fontWeight: FontWeight.bold,
                                           fontSize: 9,
@@ -6698,9 +7762,16 @@ class _FarmerScreenState extends State<FarmerScreen> {
                                   ),
                                   const SizedBox(height: 4),
                                   Text(
-                                    isDelivered
-                                        ? 'Items delivered successfully! Payment of RM ${itemPrice.toStringAsFixed(2)} is disbursed a few days after delivery to ensure quality inspection.'
-                                        : 'Payment of RM ${itemPrice.toStringAsFixed(2)} is held securely. Payment will be released a few days after item delivery is completed.',
+                                    isCash
+                                        ? (isPaid
+                                            ? 'Order completed! The buyer paid RM ${itemPrice.toStringAsFixed(2)} in cash and both sides confirmed.'
+                                            : 'The buyer pays RM ${itemPrice.toStringAsFixed(2)} in cash ${isPickup ? 'at pickup' : 'on delivery'}. '
+                                                'The order completes when the buyer confirms receiving the goods and the seller confirms collecting the cash.')
+                                        : isDelivered && isPaid
+                                        ? 'Order completed! The seller\'s share of RM ${_sellerAmountOf(ord).toStringAsFixed(2)} has been released to them.'
+                                        : !isPaid
+                                            ? 'RM ${itemPrice.toStringAsFixed(2)} has not been paid yet. The buyer pays securely with Stripe; the order starts once payment is received.'
+                                            : 'Payment of RM ${itemPrice.toStringAsFixed(2)} is held by SwkHarvest. The seller receives their share only after the buyer confirms ${isPickup ? 'the pickup' : 'receiving the order'}.',
                                     style: const TextStyle(fontSize: 10, color: Color(0xFF334155), height: 1.35),
                                   ),
                                 ],
@@ -6711,251 +7782,25 @@ class _FarmerScreenState extends State<FarmerScreen> {
                       ),
 
                       const SizedBox(height: 16),
-
-                      // TRANSACTION PDF TRACKING & UPLOAD/VIEW SECTION
-                      Container(
-                        padding: const EdgeInsets.all(12),
-                        decoration: BoxDecoration(
-                          color: pdfName != null ? const Color(0xFFF0FDF4) : const Color(0xFFF8FAFC),
-                          borderRadius: BorderRadius.circular(12),
-                          border: Border.all(color: pdfName != null ? const Color(0xFFBBF7D0) : const Color(0xFFCBD5E1)),
-                        ),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Row(
-                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                              children: [
-                                Row(
-                                  children: [
-                                    Icon(
-                                      LucideIcons.fileText,
-                                      size: 16,
-                                      color: pdfName != null ? const Color(0xFF16A34A) : const Color(0xFF0F172A),
-                                    ),
-                                    const SizedBox(width: 6),
-                                    const Text(
-                                      'Buyer Transaction PDF Receipt',
-                                      style: TextStyle(fontWeight: FontWeight.bold, fontSize: 11, color: Color(0xFF0F172A)),
-                                    ),
-                                  ],
-                                ),
-                                Container(
-                                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                                  decoration: BoxDecoration(
-                                    color: pdfName != null ? const Color(0xFFDCFCE7) : const Color(0xFFFEF3C7),
-                                    borderRadius: BorderRadius.circular(4),
-                                  ),
-                                  child: Text(
-                                    pdfName != null
-                                        ? 'BUYER PDF ATTACHED'
-                                        : (isSeller ? 'AWAITING BUYER PDF' : 'ACTION REQUIRED'),
-                                    style: TextStyle(
-                                      fontSize: 8,
-                                      fontWeight: FontWeight.bold,
-                                      color: pdfName != null ? const Color(0xFF15803D) : const Color(0xFFB45309),
-                                    ),
-                                  ),
-                                ),
-                              ],
-                            ),
-                            const SizedBox(height: 8),
-
-                            if (pdfName != null) ...[
-                              Container(
-                                padding: const EdgeInsets.all(10),
-                                decoration: BoxDecoration(
-                                  color: Colors.white,
-                                  borderRadius: BorderRadius.circular(8),
-                                  border: Border.all(color: const Color(0xFF86EFAC)),
-                                ),
-                                child: Row(
-                                  children: [
-                                    Container(
-                                      padding: const EdgeInsets.all(8),
-                                      decoration: BoxDecoration(
-                                        color: const Color(0xFFDCFCE7),
-                                        borderRadius: BorderRadius.circular(6),
-                                      ),
-                                      child: const Icon(LucideIcons.fileCheck, size: 20, color: Color(0xFF16A34A)),
-                                    ),
-                                    const SizedBox(width: 10),
-                                    Expanded(
-                                      child: Column(
-                                        crossAxisAlignment: CrossAxisAlignment.start,
-                                        children: [
-                                          Text(
-                                            pdfName,
-                                            style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 11, color: Color(0xFF0F172A)),
-                                            overflow: TextOverflow.ellipsis,
-                                          ),
-                                          const SizedBox(height: 2),
-                                          Text(
-                                            'Uploaded by Buyer (${buyerName}) • ${pdfDate ?? "Today"}',
-                                            style: const TextStyle(fontSize: 9, color: Color(0xFF16A34A), fontWeight: FontWeight.w600),
-                                          ),
-                                        ],
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                              const SizedBox(height: 10),
-                              if (isSeller) ...[
-                                // In "My Contract" (Farmer is Seller), farmer ONLY VIEWS the PDF uploaded by buyer
-                                SizedBox(
-                                  width: double.infinity,
-                                  child: ElevatedButton.icon(
-                                    onPressed: () => _showPdfPreviewModal(context, pdfName, orderId, itemPrice, farmerName, buyerName),
-                                    icon: const Icon(LucideIcons.eye, size: 14, color: Colors.white),
-                                    label: const Text('View Buyer Transaction PDF', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
-                                    style: ElevatedButton.styleFrom(
-                                      backgroundColor: const Color(0xFF16A34A),
-                                      foregroundColor: Colors.white,
-                                      padding: const EdgeInsets.symmetric(vertical: 8),
-                                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
-                                      elevation: 0,
-                                    ),
-                                  ),
-                                ),
-                              ] else ...[
-                                // In "My Order" (Farmer is Buyer), farmer can view or replace PDF
-                                Row(
-                                  children: [
-                                    Expanded(
-                                      child: OutlinedButton.icon(
-                                        onPressed: () => _showPdfPreviewModal(context, pdfName, orderId, itemPrice, farmerName, buyerName),
-                                        icon: const Icon(LucideIcons.eye, size: 12, color: Color(0xFF16A34A)),
-                                        label: const Text('View PDF', style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: Color(0xFF16A34A))),
-                                        style: OutlinedButton.styleFrom(
-                                          side: const BorderSide(color: Color(0xFF86EFAC)),
-                                          padding: const EdgeInsets.symmetric(vertical: 6),
-                                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
-                                        ),
-                                      ),
-                                    ),
-                                    const SizedBox(width: 8),
-                                    Expanded(
-                                      child: ElevatedButton.icon(
-                                        onPressed: () {
-                                          _showUploadPdfDialog(context, ord, (newPdfName) {
-                                            setDialogState(() {});
-                                            setState(() {});
-                                          });
-                                        },
-                                        icon: const Icon(LucideIcons.upload, size: 12, color: Colors.white),
-                                        label: const Text('Replace PDF', style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold)),
-                                        style: ElevatedButton.styleFrom(
-                                          backgroundColor: const Color(0xFF0F172A),
-                                          foregroundColor: Colors.white,
-                                          padding: const EdgeInsets.symmetric(vertical: 6),
-                                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
-                                          elevation: 0,
-                                        ),
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ]
-                            ] else ...[
-                              if (isSeller) ...[
-                                // In "My Contract": Farmer is Seller, waiting for buyer to upload payment PDF
-                                Container(
-                                  padding: const EdgeInsets.all(10),
-                                  decoration: BoxDecoration(
-                                    color: const Color(0xFFFFFBEB),
-                                    borderRadius: BorderRadius.circular(8),
-                                    border: Border.all(color: const Color(0xFFFDE68A)),
-                                  ),
-                                  child: Column(
-                                    crossAxisAlignment: CrossAxisAlignment.start,
-                                    children: [
-                                      Row(
-                                        children: [
-                                          const Icon(LucideIcons.info, size: 14, color: Color(0xFFD97706)),
-                                          const SizedBox(width: 6),
-                                          Expanded(
-                                            child: Text(
-                                              'Awaiting buyer (${buyerName}) to upload payment PDF receipt.',
-                                              style: const TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: Color(0xFFB45309)),
-                                            ),
-                                          ),
-                                        ],
-                                      ),
-                                      const SizedBox(height: 4),
-                                      const Text(
-                                        'In "My Contract", transaction PDF receipt is uploaded by the buyer upon payment release post-delivery. As the seller, you will be able to view the receipt here once uploaded.',
-                                        style: TextStyle(fontSize: 9.5, color: Color(0xFF451A03), height: 1.35),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                                const SizedBox(height: 10),
-                                SizedBox(
-                                  width: double.infinity,
-                                  child: OutlinedButton.icon(
-                                    onPressed: () {
-                                      _showUploadPdfDialog(context, ord, (newPdfName) {
-                                        setDialogState(() {});
-                                        setState(() {});
-                                      });
-                                    },
-                                    icon: const Icon(LucideIcons.userCheck, size: 13, color: Color(0xFF2563EB)),
-                                    label: Text('Simulate Buyer (${buyerName}) Uploading PDF', style: const TextStyle(fontSize: 10.5, fontWeight: FontWeight.bold, color: Color(0xFF2563EB))),
-                                    style: OutlinedButton.styleFrom(
-                                      side: const BorderSide(color: Color(0xFFBFDBFE)),
-                                      backgroundColor: const Color(0xFFEFF6FF),
-                                      padding: const EdgeInsets.symmetric(vertical: 8),
-                                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
-                                    ),
-                                  ),
-                                ),
-                              ] else ...[
-                                // In "My Order": Farmer is Buyer, who uploads payment PDF
-                                const Text(
-                                  'Once payment is successfully processed post-delivery, upload a transaction PDF receipt for public & audit tracking.',
-                                  style: TextStyle(fontSize: 10, color: Color(0xFF64748B), height: 1.35),
-                                ),
-                                const SizedBox(height: 10),
-                                SizedBox(
-                                  width: double.infinity,
-                                  child: ElevatedButton.icon(
-                                    onPressed: () {
-                                      _showUploadPdfDialog(context, ord, (newPdfName) {
-                                        setDialogState(() {});
-                                        setState(() {});
-                                      });
-                                    },
-                                    icon: const Icon(LucideIcons.uploadCloud, size: 14, color: Colors.white),
-                                    label: const Text('Upload Transaction PDF (.pdf)', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
-                                    style: ElevatedButton.styleFrom(
-                                      backgroundColor: const Color(0xFF2563EB),
-                                      foregroundColor: Colors.white,
-                                      padding: const EdgeInsets.symmetric(vertical: 10),
-                                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-                                      elevation: 0,
-                                    ),
-                                  ),
-                                ),
-                              ]
-                            ]
-                          ],
-                        ),
-                      ),
-
-                      const SizedBox(height: 16),
                       const Text('TRANSACTION LEDGER STEPS', style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: Color(0xFF64748B), letterSpacing: 0.5)),
                       const SizedBox(height: 10),
 
                       // Ledger timeline step 1
                       _buildTimelineItem(
-                        title: '1. Payment Locked in Escrow',
-                        subtitle: 'Funds debited via FPX Online Banking',
-                        time: '${dateStr} • 09:15 AM',
-                        statusText: 'COMPLETED',
-                        statusColor: const Color(0xFF059669),
-                        statusBg: const Color(0xFFECFDF5),
-                        icon: LucideIcons.checkCircle2,
+                        title: isCash ? '1. Payment in Cash' : '1. Payment via Stripe',
+                        subtitle: isCash
+                            ? (isPaid
+                                ? 'RM ${((ord['amountPaid'] as num?) ?? itemPrice).toStringAsFixed(2)} paid in cash'
+                                : 'RM ${itemPrice.toStringAsFixed(2)} to be paid in cash ${isPickup ? 'at pickup' : 'on delivery'}')
+                            : isPaid
+                            ? 'RM ${((ord['amountPaid'] as num?) ?? itemPrice).toStringAsFixed(2)} paid'
+                                '${(ord['paymentMethod'] ?? '').toString().isNotEmpty ? ' with ${ord['paymentMethod']}' : ''}'
+                            : (isSeller ? 'Waiting for the buyer to pay' : 'Pay with Stripe to start your order'),
+                        time: isPaid && ord['paidAt'] != null ? _fmtDateTime(ord['paidAt']) : 'Pending',
+                        statusText: isPaid ? 'PAID' : 'UNPAID',
+                        statusColor: isPaid ? const Color(0xFF059669) : const Color(0xFFD97706),
+                        statusBg: isPaid ? const Color(0xFFECFDF5) : const Color(0xFFFFFBEB),
+                        icon: isPaid ? LucideIcons.checkCircle2 : LucideIcons.creditCard,
                       ),
 
                       // Fulfilment steps: one per status, with the time it was
@@ -6966,15 +7811,25 @@ class _FarmerScreenState extends State<FarmerScreen> {
                           final done = i < currentIndex || (i == currentIndex && isDelivered);
                           final active = i == currentIndex && !isDelivered;
                           final isFinalStep = i == flow.length - 1;
+                          final isPhotoStep = _photoSteps.contains(flow[i]);
                           final subtitle = switch (flow[i]) {
                             'Preparing' => isSeller ? 'Seller is preparing the produce' : 'Seller ($farmerName) is preparing your order',
                             'Ready to Deliver' => 'Produce packed and ready to be sent out',
                             'On the Way' => 'Seller is delivering to ${ord['deliveryAddress'] ?? 'the buyer'}',
                             'Ready for Pickup' => 'Ready for collection at ${(ord['pickupLocation'] ?? '').toString().isNotEmpty ? ord['pickupLocation'] : 'the farm'}',
                             'Arrived' => 'Arrived at ${ord['deliveryAddress'] ?? 'the buyer'} • seller takes a photo as proof',
+                            'Cash Collected' => isSeller
+                                ? 'You confirm collecting the cash from $buyerName'
+                                : 'Seller ($farmerName) confirms collecting your cash',
+                            'Received' when isCash => isSeller
+                                ? 'Buyer ($buyerName) confirms receiving the order and paying cash'
+                                : 'You confirm receiving the order and paying cash',
+                            'Received' => isSeller
+                                ? 'Buyer ($buyerName) confirms receiving the order • payment released'
+                                : 'You confirm receiving the order • payment released to the seller',
                             'Picked Up' => isSeller
-                                ? 'Buyer ($buyerName) confirms pickup with a photo'
-                                : 'You confirm the pickup with a photo',
+                                ? 'Buyer ($buyerName) confirms pickup${isCash ? ' and paying cash' : ''} with a photo'
+                                : 'You confirm the pickup${isCash ? ' and paying cash' : ''} with a photo',
                             _ => '',
                           };
                           return _buildTimelineItem(
@@ -6992,10 +7847,15 @@ class _FarmerScreenState extends State<FarmerScreen> {
                                 : (active ? const Color(0xFFEFF6FF) : const Color(0xFFF1F5F9)),
                             icon: done
                                 ? LucideIcons.checkCircle2
-                                : (isFinalStep
+                                : (isPhotoStep
                                     ? LucideIcons.camera
-                                    : (i == 0 ? LucideIcons.package : (isPickup ? LucideIcons.store : LucideIcons.truck))),
-                            extra: isFinalStep && proofProvider != null
+                                    : flow[i] == _cashStep
+                                        ? LucideIcons.banknote
+                                        : flow[i] == 'Received'
+                                            ? LucideIcons.packageCheck
+                                            : (i == 0 ? LucideIcons.package : (isPickup ? LucideIcons.store : LucideIcons.truck))),
+                            isLast: isCash && isFinalStep,
+                            extra: isPhotoStep && proofProvider != null
                                 ? GestureDetector(
                                     onTap: () => _showProofImage(
                                       context,
@@ -7022,34 +7882,33 @@ class _FarmerScreenState extends State<FarmerScreen> {
                           );
                         }),
 
-                      // Payment release step
-                      _buildTimelineItem(
-                        title: '${flow.length + 2}. Post-${isPickup ? 'Pickup' : 'Delivery'} Payment Release',
-                        subtitle: isDelivered
-                            ? 'Payment processed a few days after successful ${isPickup ? 'pickup' : 'delivery'}'
-                            : 'Awaiting ${isPickup ? 'pickup' : 'delivery'} photo proof',
-                        time: isDelivered ? '2-3 Days Post ${isPickup ? 'Pickup' : 'Delivery'}' : 'Pending',
-                        statusText: isDelivered ? 'PROCESSING' : 'PENDING',
-                        statusColor: const Color(0xFFD97706),
-                        statusBg: const Color(0xFFFFFBEB),
-                        icon: LucideIcons.clock,
-                      ),
+                      // Seller payment step: held after payment, released on arrival
+                      // (cash orders are paid straight to the seller, so no escrow).
+                      if (!isCash) Builder(builder: (_) {
+                        final state = _sellerPaymentState(ord);
+                        final share = _sellerAmountOf(ord);
+                        final releasedAt = ord['sellerPaymentReleasedAt'] as DateTime? ?? ord['proofAt'] as DateTime?;
+                        return _buildTimelineItem(
+                          title: '${flow.length + 2}. Payment Released to Seller',
+                          subtitle: switch (state) {
+                            'released' => 'RM ${share.toStringAsFixed(2)} released to ${isSeller ? 'you' : 'the seller'} '
+                                'after the ${isPickup ? 'pickup' : 'delivery'}',
+                            'held' => 'RM ${share.toStringAsFixed(2)} held until the buyer confirms ${isPickup ? 'the pickup' : 'receiving the order'}',
+                            _ => 'Starts after the buyer pays',
+                          },
+                          time: state == 'released' && releasedAt != null ? _fmtDateTime(releasedAt) : 'Pending',
+                          statusText: switch (state) {
+                            'released' => 'RELEASED',
+                            'held' => 'HELD',
+                            _ => 'PENDING',
+                          },
+                          statusColor: state == 'released' ? const Color(0xFF059669) : const Color(0xFFD97706),
+                          statusBg: state == 'released' ? const Color(0xFFECFDF5) : const Color(0xFFFFFBEB),
+                          icon: state == 'released' ? LucideIcons.checkCircle2 : LucideIcons.lock,
+                          isLast: true,
+                        );
+                      }),
 
-                      // Buyer PDF step
-                      _buildTimelineItem(
-                        title: '${flow.length + 3}. Buyer Transaction PDF Upload',
-                        subtitle: pdfName != null
-                            ? 'Uploaded by buyer (${buyerName}): ${pdfName}'
-                            : (isSeller
-                                ? 'Awaiting buyer (${buyerName}) payment PDF upload'
-                                : 'Upload transaction PDF for public tracking'),
-                        time: pdfDate ?? 'Required after payment',
-                        statusText: pdfName != null ? 'TRACKABLE' : (isSeller ? 'AWAITING BUYER' : 'PENDING PDF'),
-                        statusColor: pdfName != null ? const Color(0xFF059669) : const Color(0xFFD97706),
-                        statusBg: pdfName != null ? const Color(0xFFECFDF5) : const Color(0xFFFFFBEB),
-                        icon: pdfName != null ? LucideIcons.fileCheck : LucideIcons.fileText,
-                        isLast: true,
-                      ),
 
                       const SizedBox(height: 16),
                       SizedBox(
@@ -7072,210 +7931,6 @@ class _FarmerScreenState extends State<FarmerScreen> {
               ),
             );
           },
-        );
-      },
-    );
-  }
-
-  void _showUploadPdfDialog(BuildContext context, Map<String, dynamic> ord, Function(String) onUploaded) {
-    final String orderId = ord['id'] ?? 'SWK-0000';
-    final TextEditingController pdfNameController = TextEditingController(text: 'Transaction_Receipt_${orderId}.pdf');
-
-    showDialog(
-      context: context,
-      builder: (BuildContext uploadContext) {
-        return Dialog(
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-          child: Container(
-            padding: const EdgeInsets.all(20),
-            constraints: const BoxConstraints(maxWidth: 380),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    Container(
-                      padding: const EdgeInsets.all(6),
-                      decoration: BoxDecoration(color: const Color(0xFFEFF6FF), borderRadius: BorderRadius.circular(6)),
-                      child: const Icon(LucideIcons.filePlus, color: Color(0xFF2563EB), size: 18),
-                    ),
-                    const SizedBox(width: 8),
-                    const Text('Upload Transaction PDF', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
-                  ],
-                ),
-                const SizedBox(height: 12),
-                const Text(
-                  'Upload your official transaction PDF receipt so others can track and verify the post-delivery payment.',
-                  style: TextStyle(fontSize: 11, color: Colors.grey, height: 1.35),
-                ),
-                const SizedBox(height: 14),
-                TextField(
-                  controller: pdfNameController,
-                  style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
-                  decoration: const InputDecoration(
-                    labelText: 'PDF Document Name',
-                    hintText: 'e.g. Bank_Payment_Slip.pdf',
-                    prefixIcon: Icon(LucideIcons.fileText, size: 16),
-                    border: OutlineInputBorder(),
-                    contentPadding: EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                  ),
-                ),
-                const SizedBox(height: 16),
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.end,
-                  children: [
-                    TextButton(
-                      onPressed: () => Navigator.pop(uploadContext),
-                      child: const Text('Cancel', style: TextStyle(fontSize: 11, color: Colors.grey)),
-                    ),
-                    const SizedBox(width: 8),
-                    ElevatedButton.icon(
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: const Color(0xFF15803D),
-                        foregroundColor: Colors.white,
-                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
-                        elevation: 0,
-                      ),
-                      onPressed: () {
-                        final String fileName = pdfNameController.text.trim().isNotEmpty
-                            ? pdfNameController.text.trim()
-                            : 'Txn_Receipt_${orderId}.pdf';
-                        ord['paymentPdfName'] = fileName;
-                        ord['paymentPdfDate'] = 'Today at 03:20 PM';
-                        ord['paymentStatus'] = 'Paid & PDF Attached';
-
-                        Navigator.pop(uploadContext);
-                        onUploaded(fileName);
-
-                        showCenterNotice(context, 
-                          SnackBar(
-                            content: Text('📄 Transaction PDF "${fileName}" uploaded and logged for tracking!'),
-                            backgroundColor: const Color(0xFF15803D),
-                          ),
-                        );
-                      },
-                      icon: const Icon(LucideIcons.check, size: 14),
-                      label: const Text('Attach & Confirm PDF', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
-                    ),
-                  ],
-                )
-              ],
-            ),
-          ),
-        );
-      },
-    );
-  }
-
-  void _showPdfPreviewModal(BuildContext context, String pdfName, String orderId, double price, String seller, String buyer) {
-    showDialog(
-      context: context,
-      builder: (BuildContext previewContext) {
-        return Dialog(
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-          child: Container(
-            padding: const EdgeInsets.all(20),
-            constraints: const BoxConstraints(maxWidth: 440),
-            child: SingleChildScrollView(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      Row(
-                        children: [
-                          const Icon(LucideIcons.fileCheck, color: Color(0xFF16A34A), size: 20),
-                          const SizedBox(width: 8),
-                          Text(pdfName, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: Color(0xFF0F172A))),
-                        ],
-                      ),
-                      IconButton(
-                        icon: const Icon(Icons.close, size: 18),
-                        onPressed: () => Navigator.pop(previewContext),
-                      )
-                    ],
-                  ),
-                  const Divider(),
-                  const SizedBox(height: 8),
-
-                  // PDF Viewer Paper Mockup
-                  Container(
-                    width: double.infinity,
-                    padding: const EdgeInsets.all(16),
-                    decoration: BoxDecoration(
-                      color: const Color(0xFFFAFAFA),
-                      borderRadius: BorderRadius.circular(8),
-                      border: Border.all(color: const Color(0xFFE2E8F0)),
-                      boxShadow: [
-                        BoxShadow(color: Colors.black.withOpacity(0.04), blurRadius: 6, offset: const Offset(0, 2))
-                      ],
-                    ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                          children: [
-                            const Text('SARAWAK HARVEST ESCROW', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 10, color: Color(0xFF059669), letterSpacing: 1)),
-                            Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                              decoration: BoxDecoration(color: const Color(0xFFDCFCE7), borderRadius: BorderRadius.circular(4)),
-                              child: const Text('OFFICIAL PDF RECEIPT', style: TextStyle(fontSize: 8, fontWeight: FontWeight.bold, color: Color(0xFF15803D))),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 12),
-                        Text('Transaction ID: TXN-${orderId}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 11, fontFamily: 'monospace')),
-                        const SizedBox(height: 4),
-                        Text('Paid Amount: RM ${price.toStringAsFixed(2)}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14, color: Color(0xFF059669))),
-                        const SizedBox(height: 8),
-                        Text('Payer/Buyer: ${buyer}', style: const TextStyle(fontSize: 10, color: Color(0xFF475569))),
-                        Text('Recipient/Seller: ${seller}', style: const TextStyle(fontSize: 10, color: Color(0xFF475569))),
-                        Text('Settlement Window: 2–3 Days Post-Delivery Completed', style: const TextStyle(fontSize: 9, color: Colors.grey)),
-                        const Divider(height: 20),
-                        Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                          children: [
-                            const Text('Audit Tracking Hash:', style: TextStyle(fontSize: 8, color: Colors.grey)),
-                            Text('0x${orderId.hashCode.toRadixString(16).toUpperCase()}8F22A1', style: const TextStyle(fontSize: 8, fontFamily: 'monospace', fontWeight: FontWeight.bold)),
-                          ],
-                        ),
-                      ],
-                    ),
-                  ),
-
-                  const SizedBox(height: 16),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: OutlinedButton.icon(
-                          onPressed: () {
-                            Navigator.pop(previewContext);
-                            showCenterNotice(context, 
-                              SnackBar(content: Text('⬇️ Downloading ${pdfName} to local downloads...')),
-                            );
-                          },
-                          icon: const Icon(LucideIcons.download, size: 14),
-                          label: const Text('Download PDF', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: ElevatedButton(
-                          style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF0F172A), foregroundColor: Colors.white),
-                          onPressed: () => Navigator.pop(previewContext),
-                          child: const Text('Close', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
-                        ),
-                      )
-                    ],
-                  ),
-                ],
-              ),
-            ),
-          ),
         );
       },
     );
@@ -8007,6 +8662,144 @@ class _FeedbackDirectoryScreenState extends State<FeedbackDirectoryScreen> {
             ],
           )
         ],
+      ),
+    );
+  }
+}
+
+/// Shown while the buyer pays on the Stripe page: checks the payment every few
+/// seconds and closes with `true` once it is confirmed, or `false` if the
+/// buyer chooses to pay later.
+class _PaymentWaitDialog extends StatefulWidget {
+  const _PaymentWaitDialog({
+    required this.amount,
+    required this.orderNo,
+    required this.checkPaid,
+    required this.onReopen,
+    this.title = 'Complete your payment',
+    this.message,
+    this.waitingText = 'Waiting for payment...',
+    this.notYetText = 'Not paid yet - still waiting...',
+    this.checkLabel = "I've paid - check now",
+    this.laterLabel = 'Pay later',
+    this.reopenLabel = 'Open payment page again',
+  });
+
+  final double amount;
+  final String orderNo;
+  final Future<bool> Function() checkPaid;
+  final Future<bool> Function() onReopen;
+  // Wording, so the same dialog can wait for other Stripe pages too.
+  final String title;
+  final String? message;
+  final String waitingText;
+  final String notYetText;
+  final String checkLabel;
+  final String laterLabel;
+  final String reopenLabel;
+
+  @override
+  State<_PaymentWaitDialog> createState() => _PaymentWaitDialogState();
+}
+
+class _PaymentWaitDialogState extends State<_PaymentWaitDialog> {
+  Timer? _timer;
+  bool _checking = false;
+  bool _notYet = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _timer = Timer.periodic(const Duration(seconds: 4), (_) => _check());
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _check({bool manual = false}) async {
+    if (_checking) return;
+    setState(() => _checking = true);
+    bool paid = false;
+    try {
+      paid = await widget.checkPaid();
+    } catch (_) {
+      // Network hiccup: try again on the next tick.
+    }
+    if (!mounted) return;
+    if (paid) {
+      Navigator.pop(context, true);
+      return;
+    }
+    setState(() {
+      _checking = false;
+      if (manual) _notYet = true;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Dialog(
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+      child: Container(
+        constraints: const BoxConstraints(maxWidth: 360),
+        padding: const EdgeInsets.all(20),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            const Icon(LucideIcons.creditCard, size: 36, color: Color(0xFF635BFF)),
+            const SizedBox(height: 10),
+            Text(
+              widget.title,
+              textAlign: TextAlign.center,
+              style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16, color: Color(0xFF0F172A)),
+            ),
+            const SizedBox(height: 6),
+            Text(
+              widget.message ??
+                  'Pay RM ${widget.amount.toStringAsFixed(2)} for order #${widget.orderNo} on the Stripe page that just opened. '
+                      'This screen updates automatically once the payment goes through.',
+              textAlign: TextAlign.center,
+              style: const TextStyle(fontSize: 12, color: Color(0xFF475569), height: 1.4),
+            ),
+            const SizedBox(height: 14),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2, color: Color(0xFF635BFF))),
+                const SizedBox(width: 8),
+                Text(
+                  _notYet ? widget.notYetText : widget.waitingText,
+                  style: const TextStyle(fontSize: 11, color: Color(0xFF64748B)),
+                ),
+              ],
+            ),
+            const SizedBox(height: 16),
+            ElevatedButton(
+              style: ElevatedButton.styleFrom(
+                backgroundColor: const Color(0xFF059669),
+                foregroundColor: Colors.white,
+                padding: const EdgeInsets.symmetric(vertical: 12),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                elevation: 0,
+              ),
+              onPressed: _checking ? null : () => _check(manual: true),
+              child: Text(widget.checkLabel, style: const TextStyle(fontWeight: FontWeight.bold)),
+            ),
+            const SizedBox(height: 6),
+            TextButton(
+              onPressed: () => widget.onReopen(),
+              child: Text(widget.reopenLabel, style: const TextStyle(fontSize: 12)),
+            ),
+            TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: Text(widget.laterLabel, style: const TextStyle(fontSize: 12, color: Colors.grey)),
+            ),
+          ],
+        ),
       ),
     );
   }

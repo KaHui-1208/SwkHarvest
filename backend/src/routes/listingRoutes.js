@@ -1,6 +1,7 @@
 const express = require('express');
 
 const Listing = require('../models/Listing');
+const { isVehicle } = require('../utils/deliveryFare');
 
 const router = express.Router();
 
@@ -26,6 +27,7 @@ const publicListing = (listing) => ({
   pickupAddress: listing.pickupAddress || '',
   pickupLat: listing.pickupLat,
   pickupLng: listing.pickupLng,
+  deliveryVehicle: listing.deliveryVehicle || '',
   createdAt: listing.createdAt,
 });
 
@@ -48,6 +50,10 @@ const readPickup = (body) => {
 
 const PICKUP_REQUIRED_MESSAGE =
   'Self-pickup needs a pickup address: type it in or select the location on the map';
+// Delivery is priced by road distance from the farm, so it needs a map pin.
+const VEHICLE_REQUIRED_MESSAGE = 'Delivery needs your delivery vehicle: choose the vehicle you deliver with';
+const FARM_PIN_REQUIRED_MESSAGE =
+  'Delivery needs your farm location: tap "Select on Map" so the delivery fee can be worked out';
 
 // GET /api/listings
 // Returns every published listing across all farmers, newest first, for the
@@ -109,6 +115,13 @@ router.post('/', async (req, res) => {
     if (pickup && !pickupPoint.pickupAddress && pickupPoint.pickupLat === null) {
       return res.status(400).json({ success: false, message: PICKUP_REQUIRED_MESSAGE });
     }
+    if (delivery && pickupPoint.pickupLat === null) {
+      return res.status(400).json({ success: false, message: FARM_PIN_REQUIRED_MESSAGE });
+    }
+    const deliveryVehicle = req.body.deliveryVehicle ? String(req.body.deliveryVehicle) : '';
+    if (delivery && !isVehicle(deliveryVehicle)) {
+      return res.status(400).json({ success: false, message: VEHICLE_REQUIRED_MESSAGE });
+    }
 
     const listing = await Listing.create({
       name: String(name).trim(),
@@ -124,7 +137,8 @@ router.post('/', async (req, res) => {
       durationUnit: durationUnit === 'Days' ? 'Days' : 'Hours',
       offersSelfPickup: pickup,
       offersDelivery: delivery,
-      ...(pickup ? pickupPoint : {}),
+      ...(pickup || delivery ? pickupPoint : {}),
+      deliveryVehicle: delivery ? deliveryVehicle : '',
       farmerName: farmerName ? String(farmerName).trim() : 'Farmer',
       farmerEmail: String(farmerEmail).toLowerCase().trim(),
     });
@@ -227,6 +241,13 @@ router.put('/:id', async (req, res) => {
     }
     if (listing.offersSelfPickup && !listing.pickupAddress && listing.pickupLat == null) {
       return res.status(400).json({ success: false, message: PICKUP_REQUIRED_MESSAGE });
+    }
+    if (listing.offersDelivery && listing.pickupLat == null) {
+      return res.status(400).json({ success: false, message: FARM_PIN_REQUIRED_MESSAGE });
+    }
+    if (req.body.deliveryVehicle !== undefined) listing.deliveryVehicle = String(req.body.deliveryVehicle || '');
+    if (listing.offersDelivery && !isVehicle(listing.deliveryVehicle)) {
+      return res.status(400).json({ success: false, message: VEHICLE_REQUIRED_MESSAGE });
     }
 
     await listing.save();
