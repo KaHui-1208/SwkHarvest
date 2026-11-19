@@ -2,8 +2,52 @@ const express = require('express');
 
 const Listing = require('../models/Listing');
 const { isVehicle } = require('../utils/deliveryFare');
+const { durationMs, expiryOf, isListingExpired } = require('../utils/listingExpiry');
 
 const router = express.Router();
+
+const LISTING_TYPES = ['standard', 'free', 'donation', 'discount'];
+const SURPLUS_TYPES = ['free', 'donation', 'discount'];
+
+// The listing's type; old listings only have the isFree flag.
+const typeOf = (listing) =>
+  LISTING_TYPES.includes(listing.listingType) && listing.listingType !== 'standard'
+    ? listing.listingType
+    : listing.isFree
+      ? 'free'
+      : 'standard';
+
+const isExpired = isListingExpired;
+
+// Reads and checks the listing type + price from a request body.
+// Returns { error } or { listingType, price, originalPrice, isFree, isLimitedTime }.
+const readPricing = (body) => {
+  let listingType = LISTING_TYPES.includes(body.listingType)
+    ? body.listingType
+    : body.isFree
+      ? 'free'
+      : 'standard';
+  const price = Number(body.price) || 0;
+  const originalPrice = Number(body.originalPrice) || 0;
+
+  if (listingType === 'free' || listingType === 'donation') {
+    return { listingType, price: 0, originalPrice: null, isFree: true, isLimitedTime: true };
+  }
+  if (listingType === 'discount') {
+    if (price <= 0) return { error: 'Enter the lower (surplus) price per kg' };
+    if (originalPrice <= price) {
+      return { error: 'The usual price must be higher than the lower price' };
+    }
+    return { listingType, price, originalPrice, isFree: false, isLimitedTime: true };
+  }
+  return {
+    listingType,
+    price,
+    originalPrice: null,
+    isFree: false,
+    isLimitedTime: Boolean(body.isLimitedTime),
+  };
+};
 
 // Shape a Mongo listing document the way the app's UI expects.
 const publicListing = (listing) => ({
@@ -19,7 +63,12 @@ const publicListing = (listing) => ({
   tags: listing.tags,
   imageUrl: listing.imageUrl,
   isFree: listing.isFree,
+  listingType: typeOf(listing),
+  isSurplus: SURPLUS_TYPES.includes(typeOf(listing)),
+  originalPrice: listing.originalPrice,
   isLimitedTime: listing.isLimitedTime,
+  expiresAt: expiryOf(listing),
+  isExpired: isExpired(listing),
   durationValue: listing.durationValue,
   durationUnit: listing.durationUnit,
   offersSelfPickup: listing.offersSelfPickup !== false,
@@ -62,9 +111,11 @@ router.get('/', async (req, res) => {
   try {
     const listings = await Listing.find({}).sort({ createdAt: -1 });
 
+    // Limited-time listings disappear from the Marketplace once they end
+    // (the farmer still sees them under My Listings and can repost them).
     return res.json({
       success: true,
-      listings: listings.map(publicListing),
+      listings: listings.filter((l) => !isExpired(l)).map(publicListing),
     });
   } catch (error) {
     console.error('Fetch marketplace listings failed:', error.message);
@@ -122,19 +173,28 @@ router.post('/', async (req, res) => {
     if (delivery && !isVehicle(deliveryVehicle)) {
       return res.status(400).json({ success: false, message: VEHICLE_REQUIRED_MESSAGE });
     }
+    const pricing = readPricing(req.body);
+    if (pricing.error) {
+      return res.status(400).json({ success: false, message: pricing.error });
+    }
 
     const listing = await Listing.create({
       name: String(name).trim(),
-      price: isFree ? 0 : Number(price) || 0,
+      price: pricing.price,
+      listingType: pricing.listingType,
+      originalPrice: pricing.originalPrice,
       stock: Number(stock) || 0,
       category: category ? String(category).trim() : '',
       location: location ? String(location).trim() : '',
       tags: Array.isArray(tags) ? tags.map(String) : [],
       imageUrl: imageUrl ? String(imageUrl) : '',
-      isFree: Boolean(isFree),
-      isLimitedTime: Boolean(isLimitedTime),
-      durationValue: isLimitedTime ? Number(durationValue) || 24 : null,
+      isFree: pricing.isFree,
+      isLimitedTime: pricing.isLimitedTime,
+      durationValue: pricing.isLimitedTime ? Number(durationValue) || 24 : null,
       durationUnit: durationUnit === 'Days' ? 'Days' : 'Hours',
+      expiresAt: pricing.isLimitedTime
+        ? new Date(Date.now() + durationMs(durationValue, durationUnit))
+        : null,
       offersSelfPickup: pickup,
       offersDelivery: delivery,
       ...(pickup || delivery ? pickupPoint : {}),
@@ -216,17 +276,41 @@ router.put('/:id', async (req, res) => {
         .json({ success: false, message: 'You can only edit your own listings' });
     }
 
+    const pricing = readPricing(req.body);
+    if (pricing.error) {
+      return res.status(400).json({ success: false, message: pricing.error });
+    }
+
+    // Keep the end time unless the time limit was changed, just turned on,
+    // or the listing had already ended (editing it reposts it).
+    const newDurationValue = pricing.isLimitedTime ? Number(durationValue) || 24 : null;
+    const newDurationUnit = durationUnit === 'Days' ? 'Days' : 'Hours';
+    const renewTimer =
+      pricing.isLimitedTime &&
+      (!listing.isLimitedTime ||
+        !listing.expiresAt ||
+        isExpired(listing) ||
+        listing.durationValue !== newDurationValue ||
+        listing.durationUnit !== newDurationUnit);
+
     listing.name = String(name).trim();
-    listing.price = isFree ? 0 : Number(price) || 0;
+    listing.price = pricing.price;
+    listing.listingType = pricing.listingType;
+    listing.originalPrice = pricing.originalPrice;
     listing.stock = Number(stock) || 0;
     if (category !== undefined) listing.category = String(category).trim();
     if (location !== undefined) listing.location = String(location).trim();
     if (Array.isArray(tags)) listing.tags = tags.map(String);
     if (imageUrl !== undefined) listing.imageUrl = String(imageUrl);
-    listing.isFree = Boolean(isFree);
-    listing.isLimitedTime = Boolean(isLimitedTime);
-    listing.durationValue = isLimitedTime ? Number(durationValue) || 24 : null;
-    listing.durationUnit = durationUnit === 'Days' ? 'Days' : 'Hours';
+    listing.isFree = pricing.isFree;
+    listing.isLimitedTime = pricing.isLimitedTime;
+    listing.durationValue = newDurationValue;
+    listing.durationUnit = newDurationUnit;
+    if (!pricing.isLimitedTime) {
+      listing.expiresAt = null;
+    } else if (renewTimer) {
+      listing.expiresAt = new Date(Date.now() + durationMs(newDurationValue, newDurationUnit));
+    }
     if (offersSelfPickup !== undefined) listing.offersSelfPickup = Boolean(offersSelfPickup);
     if (offersDelivery !== undefined) listing.offersDelivery = Boolean(offersDelivery);
     if (!listing.offersSelfPickup && !listing.offersDelivery) {

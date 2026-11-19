@@ -191,6 +191,10 @@ const orderSchema = new mongoose.Schema(
     buyerRating: { type: Number, min: 1, max: 5, default: null },
     buyerFeedback: { type: String, trim: true, default: '' },
     buyerReviewedAt: { type: Date, default: null },
+    // Phone numbers saved when the order is placed, so the seller can call
+    // the buyer on arrival and the buyer can call the seller at pickup.
+    buyerPhone: { type: String, trim: true, default: '' },
+    sellerPhone: { type: String, trim: true, default: '' },
     sellerEmail: {
       type: String,
       required: true,

@@ -5,6 +5,7 @@ const Order = require('../models/Order');
 const { getStripe } = require('../config/stripe');
 const { publicOrder, sellerShareOf, isCompleted } = require('./orderRoutes');
 const { resultPage } = require('../utils/resultPage');
+const { notify, rm } = require('../utils/notify');
 
 const router = express.Router();
 
@@ -76,6 +77,21 @@ const markPaidFromSession = async (session) => {
     { new: true }
   );
   if (updated) {
+    // Only the call that actually marked it paid gets here, so these are sent once.
+    const ref = `${updated.item} (${updated.orderNumber})`;
+    await notify(updated.sellerEmail, {
+      type: 'success',
+      target: 'orders',
+      title: 'Payment Received',
+      message: `${updated.buyerName || 'The buyer'} paid ${rm(updated.amountPaid)} for ${ref}. You can start preparing the order. The money is held until the buyer confirms receiving it.`,
+    });
+    await notify(updated.buyerEmail, {
+      type: 'success',
+      target: 'orders',
+      title: 'Payment Successful',
+      message: `Your payment of ${rm(updated.amountPaid)} for ${ref} was received. It is held safely until you confirm receiving the order.`,
+    });
+
     // The seller's share is held until the goods arrive; an order that was
     // already completed when it got paid is released straight away.
     const completed = isCompleted(updated);

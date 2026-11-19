@@ -5,6 +5,8 @@ const Message = require('../models/Message');
 const User = require('../models/User');
 const Request = require('../models/Request');
 const { createOrderFromDeal, publicOrder } = require('./orderRoutes');
+const { notify, rm } = require('../utils/notify');
+const Notification = require('../models/Notification');
 
 const router = express.Router();
 
@@ -228,6 +230,11 @@ router.get('/:id/messages', async (req, res) => {
       conversation.unread.set(mapKey(email), 0);
       await conversation.save();
     }
+    // Reading the chat also clears its "new message" notification.
+    await Notification.updateMany(
+      { userEmail: email, groupKey: `chat:${conversation._id}`, isRead: false },
+      { $set: { isRead: true } }
+    );
 
     const messages = await Message.find({ conversation: conversation._id }).sort({ createdAt: 1 });
 
@@ -308,6 +315,27 @@ router.post('/:id/messages', async (req, res) => {
 
     await bumpConversation(conversation, email, preview, message.createdAt);
 
+    // Tell the other person. Chat messages share one notification per chat
+    // (updated with the latest message) so a conversation doesn't flood the list.
+    const other = conversation.participants.find((p) => p !== email);
+    const senderName = withPlainMaps(conversation).names.get(email) || email;
+    if (isDeal) {
+      await notify(other, {
+        type: 'order',
+        target: 'chat',
+        title: 'New Deal Proposal',
+        message: `${senderName} proposed a deal: ${deal.quantity} ${deal.unit} ${deal.item} for ${rm(deal.totalPrice)}. Open Messages to accept or reject it.`,
+      });
+    } else {
+      await notify(other, {
+        type: 'info',
+        target: 'chat',
+        groupKey: `chat:${conversation._id}`,
+        title: `New message from ${senderName}`,
+        message: isLocation ? 'Shared a location' : preview.length > 140 ? `${preview.slice(0, 137)}...` : preview,
+      });
+    }
+
     return res.status(201).json({ success: true, message: publicMessage(message) });
   } catch (error) {
     console.error('Send message failed:', error.message);
@@ -375,6 +403,19 @@ router.post('/:id/messages/:messageId/respond', async (req, res) => {
       status === 'accepted' ? '✅ Deal accepted' : '❌ Deal rejected',
       respondedAt
     );
+
+    // Tell the person who proposed the deal.
+    const responderName = withPlainMaps(conversation).names.get(email) || email;
+    const dealText = `${updated.deal.quantity} ${updated.deal.unit} ${updated.deal.item}`;
+    await notify(updated.senderEmail, {
+      type: status === 'accepted' ? 'success' : 'alert',
+      target: status === 'accepted' ? 'orders' : 'chat',
+      title: status === 'accepted' ? 'Deal Accepted' : 'Deal Rejected',
+      message:
+        status === 'accepted'
+          ? `${responderName} accepted your deal for ${dealText}. Order ${order ? order.orderNumber : ''} is in My Contract, waiting for their payment.`
+          : `${responderName} rejected your deal for ${dealText}.`,
+    });
 
     return res.json({
       success: true,

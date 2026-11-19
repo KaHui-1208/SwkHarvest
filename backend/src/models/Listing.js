@@ -40,6 +40,26 @@ const listingSchema = new mongoose.Schema(
       type: Boolean,
       default: false,
     },
+    // standard   - normal priced produce
+    // free       - surplus given away for free (price 0)
+    // donation   - surplus donated to charities / food banks / communities (price 0)
+    // discount   - surplus sold at a lower price than usual (originalPrice > price)
+    // Free, donation and discount are "surplus" types and are always limited time.
+    listingType: {
+      type: String,
+      enum: ['standard', 'free', 'donation', 'discount'],
+      default: 'standard',
+    },
+    // Usual price per kg, shown crossed out next to a discount listing's price.
+    originalPrice: {
+      type: Number,
+      default: null,
+    },
+    // When a limited-time listing stops showing in the Marketplace.
+    expiresAt: {
+      type: Date,
+      default: null,
+    },
     isLimitedTime: {
       type: Boolean,
       default: false,

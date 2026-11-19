@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 import 'registration_screen.dart';
-// import 'buyer_screen.dart';
 import 'services/api_service.dart';
 import 'farmer_screen.dart';
 import 'widgets/center_notice.dart';

@@ -1,11 +1,11 @@
-import 'dart:convert';
+﻿import 'dart:convert';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:http/http.dart' as http;
 
 class ApiService {
   // Wi-Fi IP of the PC running the backend (check with ipconfig).
   // Used by the APK on tablets, phones and the Android emulator.
-  static const String _pcIp = '192.168.1.2';
+  static const String _pcIp = '192.168.1.200';
 
   // Optional override: flutter run --dart-define=API_BASE_URL=http://<host>:5000/api
   static const String _apiBaseUrl = String.fromEnvironment('API_BASE_URL');
@@ -474,6 +474,96 @@ class ApiService {
     return (body['user'] as Map?)?.cast<String, dynamic>() ?? {};
   }
 
+  /// The logged-in user's own account: name, phone, division, masked ID,
+  /// member since, rating and saved addresses.
+  static Future<Map<String, dynamic>> getMyAccount(String email) async {
+    final body = await _chatRequest(
+      () => http.get(Uri.parse('$baseUrl/users/me?email=${Uri.encodeQueryComponent(email)}')),
+      'Failed to load your account',
+    );
+    return (body['user'] as Map?)?.cast<String, dynamic>() ?? {};
+  }
+
+  /// Registers this device's Firebase token so the user gets phone pushes.
+  static Future<void> savePushToken(String email, String token) async {
+    await _chatRequest(
+      () => http.post(
+        Uri.parse('$baseUrl/users/push-token'),
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode({'email': email, 'token': token}),
+      ),
+      'Failed to turn on notifications',
+    );
+  }
+
+  /// Stops pushes to this device (on sign-out).
+  static Future<void> removePushToken(String email, String token) async {
+    await _chatRequest(
+      () => http.delete(
+        Uri.parse('$baseUrl/users/push-token'),
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode({'email': email, 'token': token}),
+      ),
+      'Failed to turn off notifications',
+    );
+  }
+
+  /// Changes the user's name and/or home division. Returns the account.
+  static Future<Map<String, dynamic>> updateMyAccount(
+    String email, {
+    String? name,
+    String? phoneNumber,
+    String? division,
+  }) async {
+    final body = await _chatRequest(
+      () => http.put(
+        Uri.parse('$baseUrl/users/me'),
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode({
+          'email': email,
+          if (name != null) 'name': name,
+          if (phoneNumber != null) 'phoneNumber': phoneNumber,
+          if (division != null) 'division': division,
+        }),
+      ),
+      'Failed to update your profile',
+    );
+    return (body['user'] as Map?)?.cast<String, dynamic>() ?? {};
+  }
+
+  /// Replaces the user's saved delivery addresses. Returns the saved list.
+  static Future<List<Map<String, dynamic>>> saveAddresses(
+    String email,
+    List<Map<String, dynamic>> addresses,
+  ) async {
+    final body = await _chatRequest(
+      () => http.put(
+        Uri.parse('$baseUrl/users/addresses'),
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode({'email': email, 'addresses': addresses}),
+      ),
+      'Failed to save your addresses',
+    );
+    final list = body['addresses'];
+    return list is List ? list.whereType<Map<String, dynamic>>().toList() : [];
+  }
+
+  /// Reviews [email] received from trade partners and the ones they gave,
+  /// newest first. Returns { summary: {average, count, stars}, received, given }.
+  static Future<Map<String, dynamic>> getReviews(String email) async {
+    final body = await _chatRequest(
+      () => http.get(Uri.parse('$baseUrl/users/reviews?email=${Uri.encodeQueryComponent(email)}')),
+      'Failed to load reviews',
+    );
+    List<Map<String, dynamic>> list(dynamic v) =>
+        v is List ? v.whereType<Map<String, dynamic>>().toList() : [];
+    return {
+      'summary': (body['summary'] as Map?)?.cast<String, dynamic>() ?? {},
+      'received': list(body['received']),
+      'given': list(body['given']),
+    };
+  }
+
   /// Sets the user's profile photo (a `data:image/...` URL, or '' to remove).
   static Future<void> updateProfilePhoto(String email, String photo) async {
     await _chatRequest(
@@ -718,6 +808,7 @@ class ApiService {
     double? deliveryLng,
     List<String> services = const [],
     String paymentOption = 'online', // 'online' (Stripe) or 'cash' (on delivery / pickup)
+    String? contactPhone, // the number the seller calls on arrival / pickup
   }) async {
     final body = await _chatRequest(
       () => http.post(
@@ -734,11 +825,45 @@ class ApiService {
           'deliveryLng': deliveryLng,
           'services': services,
           'paymentOption': paymentOption,
+          if (contactPhone != null && contactPhone.isNotEmpty) 'contactPhone': contactPhone,
         }),
       ),
       'Failed to place order',
     );
     return (body['order'] as Map?)?.cast<String, dynamic>() ?? {};
+  }
+
+  /// The user's latest notifications (newest first): id, title, message,
+  /// type ('order' | 'success' | 'alert' | 'info'), target ('orders' |
+  /// 'chat' | ''), isRead, createdAt.
+  static Future<List<Map<String, dynamic>>> getNotifications(String email) async {
+    final body = await _chatRequest(
+      () => http.get(Uri.parse('$baseUrl/notifications?email=${Uri.encodeQueryComponent(email)}')),
+      'Failed to load notifications',
+    );
+    return ((body['notifications'] as List?) ?? []).map((n) => (n as Map).cast<String, dynamic>()).toList();
+  }
+
+  static Future<void> markNotificationRead(String id, String email) async {
+    await _chatRequest(
+      () => http.patch(
+        Uri.parse('$baseUrl/notifications/$id/read'),
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode({'email': email}),
+      ),
+      'Failed to update notification',
+    );
+  }
+
+  static Future<void> markAllNotificationsRead(String email) async {
+    await _chatRequest(
+      () => http.patch(
+        Uri.parse('$baseUrl/notifications/read-all'),
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode({'email': email}),
+      ),
+      'Failed to update notifications',
+    );
   }
 
   /// Vehicle sizes, additional services and the mileage rule used to price

@@ -199,11 +199,43 @@ Replaces the flat RM 20 fee. Delivery fee =
 - iOS camera permission text now also mentions crop listing photos.
 
 
+15. REAL NOTIFICATIONS (bell icon)
+----------------------------------
+- Same design as before; the sample notifications are gone. Notifications
+  now come from the server, are saved, and reach the OTHER person.
+- Bell refreshes every 15 s, when opened, and when coming back to the app.
+  Tapping one marks it read and opens Orders or Messages. "Mark all read"
+  is saved too.
+- Who gets what:
+    Seller: New Order / New Cash Order, Payment Received, Payment Released
+            (buyer confirmed), Confirm Cash Collected (cash orders),
+            Deal Accepted / Deal Rejected, New Review, new chat messages
+    Buyer:  Payment Successful, Order Packed, Order On the Way,
+            Order Arrived - Please Confirm, Ready for Pickup,
+            Order Completed (cash confirmed), New Deal Proposal,
+            New Review, new chat messages
+- Chat messages: ONE notification per chat (shows the latest message);
+  opening the chat marks it read.
+- Removed the "you did X" pop-ups in the list (order placed, listing
+  added/updated, request posted) - those are already shown as centre
+  notices.
+- Backend: models/Notification.js, utils/notify.js,
+  routes/notificationRoutes.js
+  Routes: GET   /api/notifications?email=
+          PATCH /api/notifications/:id/read
+          PATCH /api/notifications/read-all
+- Still no phone (push) notifications when the app is closed.
+
+
 TESTED (17 Nov)
 ---------------
 - Delivery fee quotes against the live backend (road distance works).
 - Online delivery order: buyer can't mark Arrived; seller can't confirm
   Received; payment stays held after Arrived, released after Received.
+- Notifications: cash order -> seller "New Cash Order"; each step reaches
+  the other side; review -> "New 5★ Review"; 2 chat messages -> 1 grouped
+  notification, read when the chat is opened; deal proposed / accepted;
+  a user can't mark someone else's notification read; read-all works.
 - Cash delivery + cash pickup orders: Stripe refused, steps out of order
   blocked, PAID only after both confirm.
 - Seller vehicle + fee split: delivery listing without a vehicle refused;
@@ -233,16 +265,8 @@ NOT WORKING YET (checked in the code, 17 Nov)
 These parts still show sample data or are only partly done.
 
 1. NOTIFICATIONS (bell icon)
-   - Starts with 8 built-in sample notifications ("Kuching Food Terminal
-     has expressed interest...", "Market demand is high"...) for everyone.
-   - The 4 real ones (order placed, request posted, listing added, listing
-     updated) only appear on YOUR phone and are lost when the app restarts.
-     Nothing is saved on the server.
-   - The other side is never notified: seller gets nothing for a new order,
-     a payment, the buyer confirming "Received", or a new chat message;
-     buyer gets nothing when the seller marks "Arrived". Only the Orders
-     tab refreshing shows changes.
-   - No phone notifications when the app is closed.
+   - DONE 17 Nov (see section 15). Only missing: phone (push)
+     notifications when the app is closed.
 
 2. FEEDBACK & RATINGS (both sides)
    - Ratings ARE saved after an order, but nowhere shows them.
@@ -274,7 +298,7 @@ These parts still show sample data or are only partly done.
      (the payment just stays held).
    - 6 old orders stuck at "Arrived" (see STILL TO DECIDE).
 
-6. UNUSED OLD SCREENS
+6. UNUSED OLD SCREENS  -> DELETED 19 Nov 2026
    - lib/buyer_screen.dart (5,833 lines) and lib/marketplace.dart
      (1,738 lines) are old mock screens the app never opens (everyone goes
      to the farmer screen after login). buyer_screen.dart still has a
@@ -286,7 +310,7 @@ proposals, orders with delivery fee, Stripe + cash payments, delivery /
 pickup steps with photo proof, My Earnings, profile photo, viewing another
 user's profile from chat.
 
-Suggested next: real notifications, and a real Feedback directory.
+Suggested next: a real Feedback directory.
 
 
 SETUP REMINDERS
@@ -297,7 +321,8 @@ SETUP REMINDERS
   Stripe key are inside).
 - After backend changes, restart the backend (npm start / npm run dev).
   (npm run dev uses nodemon, which restarts by itself on file changes.)
-- Run the app on the tablet with .un_tablet.ps1 (tablet on USB).
+- Run the app on the tablet with .
+un_tablet.ps1 (tablet on USB).
 - New npm package: stripe (already installed in backend/).
 
 
@@ -312,7 +337,9 @@ Commit these when you're happy:
 Added 17 Nov:
   backend/src/utils/deliveryFare.js (new), backend/src/models/Listing.js,
   backend/src/routes/listingRoutes.js, ios/Runner/Info.plist,
-  run_tablet.ps1 (new), WORK_LOG_2026-11-09.txt
+  run_tablet.ps1 (new), WORK_LOG_2026-11-09.txt,
+  backend/src/models/Notification.js (new), backend/src/utils/notify.js (new),
+  backend/src/routes/notificationRoutes.js (new), backend/src/routes/chatRoutes.js
 
 
 KNOWN LIMITATIONS / IDEAS FOR NEXT TIME
@@ -326,3 +353,41 @@ KNOWN LIMITATIONS / IDEAS FOR NEXT TIME
   saved.
 - A test payment of RM 220.00 stays in the Stripe test Dashboard (Stripe can't
   delete payments). All demo accounts/orders were deleted.
+
+
+Scope:
+1. Farmer Scope
+●Register and login to the system.
+●Verify identity using identity card (MyKad).
+●Add and manage products which includes name, image, quantity and category.
+●Add tags to their product.
+●View and respond request from sourcing partners.
+●Chat with sourcing partners.
+●Post extra product free, donation or lower price option under limited time category.
+●Give feedback and rating for sourcing partners.
+
+2. Sourcing Partner Scope
+●Register and login to the system.
+●Verify identity using identity card (MyKad).
+●Search products using location, category and tags.
+●Chat with farmers.
+●Post request for products needed.
+●Post extra product under the limited time category, offering options free, donation or lower price.
+●Give feedback and rating for farmer.
+
+3. System Scope
+●Support two type of users: farmer and sourcing partners.
+●Allow search based on location, category and tags.
+●Include identity card (MyKad) verification for user trust.
+●Allow feedback and rating system.
+●Post extra product under the limited time category, offering options free, donation or lower price.
+Send notification for message and updates.
+
+Objectives:
+1.To develop a role-based digital platform that connects farmers in Sarawak with sourcing partners for direct market access.
+2.To implement a location-based filtering system that enables sourcing partners to search for agricultural products by geographical area.
+3.To develop a buyer request feature that allows buyers to post sourcing requests for viewing and response by registered farmers.
+4.To design and implement a user verification system using MyKad or business registration details for user validation.
+5.To implement a rating and feedback system that enables farmers and sourcing partners to submit reviews and ratings after transactions.
+6.To develop a categorized listing system for standard, free, and low-cost produce to support surplus food redistribution and reduce food waste.
+To develop an in-app messaging system that enables communication between farmers and sourcing partners.

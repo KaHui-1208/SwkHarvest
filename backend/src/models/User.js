@@ -1,5 +1,20 @@
 const mongoose = require('mongoose');
 
+// A saved delivery address (like an e-commerce address book). One of the
+// user's addresses is the default and is picked first at checkout.
+const addressSchema = new mongoose.Schema({
+  label: { type: String, enum: ['Home', 'Work', 'Farm', 'Other'], default: 'Home' },
+  recipientName: { type: String, trim: true, required: true },
+  phone: { type: String, trim: true, default: '' },
+  address: { type: String, trim: true, required: true },
+  // Sarawak division, e.g. "Kuching Division".
+  division: { type: String, trim: true, default: '' },
+  // Map pin, needed to work out the delivery fee.
+  lat: { type: Number, required: true },
+  lng: { type: Number, required: true },
+  isDefault: { type: Boolean, default: false },
+});
+
 const userSchema = new mongoose.Schema(
   {
     name: {
@@ -95,6 +110,17 @@ const userSchema = new mongoose.Schema(
     ratingCount: {
       type: Number,
       default: 0,
+    },
+    addresses: {
+      type: [addressSchema],
+      default: [],
+    },
+    // Firebase Cloud Messaging tokens, one per phone / tablet the user is
+    // logged in on. Used to send push notifications.
+    pushTokens: {
+      type: [String],
+      default: [],
+      select: false,
     },
   },
   { timestamps: true }
