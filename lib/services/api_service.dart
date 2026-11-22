@@ -1,8 +1,36 @@
-﻿import 'dart:convert';
+import 'dart:convert';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:http/http.dart' as http;
 
+/// Adds the login token to every request to our backend, and notices when
+/// the server says the session has ended (401) so the app can log out.
+class _AuthClient extends http.BaseClient {
+  final http.Client _inner = http.Client();
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    final token = ApiService.authToken;
+    final ours = request.url.toString().startsWith(ApiService.baseUrl);
+    if (ours && token != null && token.isNotEmpty) {
+      request.headers['Authorization'] = 'Bearer $token';
+    }
+    final response = await _inner.send(request);
+    if (ours && token != null && response.statusCode == 401) {
+      ApiService.onSessionExpired?.call();
+    }
+    return response;
+  }
+}
+
 class ApiService {
+  /// Login token (JWT) sent as "Authorization: Bearer ..." on every request.
+  static String? authToken;
+
+  /// Called when a request with a token gets 401: the session has ended
+  /// (expired, or the password was reset on another device).
+  static void Function()? onSessionExpired;
+
+  static final http.Client _client = _AuthClient();
   // Wi-Fi IP of the PC running the backend (check with ipconfig).
   // Used by the APK on tablets, phones and the Android emulator.
   static const String _pcIp = '192.168.1.200';
@@ -17,7 +45,7 @@ class ApiService {
 
 
   static Future<Map<String, dynamic>> testConnection() async {
-    final response = await http.get(
+    final response = await _client.get(
       Uri.parse('$baseUrl/test'),
     );
 
@@ -39,13 +67,14 @@ class ApiService {
   ) async {
     final http.Response response;
     try {
-      response = await http
+      response = await _client
           .post(
             Uri.parse('$baseUrl/auth/register'),
             headers: {'Content-Type': 'application/json'},
             body: jsonEncode(payload),
           )
-          .timeout(const Duration(seconds: 20));
+          // The server re-reads the MyKAD / SSM images (OCR), which can be slow.
+          .timeout(const Duration(seconds: 90));
     } catch (e) {
       throw ApiException('Could not reach the server. Is the backend running?');
     }
@@ -78,7 +107,7 @@ class ApiService {
   ) async {
     final http.Response response;
     try {
-      response = await http
+      response = await _client
           .post(
             Uri.parse('$baseUrl/auth/login'),
             headers: {'Content-Type': 'application/json'},
@@ -105,6 +134,159 @@ class ApiService {
     );
   }
 
+  /// Checks the saved login token and returns the user (for "keep me logged
+  /// in"). Throws [ApiException] with [ApiException.isAuthError] when the
+  /// token is no longer valid.
+  static Future<Map<String, dynamic>> getMe() async {
+    final body = await _chatRequest(
+      () => _client.get(Uri.parse('$baseUrl/auth/me')),
+      'Could not check your login',
+    );
+    return (body['user'] as Map?)?.cast<String, dynamic>() ?? {};
+  }
+
+  /// Emails a 6-digit reset code. [identifier] = email or phone number.
+  /// Returns { message, sentTo? }.
+  static Future<Map<String, dynamic>> forgotPassword(String identifier) async {
+    return _chatRequest(
+      () => _client.post(
+        Uri.parse('$baseUrl/auth/forgot-password'),
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode({'identifier': identifier}),
+      ),
+      'Could not send the code',
+    );
+  }
+
+  /// Sets a new password with the emailed code. Returns { user, token }.
+  static Future<Map<String, dynamic>> resetPassword({
+    required String identifier,
+    required String code,
+    required String newPassword,
+  }) async {
+    return _chatRequest(
+      () => _client.post(
+        Uri.parse('$baseUrl/auth/reset-password'),
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode({'identifier': identifier, 'code': code, 'newPassword': newPassword}),
+      ),
+      'Could not reset the password',
+    );
+  }
+
+  /// Rescans MyKAD / SSM documents from Profile > Verification. Images are
+  /// data URLs. Returns { message, account }.
+  static Future<Map<String, dynamic>> resubmitVerification({
+    required String idNumber,
+    String? icFront,
+    String? icBack,
+    String? certificate,
+  }) async {
+    final http.Response response;
+    try {
+      response = await _client
+          .put(
+            Uri.parse('$baseUrl/users/me/verification'),
+            headers: {'Content-Type': 'application/json'},
+            body: jsonEncode({
+              'idNumber': idNumber,
+              if (icFront != null) 'identityCardFront': icFront,
+              if (icBack != null) 'identityCardBack': icBack,
+              if (certificate != null) 'businessCertificate': certificate,
+            }),
+          )
+          // The server reads the images (OCR), which can be slow.
+          .timeout(const Duration(seconds: 90));
+    } catch (_) {
+      throw ApiException('Could not reach the server. Is the backend running?');
+    }
+    Map<String, dynamic> body;
+    try {
+      body = jsonDecode(response.body) as Map<String, dynamic>;
+    } catch (_) {
+      body = {};
+    }
+    if (response.statusCode >= 200 && response.statusCode < 300) return body;
+    throw ApiException(
+      (body['message'] as String?) ?? 'Could not check your documents (${response.statusCode})',
+      statusCode: response.statusCode,
+    );
+  }
+
+  /// Admin: accounts with a verification status ('pending', 'rejected',
+  /// 'verified', 'unverified'). Returns { counts, users }.
+  static Future<Map<String, dynamic>> adminVerifications(String status) {
+    return _chatRequest(
+      () => _client.get(Uri.parse('$baseUrl/admin/verifications?status=$status')),
+      'Could not load the list',
+    );
+  }
+
+  /// Admin: one account with its card images (data URLs) and history.
+  static Future<Map<String, dynamic>> adminVerification(String id) async {
+    final body = await _chatRequest(
+      () => _client.get(Uri.parse('$baseUrl/admin/verifications/$id')),
+      'Could not load the account',
+    );
+    return (body['user'] as Map?)?.cast<String, dynamic>() ?? {};
+  }
+
+  /// Admin: approve or reject an account. A reason is needed to reject.
+  static Future<Map<String, dynamic>> adminDecide(String id, {required bool approve, String reason = ''}) {
+    return _chatRequest(
+      () => _client.post(
+        Uri.parse('$baseUrl/admin/verifications/$id/${approve ? 'approve' : 'reject'}'),
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode({'reason': reason}),
+      ),
+      'Could not save the decision',
+    );
+  }
+
+  /// Checks an IC / SSM number is possible and not used by another account.
+  /// Returns the number formatted by the server (e.g. 950212-13-5819).
+  static Future<String> checkId({required String type, required String idNumber}) async {
+    final body = await _chatRequest(
+      () => _client.post(
+        Uri.parse('$baseUrl/auth/check-id'),
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode({'type': type, 'idNumber': idNumber}),
+      ),
+      'Could not check the number',
+    );
+    return (body['idNumber'] ?? '').toString();
+  }
+
+  /// Checks the phone number belongs to an account before an SMS is sent.
+  /// Returns the number in +60 form, ready for Firebase.
+  static Future<String> checkResetPhone(String phone) async {
+    final body = await _chatRequest(
+      () => _client.post(
+        Uri.parse('$baseUrl/auth/phone-reset/check'),
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode({'phone': phone}),
+      ),
+      'Could not check the phone number',
+    );
+    return (body['phone'] ?? '').toString();
+  }
+
+  /// Sets a new password using a Firebase phone-verified ID token.
+  /// Returns { user, token }.
+  static Future<Map<String, dynamic>> resetPasswordWithPhone({
+    required String idToken,
+    required String newPassword,
+  }) async {
+    return _chatRequest(
+      () => _client.post(
+        Uri.parse('$baseUrl/auth/phone-reset'),
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode({'idToken': idToken, 'newPassword': newPassword}),
+      ),
+      'Could not reset the password',
+    );
+  }
+
   /// Runs OCR on the uploaded MyKAD image(s) and returns the detected IC number.
   ///
   /// [frontDataUrl] / [backDataUrl] are `data:image/...;base64,...` strings.
@@ -116,7 +298,7 @@ class ApiService {
   }) async {
     final http.Response response;
     try {
-      response = await http
+      response = await _client
           .post(
             Uri.parse('$baseUrl/auth/scan-ic'),
             headers: {'Content-Type': 'application/json'},
@@ -125,7 +307,7 @@ class ApiService {
               'back': ?backDataUrl,
             }),
           )
-          .timeout(const Duration(seconds: 60));
+          .timeout(const Duration(seconds: 90)); // OCR tries several passes
     } catch (e) {
       throw ApiException('Could not reach the server. Is the backend running?');
     }
@@ -162,7 +344,7 @@ class ApiService {
   }) async {
     final http.Response response;
     try {
-      response = await http
+      response = await _client
           .post(
             Uri.parse('$baseUrl/auth/verify-ssm'),
             headers: {'Content-Type': 'application/json'},
@@ -171,7 +353,7 @@ class ApiService {
               'expected': expected,
             }),
           )
-          .timeout(const Duration(seconds: 60));
+          .timeout(const Duration(seconds: 90)); // OCR tries several passes
     } catch (e) {
       throw ApiException('Could not reach the server. Is the backend running?');
     }
@@ -202,7 +384,7 @@ class ApiService {
   ) async {
     final http.Response response;
     try {
-      response = await http
+      response = await _client
           .post(
             Uri.parse('$baseUrl/listings'),
             headers: {'Content-Type': 'application/json'},
@@ -238,7 +420,7 @@ class ApiService {
   static Future<List<Map<String, dynamic>>> getAllListings() async {
     final http.Response response;
     try {
-      response = await http
+      response = await _client
           .get(Uri.parse('$baseUrl/listings'))
           .timeout(const Duration(seconds: 20));
     } catch (e) {
@@ -275,7 +457,7 @@ class ApiService {
   ) async {
     final http.Response response;
     try {
-      response = await http
+      response = await _client
           .get(
             Uri.parse(
               '$baseUrl/listings/mine?email=${Uri.encodeQueryComponent(farmerEmail)}',
@@ -317,7 +499,7 @@ class ApiService {
   ) async {
     final http.Response response;
     try {
-      response = await http
+      response = await _client
           .put(
             Uri.parse('$baseUrl/listings/$id'),
             headers: {'Content-Type': 'application/json'},
@@ -354,7 +536,7 @@ class ApiService {
   }) async {
     final http.Response response;
     try {
-      response = await http
+      response = await _client
           .delete(
             Uri.parse(
               '$baseUrl/listings/$id?email=${Uri.encodeQueryComponent(farmerEmail)}',
@@ -389,7 +571,7 @@ class ApiService {
   /// Fetches every sourcing request that hasn't passed its time limit yet.
   static Future<List<Map<String, dynamic>>> getRequests() async {
     final body = await _chatRequest(
-      () => http.get(Uri.parse('$baseUrl/requests')),
+      () => _client.get(Uri.parse('$baseUrl/requests')),
       'Failed to load requests',
     );
     final list = body['requests'];
@@ -399,7 +581,7 @@ class ApiService {
   /// Posts a new sourcing request; `durationDays` sets how long it stays live.
   static Future<Map<String, dynamic>> createRequest(Map<String, dynamic> payload) async {
     final body = await _chatRequest(
-      () => http.post(
+      () => _client.post(
         Uri.parse('$baseUrl/requests'),
         headers: {'Content-Type': 'application/json'},
         body: jsonEncode(payload),
@@ -412,7 +594,7 @@ class ApiService {
   /// Updates a sourcing request owned by `payload['buyerEmail']`.
   static Future<Map<String, dynamic>> updateRequest(String id, Map<String, dynamic> payload) async {
     final body = await _chatRequest(
-      () => http.put(
+      () => _client.put(
         Uri.parse('$baseUrl/requests/$id'),
         headers: {'Content-Type': 'application/json'},
         body: jsonEncode(payload),
@@ -425,7 +607,7 @@ class ApiService {
   /// Deletes a sourcing request owned by [email].
   static Future<void> deleteRequest(String id, {required String email}) async {
     await _chatRequest(
-      () => http.delete(
+      () => _client.delete(
         Uri.parse('$baseUrl/requests/$id?email=${Uri.encodeQueryComponent(email)}'),
       ),
       'Failed to delete request',
@@ -462,13 +644,14 @@ class ApiService {
 
     throw ApiException(
       (body['message'] as String?) ?? '$fallbackError (${response.statusCode})',
+      statusCode: response.statusCode,
     );
   }
 
   /// Public profile of another user (name, role, division, photo, â€¦).
   static Future<Map<String, dynamic>> getUserProfile(String email) async {
     final body = await _chatRequest(
-      () => http.get(Uri.parse('$baseUrl/users/profile?email=${Uri.encodeQueryComponent(email)}')),
+      () => _client.get(Uri.parse('$baseUrl/users/profile?email=${Uri.encodeQueryComponent(email)}')),
       'Failed to load profile',
     );
     return (body['user'] as Map?)?.cast<String, dynamic>() ?? {};
@@ -478,7 +661,7 @@ class ApiService {
   /// member since, rating and saved addresses.
   static Future<Map<String, dynamic>> getMyAccount(String email) async {
     final body = await _chatRequest(
-      () => http.get(Uri.parse('$baseUrl/users/me?email=${Uri.encodeQueryComponent(email)}')),
+      () => _client.get(Uri.parse('$baseUrl/users/me?email=${Uri.encodeQueryComponent(email)}')),
       'Failed to load your account',
     );
     return (body['user'] as Map?)?.cast<String, dynamic>() ?? {};
@@ -487,7 +670,7 @@ class ApiService {
   /// Registers this device's Firebase token so the user gets phone pushes.
   static Future<void> savePushToken(String email, String token) async {
     await _chatRequest(
-      () => http.post(
+      () => _client.post(
         Uri.parse('$baseUrl/users/push-token'),
         headers: {'Content-Type': 'application/json'},
         body: jsonEncode({'email': email, 'token': token}),
@@ -499,7 +682,7 @@ class ApiService {
   /// Stops pushes to this device (on sign-out).
   static Future<void> removePushToken(String email, String token) async {
     await _chatRequest(
-      () => http.delete(
+      () => _client.delete(
         Uri.parse('$baseUrl/users/push-token'),
         headers: {'Content-Type': 'application/json'},
         body: jsonEncode({'email': email, 'token': token}),
@@ -516,7 +699,7 @@ class ApiService {
     String? division,
   }) async {
     final body = await _chatRequest(
-      () => http.put(
+      () => _client.put(
         Uri.parse('$baseUrl/users/me'),
         headers: {'Content-Type': 'application/json'},
         body: jsonEncode({
@@ -537,7 +720,7 @@ class ApiService {
     List<Map<String, dynamic>> addresses,
   ) async {
     final body = await _chatRequest(
-      () => http.put(
+      () => _client.put(
         Uri.parse('$baseUrl/users/addresses'),
         headers: {'Content-Type': 'application/json'},
         body: jsonEncode({'email': email, 'addresses': addresses}),
@@ -552,7 +735,7 @@ class ApiService {
   /// newest first. Returns { summary: {average, count, stars}, received, given }.
   static Future<Map<String, dynamic>> getReviews(String email) async {
     final body = await _chatRequest(
-      () => http.get(Uri.parse('$baseUrl/users/reviews?email=${Uri.encodeQueryComponent(email)}')),
+      () => _client.get(Uri.parse('$baseUrl/users/reviews?email=${Uri.encodeQueryComponent(email)}')),
       'Failed to load reviews',
     );
     List<Map<String, dynamic>> list(dynamic v) =>
@@ -567,7 +750,7 @@ class ApiService {
   /// Sets the user's profile photo (a `data:image/...` URL, or '' to remove).
   static Future<void> updateProfilePhoto(String email, String photo) async {
     await _chatRequest(
-      () => http.put(
+      () => _client.put(
         Uri.parse('$baseUrl/users/photo'),
         headers: {'Content-Type': 'application/json'},
         body: jsonEncode({'email': email, 'photo': photo}),
@@ -579,7 +762,7 @@ class ApiService {
   /// Lists every chat the user takes part in, most recent first.
   static Future<List<Map<String, dynamic>>> getConversations(String email) async {
     final body = await _chatRequest(
-      () => http.get(Uri.parse('$baseUrl/chats?email=${Uri.encodeQueryComponent(email)}')),
+      () => _client.get(Uri.parse('$baseUrl/chats?email=${Uri.encodeQueryComponent(email)}')),
       'Failed to load chats',
     );
     final list = body['conversations'];
@@ -595,7 +778,7 @@ class ApiService {
     String? requestId,
   }) async {
     final body = await _chatRequest(
-      () => http.post(
+      () => _client.post(
         Uri.parse('$baseUrl/chats/start'),
         headers: {'Content-Type': 'application/json'},
         body: jsonEncode({
@@ -618,7 +801,7 @@ class ApiService {
     String email,
   ) async {
     final body = await _chatRequest(
-      () => http.get(Uri.parse(
+      () => _client.get(Uri.parse(
         '$baseUrl/chats/$conversationId/messages?email=${Uri.encodeQueryComponent(email)}',
       )),
       'Failed to load messages',
@@ -637,7 +820,7 @@ class ApiService {
     String text,
   ) async {
     final body = await _chatRequest(
-      () => http.post(
+      () => _client.post(
         Uri.parse('$baseUrl/chats/$conversationId/messages'),
         headers: {'Content-Type': 'application/json'},
         body: jsonEncode({'email': email, 'text': text}),
@@ -656,7 +839,7 @@ class ApiService {
     String label = '',
   }) async {
     final body = await _chatRequest(
-      () => http.post(
+      () => _client.post(
         Uri.parse('$baseUrl/chats/$conversationId/messages'),
         headers: {'Content-Type': 'application/json'},
         body: jsonEncode({
@@ -678,7 +861,7 @@ class ApiService {
     Map<String, dynamic> deal,
   ) async {
     final body = await _chatRequest(
-      () => http.post(
+      () => _client.post(
         Uri.parse('$baseUrl/chats/$conversationId/messages'),
         headers: {'Content-Type': 'application/json'},
         body: jsonEncode({'email': email, 'type': 'deal', 'deal': deal}),
@@ -697,7 +880,7 @@ class ApiService {
     required bool accept,
   }) async {
     final body = await _chatRequest(
-      () => http.post(
+      () => _client.post(
         Uri.parse('$baseUrl/chats/$conversationId/messages/$messageId/respond'),
         headers: {'Content-Type': 'application/json'},
         body: jsonEncode({'email': email, 'action': accept ? 'accept' : 'reject'}),
@@ -713,7 +896,7 @@ class ApiService {
   /// Every order the user is part of (as seller or buyer), newest first.
   static Future<List<Map<String, dynamic>>> getOrders(String email) async {
     final body = await _chatRequest(
-      () => http.get(Uri.parse('$baseUrl/orders?email=${Uri.encodeQueryComponent(email)}')),
+      () => _client.get(Uri.parse('$baseUrl/orders?email=${Uri.encodeQueryComponent(email)}')),
       'Failed to load orders',
     );
     final list = body['orders'];
@@ -730,7 +913,7 @@ class ApiService {
     String? proofImage,
   }) async {
     final body = await _chatRequest(
-      () => http.patch(
+      () => _client.patch(
         Uri.parse('$baseUrl/orders/$orderId/status'),
         headers: {'Content-Type': 'application/json'},
         body: jsonEncode({'email': email, 'status': status, 'proofImage': proofImage}),
@@ -749,7 +932,7 @@ class ApiService {
     required String feedback,
   }) async {
     final body = await _chatRequest(
-      () => http.post(
+      () => _client.post(
         Uri.parse('$baseUrl/orders/$orderId/review'),
         headers: {'Content-Type': 'application/json'},
         body: jsonEncode({'email': email, 'rating': rating, 'feedback': feedback}),
@@ -766,7 +949,7 @@ class ApiService {
     required String email,
   }) async {
     final body = await _chatRequest(
-      () => http.post(
+      () => _client.post(
         Uri.parse('$baseUrl/payments/checkout-session'),
         headers: {'Content-Type': 'application/json'},
         body: jsonEncode({'orderId': orderId, 'email': email}),
@@ -785,7 +968,7 @@ class ApiService {
     required String email,
   }) async {
     final body = await _chatRequest(
-      () => http.post(
+      () => _client.post(
         Uri.parse('$baseUrl/payments/verify'),
         headers: {'Content-Type': 'application/json'},
         body: jsonEncode({'orderId': orderId, 'email': email}),
@@ -811,7 +994,7 @@ class ApiService {
     String? contactPhone, // the number the seller calls on arrival / pickup
   }) async {
     final body = await _chatRequest(
-      () => http.post(
+      () => _client.post(
         Uri.parse('$baseUrl/orders'),
         headers: {'Content-Type': 'application/json'},
         body: jsonEncode({
@@ -838,7 +1021,7 @@ class ApiService {
   /// 'chat' | ''), isRead, createdAt.
   static Future<List<Map<String, dynamic>>> getNotifications(String email) async {
     final body = await _chatRequest(
-      () => http.get(Uri.parse('$baseUrl/notifications?email=${Uri.encodeQueryComponent(email)}')),
+      () => _client.get(Uri.parse('$baseUrl/notifications?email=${Uri.encodeQueryComponent(email)}')),
       'Failed to load notifications',
     );
     return ((body['notifications'] as List?) ?? []).map((n) => (n as Map).cast<String, dynamic>()).toList();
@@ -846,7 +1029,7 @@ class ApiService {
 
   static Future<void> markNotificationRead(String id, String email) async {
     await _chatRequest(
-      () => http.patch(
+      () => _client.patch(
         Uri.parse('$baseUrl/notifications/$id/read'),
         headers: {'Content-Type': 'application/json'},
         body: jsonEncode({'email': email}),
@@ -857,7 +1040,7 @@ class ApiService {
 
   static Future<void> markAllNotificationsRead(String email) async {
     await _chatRequest(
-      () => http.patch(
+      () => _client.patch(
         Uri.parse('$baseUrl/notifications/read-all'),
         headers: {'Content-Type': 'application/json'},
         body: jsonEncode({'email': email}),
@@ -871,7 +1054,7 @@ class ApiService {
   /// freeKm, perKm }.
   static Future<Map<String, dynamic>> getDeliveryOptions() async {
     final body = await _chatRequest(
-      () => http.get(Uri.parse('$baseUrl/orders/delivery-options')),
+      () => _client.get(Uri.parse('$baseUrl/orders/delivery-options')),
       'Failed to load delivery options',
     );
     return body.cast<String, dynamic>();
@@ -887,7 +1070,7 @@ class ApiService {
     List<String> services = const [],
   }) async {
     final body = await _chatRequest(
-      () => http.post(
+      () => _client.post(
         Uri.parse('$baseUrl/orders/delivery-quote'),
         headers: {'Content-Type': 'application/json'},
         body: jsonEncode({
@@ -904,9 +1087,13 @@ class ApiService {
 }
 
 class ApiException implements Exception {
-  ApiException(this.message);
+  ApiException(this.message, {this.statusCode});
 
   final String message;
+  final int? statusCode;
+
+  /// The login token is missing, expired or no longer valid.
+  bool get isAuthError => statusCode == 401;
 
   @override
   String toString() => message;

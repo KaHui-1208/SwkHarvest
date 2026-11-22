@@ -7,6 +7,7 @@ const Request = require('../models/Request');
 const { createOrderFromDeal, publicOrder } = require('./orderRoutes');
 const { notify, rm } = require('../utils/notify');
 const Notification = require('../models/Notification');
+const { requireVerified } = require('../utils/verification');
 
 const router = express.Router();
 
@@ -268,6 +269,7 @@ router.post('/:id/messages', async (req, res) => {
 
     let location;
     let deal;
+    if (isDeal && !requireVerified(req, res, 'send deal proposals')) return;
     if (isDeal) {
       // In a chat started from a sourcing request, the item is always the
       // request's title - whatever the app sent is ignored.
@@ -358,6 +360,8 @@ router.post('/:id/messages/:messageId/respond', async (req, res) => {
     if (action !== 'accept' && action !== 'reject') {
       return res.status(400).json({ success: false, message: "action must be 'accept' or 'reject'" });
     }
+    // Accepting a deal creates an order (and a payment to the seller).
+    if (action === 'accept' && !requireVerified(req, res, 'accept deals')) return;
 
     const conversation = await loadOwnConversation(req.params.id, email, res);
     if (!conversation) return;

@@ -1,6 +1,8 @@
 const express = require('express');
 
 const Listing = require('../models/Listing');
+const User = require('../models/User');
+const { requireVerified } = require('../utils/verification');
 const { isVehicle } = require('../utils/deliveryFare');
 const { durationMs, expiryOf, isListingExpired } = require('../utils/listingExpiry');
 
@@ -80,6 +82,15 @@ const publicListing = (listing) => ({
   createdAt: listing.createdAt,
 });
 
+// publicListing + the seller's "Verified" badge (looked up in one query).
+const withSellerVerified = async (listings) => {
+  const emails = [...new Set(listings.map((l) => l.farmerEmail))];
+  const verified = new Set(
+    (await User.find({ email: { $in: emails }, verified: true }).select('email')).map((u) => u.email)
+  );
+  return listings.map((l) => ({ ...publicListing(l), sellerVerified: verified.has(l.farmerEmail) }));
+};
+
 // Reads the pickup point from a request body. Coordinates are kept only when
 // both are valid numbers.
 const readPickup = (body) => {
@@ -115,7 +126,7 @@ router.get('/', async (req, res) => {
     // (the farmer still sees them under My Listings and can repost them).
     return res.json({
       success: true,
-      listings: listings.filter((l) => !isExpired(l)).map(publicListing),
+      listings: await withSellerVerified(listings.filter((l) => !isExpired(l))),
     });
   } catch (error) {
     console.error('Fetch marketplace listings failed:', error.message);
@@ -129,6 +140,7 @@ router.get('/', async (req, res) => {
 // Creates a new harvest listing for a farmer.
 router.post('/', async (req, res) => {
   try {
+    if (!requireVerified(req, res, 'post listings')) return;
     const {
       name,
       price,
@@ -229,7 +241,7 @@ router.get('/mine', async (req, res) => {
 
     return res.json({
       success: true,
-      listings: listings.map(publicListing),
+      listings: await withSellerVerified(listings),
     });
   } catch (error) {
     console.error('Fetch listings failed:', error.message);

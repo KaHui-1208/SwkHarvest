@@ -66,38 +66,62 @@ async function binarise(buffer) {
   }
 }
 
+// Turns the photo (after fixing EXIF orientation), for cards photographed
+// sideways or upside down.
+async function turn(buffer, degrees) {
+  try {
+    const upright = await sharp(buffer, { failOn: 'none' }).rotate().toBuffer();
+    return await enhance(await sharp(upright, { failOn: 'none' }).rotate(degrees).toBuffer());
+  } catch (_) {
+    return buffer;
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Run OCR over progressively-processed versions of the image and stop at the
 // first that yields a match. `extract(text)` returns an array of hits ([] if
 // none). `whitelist` restricts the characters Tesseract will output.
+//
+// Passes, cheapest / most likely first:
+//   1. cleaned-up photo, normal page layout
+//   2. cleaned-up photo, "sparse text" layout (PSM 11) - better for ID
+//      cards, where text is scattered around a photo
+//   3. black / white version   4. original photo
+//   5-7. turned 180 / 90 / 270 degrees (sideways or upside-down photos)
 // ---------------------------------------------------------------------------
 async function readText(buffer, extract, { whitelist = '' } = {}) {
   const variants = [
-    () => enhance(buffer),
-    () => binarise(buffer),
-    async () => buffer,
+    { image: () => enhance(buffer), psm: '3' },
+    { image: () => enhance(buffer), psm: '11' },
+    { image: () => binarise(buffer), psm: '3' },
+    { image: async () => buffer, psm: '3' },
+    { image: () => turn(buffer, 180), psm: '11' },
+    { image: () => turn(buffer, 90), psm: '11' },
+    { image: () => turn(buffer, 270), psm: '11' },
   ];
 
   let lastText = '';
   let lastHits = [];
+  const allTexts = []; // every pass, for checks that look at all of them
 
-  for (const makeImage of variants) {
+  for (const { image: makeImage, psm } of variants) {
     const image = await makeImage();
     const text = await queue(async () => {
       const worker = await getWorker();
-      await worker.setParameters({ tessedit_char_whitelist: whitelist });
+      await worker.setParameters({ tessedit_char_whitelist: whitelist, tessedit_pageseg_mode: psm });
       const { data } = await worker.recognize(image);
       return data.text || '';
     });
 
     lastText = text;
+    allTexts.push(text);
     lastHits = extract(text) || [];
     if (lastHits.length > 0) {
-      return { text, hits: lastHits };
+      return { text, hits: lastHits, allText: allTexts.join(' \n ') };
     }
   }
 
-  return { text: lastText, hits: lastHits };
+  return { text: lastText, hits: lastHits, allText: allTexts.join(' \n ') };
 }
 
 module.exports = { readText };

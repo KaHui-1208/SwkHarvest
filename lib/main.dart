@@ -1,9 +1,26 @@
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'login_screen.dart';
+import 'services/api_service.dart';
+import 'services/session.dart';
 import 'widgets/center_notice.dart';
 
 void main() {
+  // A request said the login is no longer valid (expired after 30 days, or
+  // the password was reset on another device): back to the login screen.
+  var handlingExpiry = false;
+  ApiService.onSessionExpired = () async {
+    if (handlingExpiry) return;
+    handlingExpiry = true;
+    await Session.end();
+    appNavigatorKey.currentState?.pushAndRemoveUntil(
+      MaterialPageRoute(
+        builder: (_) => const LoginScreen(notice: 'Your session has ended. Please log in again.'),
+      ),
+      (route) => false,
+    );
+    handlingExpiry = false;
+  };
   runApp(const SwkHarvestApp());
 }
 
@@ -30,7 +47,8 @@ class SwkHarvestApp extends StatelessWidget {
           Theme.of(context).textTheme,
         ),
       ),
-      home: const LoginScreen(),
+      // Goes straight in when "Keep me logged in" was ticked.
+      home: const StartupScreen(),
     );
   }
 }

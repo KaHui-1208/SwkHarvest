@@ -58,12 +58,68 @@ const userSchema = new mongoose.Schema(
       enum: ['ic', 'ssm'],
       default: 'ic',
     },
-    // IC number (personal) or SSM registration number (business)
+    // What is shown for the IC / SSM number. For MyKad only the last 4
+    // digits are kept (XXXXXX-XX-5819); the SSM number is public, so it is
+    // kept in full.
     idNumber: {
       type: String,
       required: true,
       trim: true,
     },
+    // HMAC of the full IC / SSM number (utils/idHash.js). Unique, so one
+    // IC / SSM number = one account. Missing on accounts that could not be
+    // hashed (see scripts/migrate-verification.js).
+    idHash: {
+      type: String,
+      unique: true,
+      sparse: true,
+      select: false,
+    },
+    // SHA-256 of each uploaded MyKad / SSM image, so a photo can't be reused
+    // for another account.
+    documentHashes: {
+      type: [String],
+      default: [],
+      index: true,
+      select: false,
+    },
+    // Set by the server only (never from the app):
+    //   verified    OCR read the same number from the card / certificate
+    //   pending     card could not be read; waiting for an admin check
+    //   rejected    an admin rejected the documents
+    //   unverified  no documents
+    verificationStatus: {
+      type: String,
+      enum: ['unverified', 'pending', 'verified', 'rejected'],
+      default: 'unverified',
+    },
+    // Short reason shown to the user, e.g. "IC number matched the card".
+    verificationNote: {
+      type: String,
+      default: '',
+    },
+    verifiedAt: { type: Date, default: null },
+    // Admins review 'pending' accounts (requirements Part D 5.5). Set with
+    // scripts/make-admin.js, never from the app.
+    isAdmin: { type: Boolean, default: false },
+    // Who changed the verification status, when and why (newest last).
+    verificationHistory: {
+      type: [
+        new mongoose.Schema(
+          {
+            status: String,
+            note: String,
+            by: String, // 'ocr', 'user' (rescan) or the admin's email
+            at: { type: Date, default: Date.now },
+          },
+          { _id: false }
+        ),
+      ],
+      default: [],
+      select: false,
+    },
+    // 'ocr', 'legacy' (verified before 22 Nov 2026) or an admin's user id
+    verifiedBy: { type: String, default: '' },
     // Company / organisation name (business only)
     entityName: {
       type: String,
@@ -96,6 +152,7 @@ const userSchema = new mongoose.Schema(
       type: String,
       default: '',
     },
+    // true only when verificationStatus is 'verified' (kept for the badges).
     verified: {
       type: Boolean,
       default: false,
@@ -120,6 +177,26 @@ const userSchema = new mongoose.Schema(
     pushTokens: {
       type: [String],
       default: [],
+      select: false,
+    },
+    // Bumped when the password is reset: every login token issued before
+    // stops working (signs the user out on all devices).
+    tokenVersion: {
+      type: Number,
+      default: 0,
+    },
+    // Forgot password: a 6-digit code emailed to the user, stored hashed.
+    passwordReset: {
+      type: new mongoose.Schema(
+        {
+          codeHash: { type: String, default: '' },
+          expiresAt: { type: Date, default: null },
+          attempts: { type: Number, default: 0 },
+          requestedAt: { type: Date, default: null },
+        },
+        { _id: false }
+      ),
+      default: () => ({}),
       select: false,
     },
   },

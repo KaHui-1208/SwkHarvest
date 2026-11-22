@@ -1,38 +1,47 @@
 const fs = require('fs');
 const path = require('path');
 
-// Firebase Admin, used to send phone push notifications (FCM).
+// Firebase Admin, used for phone push notifications (FCM) and to check the
+// phone-number sign-in used by "forgot password" (Firebase Auth).
 //
 // Needs a service-account key from the Firebase console, saved as
 // backend/firebase-service-account.json (or point FIREBASE_SERVICE_ACCOUNT in
-// backend/.env at the file). Without it, push is simply switched off and the
-// in-app bell still works.
-let messaging;
+// backend/.env at the file). Without it, push and SMS password reset are off.
+let adminApp;
 
-const getMessaging = () => {
-  if (messaging !== undefined) return messaging;
+const getAdminApp = () => {
+  if (adminApp !== undefined) return adminApp;
   const keyPath = path.resolve(
     __dirname,
     '../..',
     process.env.FIREBASE_SERVICE_ACCOUNT || 'firebase-service-account.json'
   );
   if (!fs.existsSync(keyPath)) {
-    console.log('Push notifications off: no Firebase key at', keyPath);
-    messaging = null;
-    return messaging;
+    console.log('Firebase off (push + SMS reset): no key at', keyPath);
+    adminApp = null;
+    return adminApp;
   }
   try {
     const admin = require('firebase-admin');
-    const app = admin.apps.length
+    adminApp = admin.apps.length
       ? admin.app()
       : admin.initializeApp({ credential: admin.credential.cert(JSON.parse(fs.readFileSync(keyPath, 'utf8'))) });
-    messaging = admin.messaging(app);
-    console.log('Push notifications on (Firebase project:', app.options.credential.projectId || 'ok', ')');
+    console.log('Firebase on (project:', adminApp.options.credential.projectId || 'ok', ')');
   } catch (error) {
-    console.error('Push notifications off: Firebase key could not be loaded -', error.message);
-    messaging = null;
+    console.error('Firebase off: key could not be loaded -', error.message);
+    adminApp = null;
   }
-  return messaging;
+  return adminApp;
 };
 
-module.exports = { getMessaging };
+const getMessaging = () => {
+  const app = getAdminApp();
+  return app ? require('firebase-admin').messaging(app) : null;
+};
+
+const getAuth = () => {
+  const app = getAdminApp();
+  return app ? require('firebase-admin').auth(app) : null;
+};
+
+module.exports = { getAdminApp, getMessaging, getAuth };

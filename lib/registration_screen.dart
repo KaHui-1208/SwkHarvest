@@ -50,6 +50,13 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
   String _selectedDivision = 'Kuching';
   bool _isVerifying = false;
   bool _isVerified = false;
+  // OCR was tried but could not read the card / certificate. The user may
+  // still continue with a typed number: the server then saves the account
+  // as "pending" for an admin to check (it never trusts the app's opinion).
+  bool _scanTried = false;
+  bool _isCheckingId = false;
+  // Number the OCR read, so editing it afterwards cancels "Verified".
+  String? _scannedId;
 
   // Step 3 Controllers
   final _passwordController = TextEditingController();
@@ -86,6 +93,8 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
       _idController.clear();
       _entityNameController.clear();
       _isVerified = false;
+      _scanTried = false;
+      _scannedId = null;
       _icFrontBytes = null;
       _icFrontDataUrl = null;
       _icFrontName = null;
@@ -120,15 +129,65 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
 
   final ImagePicker _picker = ImagePicker();
 
-  /// Opens the gallery, reads the picked image, and returns its bytes, a
-  /// `data:` URL and the file name. Returns null if the user cancelled or the
-  /// image failed the size check (an error message is set in that case).
-  Future<({Uint8List bytes, String dataUrl, String name})?> _readImage() async {
-    final XFile? picked = await _picker.pickImage(
-      source: ImageSource.gallery,
-      maxWidth: 1600,
-      imageQuality: 80,
+  /// Asks whether to scan the card with the camera or pick a photo from the
+  /// gallery. The camera option only shows where the device has one.
+  Future<ImageSource?> _chooseImageSource(String title) async {
+    if (!_picker.supportsImageSource(ImageSource.camera)) return ImageSource.gallery;
+    return showModalBottomSheet<ImageSource>(
+      context: context,
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(16))),
+      builder: (c) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 16, 16, 4),
+              child: Text(title, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
+            ),
+            ListTile(
+              leading: const Icon(LucideIcons.camera, color: Color(0xFF059669)),
+              title: const Text('Scan with Camera'),
+              subtitle: const Text('Lay the card flat in good light, fill the frame, avoid glare',
+                  style: TextStyle(fontSize: 11)),
+              onTap: () => Navigator.pop(c, ImageSource.camera),
+            ),
+            ListTile(
+              leading: const Icon(LucideIcons.image, color: Color(0xFF059669)),
+              title: const Text('Choose from Gallery'),
+              subtitle: const Text('Pick a photo already on your device', style: TextStyle(fontSize: 11)),
+              onTap: () => Navigator.pop(c, ImageSource.gallery),
+            ),
+            const SizedBox(height: 8),
+          ],
+        ),
+      ),
     );
+  }
+
+  /// Lets the user scan with the camera or pick from the gallery, reads the
+  /// image, and returns its bytes, a `data:` URL and the file name. Returns
+  /// null if the user cancelled or the image failed a check (an error
+  /// message is set in that case).
+  Future<({Uint8List bytes, String dataUrl, String name})?> _readImage(String title) async {
+    final source = await _chooseImageSource(title);
+    if (source == null) return null;
+
+    final XFile? picked;
+    try {
+      picked = await _picker.pickImage(
+        source: source,
+        preferredCameraDevice: CameraDevice.rear,
+        maxWidth: 1600,
+        imageQuality: 85,
+      );
+    } on PlatformException catch (e) {
+      if (e.code == 'camera_access_denied') {
+        setState(() => _errorMessage =
+            'Camera access is turned off. Allow the camera for SwkHarvest in your phone Settings, or choose from the gallery.');
+        return null;
+      }
+      rethrow;
+    }
     if (picked == null) return null;
 
     final bytes = await picked.readAsBytes();
@@ -160,12 +219,14 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
     });
 
     try {
-      final img = await _readImage();
+      final img = await _readImage(isFront ? 'Front of MyKAD' : 'Back of MyKAD');
       setState(() {
         _isVerifying = false;
         if (img == null) return;
         // Re-uploading a side invalidates any previous verification
         _isVerified = false;
+        _scanTried = false;
+        _scannedId = null;
         if (isFront) {
           _icFrontBytes = img.bytes;
           _icFrontDataUrl = img.dataUrl;
@@ -179,7 +240,7 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
     } catch (e) {
       setState(() {
         _isVerifying = false;
-        _errorMessage = 'Could not read the selected image. Please try again.';
+        _errorMessage = 'Could not get the image. Please try again.';
       });
     }
   }
@@ -192,11 +253,12 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
     });
 
     try {
-      final img = await _readImage();
+      final img = await _readImage('SSM Registration Certificate');
       setState(() {
         _isVerifying = false;
         if (img == null) return;
         _isVerified = false; // re-uploading invalidates a prior check
+        _scanTried = false;
         _bizCertBytes = img.bytes;
         _bizCertDataUrl = img.dataUrl;
         _bizCertName = img.name;
@@ -204,7 +266,7 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
     } catch (e) {
       setState(() {
         _isVerifying = false;
-        _errorMessage = 'Could not read the selected image. Please try again.';
+        _errorMessage = 'Could not get the image. Please try again.';
       });
     }
   }
@@ -231,24 +293,17 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
       setState(() {
         _isScanning = false;
         _idController.text = icNumber;
+        _scannedId = icNumber;
         _isVerified = true;
       });
     } on ApiException catch (e) {
-      // OCR could not read it — fall back to manual entry + format check
-      final digits = _idController.text.replaceAll(RegExp(r'[^0-9]'), '');
-      if (digits.length == 12) {
-        setState(() {
-          _isScanning = false;
-          _isVerified = true;
-          _errorMessage = '';
-        });
-      } else {
-        setState(() {
-          _isScanning = false;
-          _errorMessage =
-              '${e.message} Enter the 12-digit number below, then tap Verify again.';
-        });
-      }
+      // OCR could not read it. Typing the number does NOT verify the account;
+      // the user can continue and the account is saved as "pending".
+      setState(() {
+        _isScanning = false;
+        _scanTried = true;
+        _errorMessage = e.message;
+      });
     } catch (_) {
       setState(() {
         _isScanning = false;
@@ -299,8 +354,10 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
         });
       }
     } on ApiException catch (e) {
+      // Certificate unreadable: the user may continue as "pending".
       setState(() {
         _isScanning = false;
+        _scanTried = true;
         _errorMessage = e.message;
       });
     } catch (_) {
@@ -311,7 +368,8 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
     }
   }
 
-  void _validateAndGoToStep3() {
+  Future<void> _validateAndGoToStep3() async {
+    if (_isCheckingId) return;
     setState(() => _errorMessage = '');
     if (_role == 'personal' || _verificationType == 'ic') {
       if (!_bothIcSidesUploaded) {
@@ -328,8 +386,8 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
         setState(() => _errorMessage = 'Personal Malaysian IC format should be 12 digits');
         return;
       }
-      if (!_isVerified) {
-        setState(() => _errorMessage = 'Please tap "Scan & Verify" to confirm your IC');
+      if (!_isVerified && !_scanTried) {
+        setState(() => _errorMessage = 'Please tap "Scan & Verify" to read your IC');
         return;
       }
     } else { // Business SSM
@@ -345,12 +403,41 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
         setState(() => _errorMessage = 'Please enter your Company / Business name');
         return;
       }
-      if (!_isVerified) {
-        setState(() => _errorMessage = 'Please tap "Verify Against Certificate" to confirm your SSM number');
+      if (!_isVerified && !_scanTried) {
+        setState(() => _errorMessage = 'Please tap "Verify Against Certificate" to check your SSM number');
         return;
       }
     }
-    setState(() => _step = 3);
+    // Server check: the number is possible (date of birth, age 18+, place
+    // code / SSM format) and not used by another account.
+    setState(() => _isCheckingId = true);
+    try {
+      final formatted = await ApiService.checkId(
+        type: _role == 'business' ? 'ssm' : 'ic',
+        idNumber: _idController.text.trim(),
+      );
+      if (!mounted) return;
+      setState(() {
+        _isCheckingId = false;
+        if (formatted.isNotEmpty && _role != 'business' && _isVerified) {
+          _idController.text = formatted;
+          _scannedId = formatted;
+        }
+        _step = 3;
+      });
+    } on ApiException catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _isCheckingId = false;
+        _errorMessage = e.message;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _isCheckingId = false;
+        _errorMessage = 'Could not check the number. Please try again.';
+      });
+    }
   }
 
   Future<void> _completeRegistration() async {
@@ -379,7 +466,6 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
       'idNumber': _idController.text.trim(),
       'entityName': _entityNameController.text.trim(),
       'division': _selectedDivision,
-      'verified': _isVerified,
       if (_icFrontDataUrl != null)
         'identityCardFront': {
           'data': _icFrontDataUrl,
@@ -398,8 +484,9 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
     };
 
     setState(() => _isSubmitting = true);
+    Map<String, dynamic> result;
     try {
-      await ApiService.register(payload);
+      result = await ApiService.register(payload);
     } on ApiException catch (e) {
       setState(() {
         _isSubmitting = false;
@@ -437,7 +524,12 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
             children: [
               Text('Congratulations ${_nameController.text}!'),
               const SizedBox(height: 8),
-              Text('Your ${_role == "personal" ? "Personal (IC Verified)" : "Business (SSM Verified)"} SwkHarvest account has been created successfully.'),
+              Text(switch ((result['user'] as Map?)?['verificationStatus']) {
+                'verified' => 'Your ${_role == "personal" ? "Personal (MyKad verified)" : "Business (SSM verified)"} SwkHarvest account has been created.',
+                'pending' => 'Your SwkHarvest account has been created and is waiting for an admin check (Pending verification).',
+                _ => 'Your SwkHarvest account has been created, but it is not verified yet. '
+                    '${(result['user'] as Map?)?['verificationNote'] ?? ''}',
+              }),
             ],
           ),
           actions: [
@@ -780,7 +872,7 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
             Row(
               children: [
                 Icon(
-                  hasImage ? LucideIcons.checkCircle2 : LucideIcons.upload,
+                  hasImage ? LucideIcons.checkCircle2 : LucideIcons.camera,
                   size: 18,
                   color: hasImage ? const Color(0xFF059669) : Colors.grey,
                 ),
@@ -795,7 +887,7 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
                 ),
                 const Spacer(),
                 Text(
-                  hasImage ? 'Replace' : 'Tap to upload',
+                  hasImage ? 'Replace' : 'Tap to scan or upload',
                   style: const TextStyle(
                     color: Color(0xFF059669),
                     fontSize: 11,
@@ -859,7 +951,7 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
         if (_role == 'personal') ...[
           // Upload BOTH sides of the MyKAD, then OCR-detect the IC number
           const Text(
-            'UPLOAD MALAYSIAN IC (MyKAD) — FRONT & BACK *',
+            'SCAN OR UPLOAD MALAYSIAN IC (MyKAD) — FRONT & BACK *',
             style: TextStyle(fontWeight: FontWeight.bold, fontSize: 11, color: Colors.grey),
           ),
           const SizedBox(height: 4),
@@ -897,6 +989,11 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
                 child: TextFormField(
                   controller: _idController,
                   readOnly: _isScanning,
+                  onChanged: (value) {
+                    if (_isVerified && value.trim() != _scannedId) {
+                      setState(() => _isVerified = false);
+                    }
+                  },
                   decoration: const InputDecoration(
                     hintText: 'Auto-filled after scan, e.g. 910213-13-5432',
                     prefixIcon: Icon(LucideIcons.user, size: 18),
@@ -947,7 +1044,12 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
           const SizedBox(height: 6),
           TextFormField(
             controller: _idController,
-            onChanged: (_) => setState(() {}), // keep the verify button in sync
+            // Keep the verify button in sync; a changed number must be
+            // checked against the certificate again.
+            onChanged: (_) => setState(() {
+              _isVerified = false;
+              _scanTried = false;
+            }),
             decoration: const InputDecoration(
               hintText: 'e.g. 202201048821 or 002567631-M',
               prefixIcon: Icon(LucideIcons.hash, size: 18),
@@ -1059,6 +1161,32 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
             ),
           ),
         ],
+        if (!_isVerified && _scanTried) ...[
+          const SizedBox(height: 12),
+          Container(
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(color: const Color(0xFFFFFBEB), borderRadius: BorderRadius.circular(10)),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Icon(LucideIcons.clock, color: Color(0xFFB45309), size: 16),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Text(
+                    _role == 'personal'
+                        ? 'We could not read your MyKAD. Rescan it: lay it flat in good light, fill the frame and avoid glare. '
+                            'Or type the 12-digit number above and continue: your account will be "Not verified" (you can browse, chat and buy) '
+                            'until you rescan it in Profile > Identity.'
+                        : 'We could not read your certificate. Rescan it: lay it flat in good light, fill the frame and avoid glare. '
+                            'Or continue: your account will be "Not verified" (you can browse, chat and buy) '
+                            'until you rescan it in Profile > Business Registration.',
+                    style: const TextStyle(fontSize: 11, color: Color(0xFF92400E), height: 1.4),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
         const SizedBox(height: 16),
         const Text('SARAWAK DISTRICT/DIVISION *', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 11, color: Colors.grey)),
         const SizedBox(height: 6),
@@ -1095,12 +1223,18 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
               child: SizedBox(
                 height: 48,
                 child: ElevatedButton(
-                  onPressed: _validateAndGoToStep3,
+                  onPressed: _isCheckingId ? null : _validateAndGoToStep3,
                   style: ElevatedButton.styleFrom(
                     backgroundColor: const Color(0xFF059669),
                     foregroundColor: Colors.white,
                   ),
-                  child: const Text('Continue'),
+                  child: _isCheckingId
+                      ? const SizedBox(
+                          width: 18,
+                          height: 18,
+                          child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                        )
+                      : const Text('Continue'),
                 ),
               ),
             ),

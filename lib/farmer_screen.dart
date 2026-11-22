@@ -10,6 +10,7 @@ import 'package:pdf/widgets.dart' as pw;
 import 'package:printing/printing.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'address_book_screen.dart';
+import 'admin_review_screen.dart';
 import 'chat_screen.dart';
 import 'feedback_directory_screen.dart';
 import 'location_picker_screen.dart';
@@ -17,7 +18,9 @@ import 'login_screen.dart';
 import 'notification_screen.dart';
 import 'services/api_service.dart';
 import 'services/push_service.dart';
+import 'services/session.dart';
 import 'user_profile_screen.dart';
+import 'verification_screen.dart';
 import 'sarawak_divisions.dart';
 import 'widgets/center_notice.dart';
 
@@ -2422,6 +2425,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                             isOwn ? '${crop['farmer'] ?? 'Farmer'} (You)' : (crop['farmer'] ?? 'Farmer'),
                             style: const TextStyle(color: Colors.grey, fontSize: 11),
                           ),
+                          if (crop['sellerVerified'] == true) _verifiedTick(),
                           const SizedBox(width: 6),
                           InkWell(
                             onTap: () {
@@ -3955,6 +3959,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                                 const Icon(LucideIcons.user, size: 12, color: Colors.grey),
                                 const SizedBox(width: 4),
                                 Text(req['buyerName'] ?? 'Distributor', style: const TextStyle(color: Colors.grey, fontSize: 11)),
+                                if (req['buyerVerified'] == true) _verifiedTick(),
                                 // Only posters who have actually been reviewed get a rating badge.
                                 if (req['buyerRating'] case final num rating) ...[
                                 const SizedBox(width: 6),
@@ -8735,9 +8740,14 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
     final bool verified = _myAccount['verified'] == true;
     final String maskedId = (_myAccount['idNumberMasked'] ?? '').toString();
     final String idLabel = _myAccount['verificationType'] == 'ssm' ? 'SSM Reg.' : 'MyKad';
-    final String credentials = maskedId.isNotEmpty
-        ? '$idLabel $maskedId · ${verified ? 'Verified' : 'Not verified'}'
-        : '-';
+    final String status = (_myAccount['verificationStatus'] ?? (verified ? 'verified' : 'unverified')).toString();
+    final String statusLabel = switch (status) {
+      'verified' => 'Verified',
+      'pending' => 'Pending verification',
+      'rejected' => 'Verification rejected',
+      _ => 'Not verified',
+    };
+    final String credentials = maskedId.isNotEmpty ? '$idLabel $maskedId · $statusLabel' : '-';
     final DateTime? since = DateTime.tryParse((_myAccount['memberSince'] ?? '').toString())?.toLocal();
     const months = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
     final String memberSince = since == null ? '-' : '${since.day} ${months[since.month - 1]} ${since.year}';
@@ -8872,8 +8882,16 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
         _buildProfileItem(
           isBusiness ? LucideIcons.fileCheck : LucideIcons.shieldCheck,
           isBusiness ? 'Business Registration' : 'Identity',
-          credentials,
+          status == 'verified' ? credentials : '$credentials · Tap to verify',
+          onTap: _openVerification,
         ),
+        if (_myAccount['isAdmin'] == true)
+          _buildProfileItem(
+            LucideIcons.clipboardCheck,
+            'Admin: Review Verifications',
+            'Approve or reject MyKad / SSM documents',
+            onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const AdminReviewScreen())),
+          ),
         _buildProfileItem(LucideIcons.calendar, 'Member Since', memberSince),
         _buildProfileItem(
           LucideIcons.mapPin,
@@ -8992,8 +9010,38 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
     );
   }
 
-  void _handleLogout() {
-    PushService.stop(); // this device stops getting this account's pushes
+  /// Small green "Verified" mark shown after a seller's / poster's name
+  /// (requirements Part D 5.6).
+  Widget _verifiedTick() => const Padding(
+        padding: EdgeInsets.only(left: 4),
+        child: Tooltip(
+          message: 'Verified with MyKad / SSM',
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(LucideIcons.badgeCheck, size: 13, color: Color(0xFF059669)),
+              SizedBox(width: 2),
+              Text('Verified', style: TextStyle(color: Color(0xFF059669), fontSize: 10, fontWeight: FontWeight.bold)),
+            ],
+          ),
+        ),
+      );
+
+  /// Profile > Verification: status, and rescan when not verified.
+  Future<void> _openVerification() async {
+    if (_myAccount.isEmpty) return;
+    final updated = await Navigator.push<Map<String, dynamic>>(
+      context,
+      MaterialPageRoute(builder: (_) => VerificationScreen(account: _myAccount)),
+    );
+    if (updated != null && updated.isNotEmpty && mounted) setState(() => _myAccount = updated);
+  }
+
+  Future<void> _handleLogout() async {
+    // Stop pushes first: removing this device needs the login token.
+    await PushService.stop();
+    await Session.end(); // forget "Keep me logged in"
+    if (!mounted) return;
     Navigator.of(context).pushAndRemoveUntil(
       MaterialPageRoute(builder: (context) => const LoginScreen()),
       (Route<dynamic> route) => false,
