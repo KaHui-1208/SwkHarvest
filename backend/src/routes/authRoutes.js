@@ -5,6 +5,36 @@ const User = require('../models/User');
 const { readText } = require('../utils/ocr');
 
 const { normalisePhone } = require('../utils/phone');
+const crypto = require('crypto');
+const { signToken, TOKEN_LIFETIME } = require('../utils/authToken');
+const { sendMail } = require('../utils/mailer');
+const { getAuth } = require('../config/firebase');
+const { parseIc, digitsOf, formatIc } = require('../utils/mykad');
+const { checkSsm, ssmKey } = require('../utils/ssm');
+const { hashId, hashImage } = require('../utils/idHash');
+const { notifyAdmins } = require('../utils/verification');
+const { checkImageSize, ocrTextFrom, hasMykadWords, hasSsmWords, nameMatches } = require('../utils/documentCheck');
+const requireAuth = require('../middleware/requireAuth');
+
+const RESET_CODE_MINUTES = 15;
+const RESET_MAX_ATTEMPTS = 5;
+const RESET_RESEND_SECONDS = 60;
+const hashCode = (code) => crypto.createHash('sha256').update(String(code)).digest('hex');
+
+// Finds a user by email or Malaysian phone number.
+const findByIdentifier = (identifier, extraSelect = '') => {
+  const login = String(identifier || '').trim();
+  if (!login) return null;
+  if (login.includes('@')) return User.findOne({ email: login.toLowerCase() }).select(extraSelect);
+  const phone = normalisePhone(login);
+  return phone ? User.findOne({ phoneNumber: phone }).select(extraSelect) : null;
+};
+
+// "zhiyu6880@gmail.com" -> "zh•••••@gmail.com", to say where the code went.
+const maskEmail = (email) => {
+  const [name, domain] = String(email).split('@');
+  return `${name.slice(0, 2)}${'•'.repeat(Math.max(3, name.length - 2))}@${domain}`;
+};
 
 const router = express.Router();
 
@@ -72,6 +102,9 @@ const publicUser = (user) => ({
   entityName: user.entityName,
   division: user.division,
   verified: user.verified,
+  verificationStatus: user.verificationStatus || (user.verified ? 'verified' : 'unverified'),
+  verificationNote: user.verificationNote || '',
+  isAdmin: user.isAdmin === true,
   hasIdentityCardFront: Boolean(
     user.identityCardFront && user.identityCardFront.data
   ),
@@ -92,10 +125,233 @@ const dataUrlToBuffer = (value) => {
     ? value.slice(comma + 1)
     : value;
   try {
-    return Buffer.from(base64, 'base64');
+    const buffer = Buffer.from(base64, 'base64');
+    return buffer.length ? buffer : null;
   } catch (_) {
     return null;
   }
+};
+
+// ---------------------------------------------------------------------------
+// OCR results cache. The app scans the card first (/scan-ic, /verify-ssm) and
+// then registers with the same images; the server re-checks them at
+// /register, and this cache stops it running Tesseract twice. Keyed by the
+// image's SHA-256, so it only helps for the exact same bytes.
+// ---------------------------------------------------------------------------
+const OCR_CACHE_MS = 30 * 60 * 1000;
+const OCR_CACHE_MAX = 200;
+const ocrCache = new Map();
+const cacheGet = (key) => {
+  const hit = ocrCache.get(key);
+  if (!hit) return undefined;
+  if (Date.now() - hit.at > OCR_CACHE_MS) {
+    ocrCache.delete(key);
+    return undefined;
+  }
+  return hit.value;
+};
+const cacheSet = (key, value) => {
+  if (ocrCache.size >= OCR_CACHE_MAX) ocrCache.delete(ocrCache.keys().next().value);
+  ocrCache.set(key, { value, at: Date.now() });
+};
+
+// IC number OCR'd from one MyKad image ('950212-13-5819'), or null.
+const ocrIcFrom = async (buffer) => {
+  const key = `ic:${hashImage(buffer)}`;
+  const cached = cacheGet(key);
+  if (cached !== undefined) return cached;
+  const { hits } = await readText(buffer, extractIcNumbers, { whitelist: IC_WHITELIST });
+  const found = hits[0] || null;
+  cacheSet(key, found);
+  return found;
+};
+
+// SSM-number-shaped tokens OCR'd from a certificate. With `wanted`, keeps
+// trying image variants until that number turns up.
+const ocrSsmFrom = async (buffer, wanted) => {
+  const key = `ssm:${hashImage(buffer)}:${wanted ? ssmKey(wanted) : ''}`;
+  const cached = cacheGet(key);
+  if (cached !== undefined) return cached;
+  const { text, hits, allText } = await readText(
+    buffer,
+    (t) => {
+      const nums = extractSsmNumbers(t);
+      return wanted ? nums.filter((n) => regsMatch(n, wanted)) : nums;
+    },
+    { whitelist: SSM_WHITELIST }
+  );
+  // When the wanted number never turned up, look at what EVERY pass read
+  // (not just the last, often a turned and garbled photo), so a certificate
+  // showing a different number is reported as such, not as "unreadable".
+  const candidates = extractSsmNumbers(hits.length ? text : allText);
+  cacheSet(key, candidates);
+  return candidates;
+};
+
+// Thrown by checkIdentity: `status` is the HTTP status to reply with.
+class IdentityError extends Error {
+  constructor(status, message) {
+    super(message);
+    this.status = status;
+  }
+}
+
+const last4 = (digits) => String(digits).slice(-4);
+
+// Checks the IC / SSM number's format and that no other account uses it.
+// Returns { type, key, idHash, display } (no OCR).
+// `excludeId`: the user's own account, when they rescan from their Profile.
+const checkIdFormatAndDuplicate = async (type, idNumber, excludeId = null) => {
+  const others = excludeId ? { _id: { $ne: excludeId } } : {};
+  if (type === 'ic') {
+    const ic = parseIc(idNumber);
+    if (!ic.ok) throw new IdentityError(400, ic.reason);
+    const idHash = hashId('ic', ic.digits);
+    if (await User.exists({ idHash, ...others })) {
+      throw new IdentityError(409, 'This MyKad is already linked to another account. Use "Forgot password" on the login screen to get into it.');
+    }
+    return { type, key: ic.digits, idHash, display: `XXXXXX-XX-${last4(ic.digits)}` };
+  }
+  const ssm = checkSsm(idNumber);
+  if (!ssm.ok) throw new IdentityError(400, ssm.reason);
+  const idHash = hashId('ssm', ssmKey(ssm.normalized));
+  if (await User.exists({ idHash, ...others })) {
+    throw new IdentityError(409, 'This SSM number is already linked to another account. Use "Forgot password" on the login screen to get into it.');
+  }
+  return { type, key: ssm.normalized, idHash, display: ssm.normalized };
+};
+
+// The server's own verification at registration (requirements Part D 5.1-5.3).
+// The app's opinion is never used. Returns the fields to save on the user:
+//   { idNumber, idHash, documentHashes, verificationStatus, verificationNote,
+//     verified, verifiedAt, verifiedBy }
+// Throws IdentityError for problems the user has to fix.
+//
+// 5.4: on top of the number, the card must look like a real MyKad / SSM
+// certificate (its printed words) and show the registered name. If the
+// number matches but one of these fails, the account is 'pending' (OCR is
+// not perfect, so an admin decides) rather than refused.
+const checkIdentity = async ({ type, idNumber, front, back, certificate, name, entityName, excludeId = null }) => {
+  const id = await checkIdFormatAndDuplicate(type, idNumber, excludeId);
+
+  const images =
+    type === 'ic'
+      ? [dataUrlToBuffer(front), dataUrlToBuffer(back)]
+      : [dataUrlToBuffer(certificate)];
+  if (images.some((b) => !b)) {
+    throw new IdentityError(
+      400,
+      type === 'ic'
+        ? 'Please scan or upload both the front and the back of your MyKAD.'
+        : 'Please scan or upload your SSM registration certificate.'
+    );
+  }
+
+  const labels = type === 'ic' ? ['MyKAD front', 'MyKAD back'] : ['SSM certificate'];
+  for (let i = 0; i < images.length; i++) {
+    const problem = await checkImageSize(images[i], labels[i]);
+    if (problem) throw new IdentityError(400, problem);
+  }
+
+  const documentHashes = images.map(hashImage);
+  if (type === 'ic' && documentHashes[0] === documentHashes[1]) {
+    throw new IdentityError(400, 'The front and back photos are the same picture. Please scan both sides of your MyKAD.');
+  }
+  if (await User.exists({ documentHashes: { $in: documentHashes }, ...(excludeId ? { _id: { $ne: excludeId } } : {}) })) {
+    throw new IdentityError(
+      409,
+      'This photo was already used to register another account. Please scan your own card.'
+    );
+  }
+
+  let status;
+  let note;
+  if (type === 'ic') {
+    // Read the number off the front first, then the back.
+    let read = null;
+    for (const buffer of images) {
+      read = await ocrIcFrom(buffer);
+      if (read) break;
+    }
+    const readDigits = digitsOf(read);
+    // MyKad is decided automatically, with no admin queue:
+    //   verified   = the IC number read from the card matches the typed one
+    //                AND the card shows the MyKad words or the user's name
+    //                (OCR often misses one of them, rarely both)
+    //   unverified = anything else; the user can rescan from Profile and
+    //                meanwhile can browse / chat / buy but not sell.
+    const RESCAN = 'Rescan your MyKAD in Profile > Identity: lay it flat in good light, fill the frame and avoid glare.';
+    if (!read) {
+      status = 'unverified';
+      note = `We could not read the IC number on your MyKAD. ${RESCAN}`;
+    } else if (readDigits === id.key) {
+      const text = await ocrTextFrom(images[0], (t) => hasMykadWords(t) && nameMatches(name, t));
+      const words = hasMykadWords(text);
+      const nameOk = nameMatches(name, text);
+      if (words && nameOk) {
+        status = 'verified';
+        note = 'Verified automatically: the IC number, the MyKAD and your name all matched.';
+      } else if (words || nameOk) {
+        status = 'verified';
+        note = nameOk
+          ? 'Verified automatically: the IC number and your name matched your MyKAD.'
+          : 'Verified automatically: the IC number matched and the card is a MyKAD.';
+      } else {
+        status = 'unverified';
+        note = `The IC number matched, but we could not confirm the card is a MyKAD showing your name. ${RESCAN}`;
+      }
+    } else {
+      throw new IdentityError(
+        422,
+        `The MyKAD shows a number ending in ${last4(readDigits)}, which does not match the number you entered. Check the number or rescan the card.`
+      );
+    }
+  } else {
+    // SSM is decided automatically too, with the same rule as MyKad:
+    //   verified   = the SSM number on the certificate matches the typed one
+    //                AND it shows the SSM words or the business name
+    //   unverified = anything else (rescan from Profile)
+    const RESCAN =
+      'Rescan your SSM certificate in Profile > Business Registration: lay it flat in good light, fill the frame and avoid glare.';
+    const candidates = await ocrSsmFrom(images[0], id.key);
+    if (candidates.length === 0) {
+      status = 'unverified';
+      note = `We could not read the SSM number on your certificate. ${RESCAN}`;
+    } else if (candidates.some((c) => regsMatch(c, id.key))) {
+      const text = await ocrTextFrom(images[0], (t) => hasSsmWords(t) && nameMatches(entityName, t));
+      const words = hasSsmWords(text);
+      const nameOk = nameMatches(entityName, text);
+      if (words && nameOk) {
+        status = 'verified';
+        note = 'Verified automatically: the SSM number, the certificate and your business name all matched.';
+      } else if (words || nameOk) {
+        status = 'verified';
+        note = nameOk
+          ? 'Verified automatically: the SSM number and your business name matched the certificate.'
+          : 'Verified automatically: the SSM number matched and the document is an SSM certificate.';
+      } else {
+        status = 'unverified';
+        note = `The SSM number matched, but we could not confirm the document is an SSM certificate showing your business name. ${RESCAN}`;
+      }
+    } else {
+      throw new IdentityError(
+        422,
+        `The certificate shows "${candidates[0]}", which does not match the number you entered. Check the number or rescan the certificate.`
+      );
+    }
+  }
+
+  return {
+    idNumber: id.display,
+    idHash: id.idHash,
+    documentHashes,
+    verificationStatus: status,
+    verificationNote: note,
+    verified: status === 'verified',
+    verifiedAt: status === 'verified' ? new Date() : null,
+    verifiedBy: status === 'verified' ? 'ocr' : '',
+    verificationHistory: [{ status, note, by: 'ocr', at: new Date() }],
+  };
 };
 
 
@@ -109,15 +365,15 @@ router.post('/register', async (req, res) => {
       password,
       accountType,
       role,
-      verificationType,
       idNumber,
       entityName,
       division,
       identityCardFront,
       identityCardBack,
       businessCertificate,
-      verified,
     } = req.body;
+    // Note: a 'verified' value sent by the app is ignored on purpose. The
+    // server decides (checkIdentity).
 
     if (!name || !email || !password) {
       return res
@@ -161,6 +417,22 @@ router.post('/register', async (req, res) => {
         .json({ success: false, message: 'An account with this phone number already exists' });
     }
 
+    const isBusiness = accountType === 'business';
+    if (isBusiness && !String(entityName || '').trim()) {
+      return res
+        .status(400)
+        .json({ success: false, message: 'Company / business name is required' });
+    }
+    const identity = await checkIdentity({
+      type: isBusiness ? 'ssm' : 'ic',
+      idNumber,
+      front: identityCardFront && identityCardFront.data,
+      back: identityCardBack && identityCardBack.data,
+      certificate: businessCertificate && businessCertificate.data,
+      name,
+      entityName,
+    });
+
     const hashedPassword = await bcrypt.hash(String(password), 10);
 
     const user = await User.create({
@@ -168,10 +440,10 @@ router.post('/register', async (req, res) => {
       email: normalisedEmail,
       phoneNumber: normalisedPhone,
       password: hashedPassword,
-      accountType: accountType === 'business' ? 'business' : 'personal',
+      accountType: isBusiness ? 'business' : 'personal',
       role: role === 'partner' ? 'partner' : 'farmer',
-      verificationType: verificationType === 'ssm' ? 'ssm' : 'ic',
-      idNumber: String(idNumber).trim(),
+      // Personal accounts verify with MyKad, business accounts with SSM.
+      verificationType: isBusiness ? 'ssm' : 'ic',
       entityName: entityName ? String(entityName).trim() : '',
       division: division ? String(division).trim() : '',
       identityCardFront: {
@@ -198,22 +470,35 @@ router.post('/register', async (req, res) => {
             ? businessCertificate.fileName
             : '',
       },
-      verified:
-        Boolean(verified) ||
-        Boolean(
-          identityCardFront &&
-            identityCardFront.data &&
-            identityCardBack &&
-            identityCardBack.data
-        ),
+      ...identity,
     });
+
+    // MyKad and SSM are both decided automatically now, so this no longer
+    // happens at registration; kept in case a manual 'pending' step returns.
+    if (identity.verificationStatus === 'pending') {
+      notifyAdmins('New account to verify', `${user.name} (${user.email}) registered: ${identity.verificationNote}`);
+    }
 
     return res.status(201).json({
       success: true,
-      message: 'Registration successful',
+      message:
+        identity.verificationStatus === 'verified'
+          ? 'Registration successful. Your account is verified.'
+          : identity.verificationStatus === 'pending'
+            ? 'Registration successful. Your documents are waiting for an admin check.'
+            : `Registration successful, but your account is not verified yet. ${identity.verificationNote}`,
       user: publicUser(user),
     });
   } catch (error) {
+    if (error instanceof IdentityError) {
+      return res.status(error.status).json({ success: false, message: error.message });
+    }
+    if (error && error.code === 11000 && error.keyPattern && error.keyPattern.idHash) {
+      return res.status(409).json({
+        success: false,
+        message: 'This IC / SSM number is already linked to another account.',
+      });
+    }
     if (error && error.code === 11000) {
       return res
         .status(409)
@@ -271,12 +556,218 @@ router.post('/login', async (req, res) => {
       success: true,
       message: 'Login successful',
       user: publicUser(user),
+      token: signToken(user),
+      expiresIn: TOKEN_LIFETIME,
     });
   } catch (error) {
     console.error('Login failed:', error.message);
     return res
       .status(500)
       .json({ success: false, message: 'Login failed, please try again' });
+  }
+});
+
+// GET /api/auth/me
+// Checks a saved login token (used when the app opens with "keep me logged
+// in") and returns the user, like the login response.
+router.get('/me', requireAuth, async (req, res) => {
+  const user = await User.findById(req.user._id);
+  if (!user) return res.status(401).json({ success: false, code: 'AUTH_EXPIRED', message: 'Please log in again' });
+  return res.json({ success: true, user: publicUser(user) });
+});
+
+// POST /api/auth/forgot-password  { identifier }   (email or phone number)
+// Emails a 6-digit code that is valid for 15 minutes. The reply is the same
+// whether or not the account exists, so it can't be used to find accounts.
+router.post('/forgot-password', async (req, res) => {
+  try {
+    const generic = {
+      success: true,
+      message: `If an account matches, a 6-digit code has been sent to its email. It is valid for ${RESET_CODE_MINUTES} minutes.`,
+    };
+    const user = await findByIdentifier(req.body.identifier, '+passwordReset');
+    if (!user) return res.json(generic);
+
+    const last = user.passwordReset && user.passwordReset.requestedAt;
+    if (last && Date.now() - new Date(last).getTime() < RESET_RESEND_SECONDS * 1000) {
+      return res
+        .status(429)
+        .json({ success: false, message: `Please wait a minute before asking for another code.` });
+    }
+
+    const code = String(crypto.randomInt(0, 1000000)).padStart(6, '0');
+    user.passwordReset = {
+      codeHash: hashCode(code),
+      expiresAt: new Date(Date.now() + RESET_CODE_MINUTES * 60 * 1000),
+      attempts: 0,
+      requestedAt: new Date(),
+    };
+    await user.save();
+
+    await sendMail({
+      to: user.email,
+      subject: 'SwkHarvest password reset code',
+      text:
+        `Hi ${user.name},\n\nYour SwkHarvest password reset code is: ${code}\n\n` +
+        `It is valid for ${RESET_CODE_MINUTES} minutes. If you didn't ask for this, ignore this email - ` +
+        `your password stays the same.`,
+      html:
+        `<p>Hi ${user.name},</p><p>Your SwkHarvest password reset code is:</p>` +
+        `<p style="font-size:28px;font-weight:bold;letter-spacing:6px">${code}</p>` +
+        `<p>It is valid for ${RESET_CODE_MINUTES} minutes. If you didn't ask for this, ignore this email - ` +
+        `your password stays the same.</p>`,
+    });
+
+    return res.json({ ...generic, sentTo: maskEmail(user.email) });
+  } catch (error) {
+    console.error('Forgot password failed:', error.message);
+    return res.status(500).json({ success: false, message: 'Could not send the code, please try again' });
+  }
+});
+
+// POST /api/auth/reset-password  { identifier, code, newPassword }
+// Sets a new password and signs the user out everywhere (old tokens stop
+// working). Returns a fresh login so the app can go straight in.
+router.post('/reset-password', async (req, res) => {
+  try {
+    const code = String(req.body.code || '').trim();
+    const newPassword = String(req.body.newPassword || '');
+    if (!/^\d{6}$/.test(code)) {
+      return res.status(400).json({ success: false, message: 'Enter the 6-digit code from the email' });
+    }
+    if (newPassword.length < 6) {
+      return res.status(400).json({ success: false, message: 'Password must be at least 6 characters' });
+    }
+
+    const user = await findByIdentifier(req.body.identifier, '+passwordReset +password');
+    const reset = user && user.passwordReset;
+    const invalid = { success: false, message: 'The code is wrong or has expired. Ask for a new code.' };
+    if (!reset || !reset.codeHash || !reset.expiresAt || new Date(reset.expiresAt).getTime() < Date.now()) {
+      return res.status(400).json(invalid);
+    }
+    if (reset.attempts >= RESET_MAX_ATTEMPTS) {
+      return res.status(429).json({ success: false, message: 'Too many wrong codes. Ask for a new code.' });
+    }
+    const ok = crypto.timingSafeEqual(Buffer.from(hashCode(code)), Buffer.from(reset.codeHash));
+    if (!ok) {
+      user.passwordReset.attempts = (reset.attempts || 0) + 1;
+      await user.save();
+      return res.status(400).json(invalid);
+    }
+
+    user.password = await bcrypt.hash(newPassword, 10);
+    user.tokenVersion = (user.tokenVersion || 0) + 1;
+    user.passwordReset = { codeHash: '', expiresAt: null, attempts: 0, requestedAt: null };
+    user.pushTokens = []; // old devices stop getting pushes too
+    await user.save();
+
+    return res.json({
+      success: true,
+      message: 'Password changed. You are now logged in.',
+      user: publicUser(user),
+      token: signToken(user),
+      expiresIn: TOKEN_LIFETIME,
+    });
+  } catch (error) {
+    console.error('Reset password failed:', error.message);
+    return res.status(500).json({ success: false, message: 'Could not reset the password, please try again' });
+  }
+});
+
+// POST /api/auth/phone-reset/check  { phone }
+// Says whether a phone number belongs to an account, so the app only spends an
+// SMS on numbers that can actually be reset. (Registration already reveals
+// whether a number is taken, so this doesn't leak anything new.)
+router.post('/phone-reset/check', async (req, res) => {
+  try {
+    const phone = normalisePhone(req.body.phone);
+    if (!phone) {
+      return res.status(400).json({ success: false, message: 'Enter a valid Malaysian phone number' });
+    }
+    if (!getAuth()) {
+      return res.status(503).json({ success: false, message: 'SMS password reset is not set up on the server' });
+    }
+    const exists = await User.exists({ phoneNumber: phone });
+    if (!exists) {
+      return res.status(404).json({ success: false, message: 'No account uses this phone number' });
+    }
+    return res.json({ success: true, phone });
+  } catch (error) {
+    console.error('Phone reset check failed:', error.message);
+    return res.status(500).json({ success: false, message: 'Could not check the phone number, please try again' });
+  }
+});
+
+// POST /api/auth/phone-reset  { idToken, newPassword }
+// The app verifies the SMS code with Firebase Auth and sends us the resulting
+// Firebase ID token. We check it with Firebase Admin, take the verified phone
+// number from it and set the new password on the account with that number.
+const PHONE_RESET_MAX_AGE_SECONDS = 15 * 60;
+router.post('/phone-reset', async (req, res) => {
+  try {
+    const idToken = String(req.body.idToken || '');
+    const newPassword = String(req.body.newPassword || '');
+    if (!idToken) {
+      return res.status(400).json({ success: false, message: 'Verify your phone number first' });
+    }
+    if (newPassword.length < 6) {
+      return res.status(400).json({ success: false, message: 'Password must be at least 6 characters' });
+    }
+    const auth = getAuth();
+    if (!auth) {
+      return res.status(503).json({ success: false, message: 'SMS password reset is not set up on the server' });
+    }
+
+    let decoded;
+    try {
+      decoded = await auth.verifyIdToken(idToken);
+    } catch (e) {
+      return res.status(401).json({ success: false, message: 'Phone verification expired. Ask for a new code.' });
+    }
+    const signedInAgo = Date.now() / 1000 - (decoded.auth_time || 0);
+    const phone = normalisePhone(decoded.phone_number);
+    if (!phone || signedInAgo > PHONE_RESET_MAX_AGE_SECONDS) {
+      return res.status(401).json({ success: false, message: 'Phone verification expired. Ask for a new code.' });
+    }
+
+    const user = await User.findOne({ phoneNumber: phone }).select('+password');
+    if (!user) {
+      return res.status(404).json({ success: false, message: 'No account uses this phone number' });
+    }
+
+    user.password = await bcrypt.hash(newPassword, 10);
+    user.tokenVersion = (user.tokenVersion || 0) + 1;
+    user.pushTokens = []; // old devices stop getting pushes too
+    await user.save();
+
+    return res.json({
+      success: true,
+      message: 'Password changed. You are now logged in.',
+      user: publicUser(user),
+      token: signToken(user),
+      expiresIn: TOKEN_LIFETIME,
+    });
+  } catch (error) {
+    console.error('Phone reset failed:', error.message);
+    return res.status(500).json({ success: false, message: 'Could not reset the password, please try again' });
+  }
+});
+
+// POST /api/auth/check-id  { type: 'ic' | 'ssm', idNumber }
+// Checks the number is possible (MyKad date / age / place code, SSM format)
+// and not used by another account, so the app can say so before the last
+// registration step. /register runs the same checks again.
+router.post('/check-id', async (req, res) => {
+  try {
+    const type = req.body.type === 'ssm' ? 'ssm' : 'ic';
+    const id = await checkIdFormatAndDuplicate(type, req.body.idNumber);
+    return res.json({ success: true, idNumber: type === 'ic' ? formatIc(id.key) : id.key });
+  } catch (error) {
+    if (error instanceof IdentityError) {
+      return res.status(error.status).json({ success: false, message: error.message });
+    }
+    console.error('ID check failed:', error.message);
+    return res.status(500).json({ success: false, message: 'Could not check the number, please try again' });
   }
 });
 
@@ -297,13 +788,11 @@ router.post('/scan-ic', async (req, res) => {
     }
 
     for (const buffer of buffers) {
-      const { hits } = await readText(buffer, extractIcNumbers, {
-        whitelist: IC_WHITELIST,
-      });
-      if (hits.length > 0) {
+      const icNumber = await ocrIcFrom(buffer);
+      if (icNumber) {
         return res.json({
           success: true,
-          icNumber: hits[0],
+          icNumber,
           message: 'IC number detected',
         });
       }
@@ -342,16 +831,7 @@ router.post('/verify-ssm', async (req, res) => {
 
     // When we know the number to look for, keep trying processed variants of
     // the image until that number turns up (not just any SSM-shaped token).
-    const { text } = await readText(
-      buffer,
-      (t) => {
-        const nums = extractSsmNumbers(t);
-        return wanted ? nums.filter((n) => regsMatch(n, wanted)) : nums;
-      },
-      { whitelist: SSM_WHITELIST }
-    );
-
-    const candidates = extractSsmNumbers(text);
+    const candidates = await ocrSsmFrom(buffer, wanted);
 
     if (wanted) {
       const match = candidates.some((c) => regsMatch(c, wanted));
@@ -397,3 +877,6 @@ router.post('/verify-ssm', async (req, res) => {
 });
 
 module.exports = router;
+// Used by the Profile rescan (userRoutes) and admin review (adminRoutes).
+module.exports.checkIdentity = checkIdentity;
+module.exports.IdentityError = IdentityError;

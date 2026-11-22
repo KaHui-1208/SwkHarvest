@@ -2,6 +2,7 @@ const express = require('express');
 
 const Request = require('../models/Request');
 const User = require('../models/User');
+const { requireVerified } = require('../utils/verification');
 
 const router = express.Router();
 
@@ -29,13 +30,14 @@ const publicRequest = (request, poster) => ({
   buyerEmail: request.buyerEmail,
   buyerRating: poster && typeof poster.rating === 'number' ? poster.rating : null,
   buyerRatingCount: poster ? poster.ratingCount || 0 : 0,
+  buyerVerified: poster ? poster.verified === true : false,
   createdAt: request.createdAt,
 });
 
 // Attaches each poster's real rating (from their user account) to requests.
 const withPosterRatings = async (requests) => {
   const emails = [...new Set(requests.map((r) => r.buyerEmail))];
-  const users = await User.find({ email: { $in: emails } }).select('email rating ratingCount');
+  const users = await User.find({ email: { $in: emails } }).select('email rating ratingCount verified');
   const byEmail = new Map(users.map((u) => [u.email, u]));
   return requests.map((r) => publicRequest(r, byEmail.get(r.buyerEmail)));
 };
@@ -72,6 +74,7 @@ router.get('/', async (req, res) => {
 // Posts a new sourcing request that stays live for `durationHours`.
 router.post('/', async (req, res) => {
   try {
+    if (!requireVerified(req, res, 'post requests')) return;
     const {
       title,
       category,

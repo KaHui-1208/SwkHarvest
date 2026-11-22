@@ -149,11 +149,82 @@ const ownAccount = (user) => ({
   verificationType: user.verificationType,
   idNumberMasked: maskId(user.idNumber),
   verified: user.verified === true,
+  verificationStatus: user.verificationStatus || (user.verified ? 'verified' : 'unverified'),
+  verificationNote: user.verificationNote || '',
+  isAdmin: user.isAdmin === true,
   profilePhoto: user.profilePhoto || '',
   memberSince: user.createdAt,
   rating: user.rating,
   ratingCount: user.ratingCount || 0,
   addresses: (user.addresses || []).map(publicAddress),
+});
+
+// PUT /api/users/me/verification
+//   { idNumber, identityCardFront, identityCardBack }   (personal, MyKad)
+//   { idNumber, businessCertificate }                   (business, SSM)
+// Images are data URLs. Lets an unverified / pending / rejected user scan
+// their documents again (requirements Part D 5.5). Runs the same server
+// checks as registration.
+router.put('/me/verification', async (req, res) => {
+  try {
+    const { checkIdentity, IdentityError } = require('./authRoutes');
+    const { notifyAdmins } = require('../utils/verification');
+    const user = await User.findById(req.user._id);
+    if (!user) return res.status(404).json({ success: false, message: 'Account not found' });
+    if (user.verified) {
+      return res.status(409).json({ success: false, message: 'Your account is already verified' });
+    }
+
+    const dataOf = (v) => (v && typeof v === 'object' ? v.data : v) || '';
+    const isBusiness = user.accountType === 'business';
+    let identity;
+    try {
+      identity = await checkIdentity({
+        type: isBusiness ? 'ssm' : 'ic',
+        idNumber: req.body.idNumber,
+        front: dataOf(req.body.identityCardFront),
+        back: dataOf(req.body.identityCardBack),
+        certificate: dataOf(req.body.businessCertificate),
+        name: user.name,
+        entityName: user.entityName,
+        excludeId: user._id,
+      });
+    } catch (error) {
+      if (error instanceof IdentityError) {
+        return res.status(error.status).json({ success: false, message: error.message });
+      }
+      throw error;
+    }
+
+    const { verificationHistory, ...fields } = identity;
+    Object.assign(user, fields);
+    if (isBusiness) {
+      user.businessCertificate = { data: dataOf(req.body.businessCertificate), fileName: 'ssm_certificate' };
+    } else {
+      user.identityCardFront = { data: dataOf(req.body.identityCardFront), fileName: 'mykad_front' };
+      user.identityCardBack = { data: dataOf(req.body.identityCardBack), fileName: 'mykad_back' };
+    }
+    await user.save();
+    await User.updateOne(
+      { _id: user._id },
+      { $push: { verificationHistory: { ...verificationHistory[0], by: 'user' } } }
+    );
+    if (identity.verificationStatus === 'pending') {
+      notifyAdmins('Account to verify', `${user.name} (${user.email}) rescanned: ${identity.verificationNote}`);
+    }
+
+    return res.json({
+      success: true,
+      message: identity.verified ? 'Your account is verified.' : identity.verificationNote,
+      account: ownAccount(user),
+    });
+  } catch (error) {
+    if (error && error.code === 11000) {
+      return res.status(409).json({ success: false, message: 'This IC / SSM number is already linked to another account.' });
+    }
+    console.error('Rescan verification failed:', error.message);
+    return res.status(500).json({ success: false, message: 'Could not check your documents, please try again' });
+  }
 });
 
 // GET /api/users/me?email=someone@example.com

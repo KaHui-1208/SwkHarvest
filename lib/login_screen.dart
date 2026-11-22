@@ -3,10 +3,104 @@ import 'package:lucide_icons/lucide_icons.dart';
 import 'registration_screen.dart';
 import 'services/api_service.dart';
 import 'farmer_screen.dart';
+import 'forgot_password_screen.dart';
+import 'services/session.dart';
 import 'widgets/center_notice.dart';
 
+/// Opens the main screen for a logged-in [user] (login response shape) and
+/// clears everything behind it.
+void openHomeFor(BuildContext context, Map<String, dynamic> user) {
+  final name = (user['name'] as String?)?.trim();
+  final email = (user['email'] as String?)?.trim() ?? '';
+  final division = (user['division'] as String?)?.trim() ?? '';
+  final idNumber = (user['idNumber'] as String?)?.trim() ?? '';
+  final verificationCode = idNumber.isEmpty
+      ? ''
+      : (user['verificationType'] == 'ssm' ? 'SSM Reg: $idNumber' : 'MY-IC: $idNumber');
+  Navigator.of(context).pushAndRemoveUntil(
+    MaterialPageRoute(
+      builder: (context) => FarmerScreen(
+        accountType: user['accountType'] as String?,
+        userName: name,
+        userEmail: email,
+        userLoc: division.isEmpty ? null : '$division Division',
+        verificationCode: verificationCode.isEmpty ? null : verificationCode,
+      ),
+    ),
+    (route) => false,
+  );
+}
+
+/// First screen: goes straight into the app when a saved login ("Keep me
+/// logged in") is still valid, otherwise shows the login screen.
+class StartupScreen extends StatefulWidget {
+  const StartupScreen({super.key});
+
+  @override
+  State<StartupScreen> createState() => _StartupScreenState();
+}
+
+class _StartupScreenState extends State<StartupScreen> {
+  @override
+  void initState() {
+    super.initState();
+    _check();
+  }
+
+  Future<void> _check() async {
+    final saved = await Session.restore();
+    if (!mounted) return;
+    if (saved == null) return _toLogin();
+    try {
+      final user = await ApiService.getMe();
+      await Session.updateUser(user);
+      if (!mounted) return;
+      openHomeFor(context, user);
+    } on ApiException catch (e) {
+      if (!mounted) return;
+      if (e.isAuthError) {
+        await Session.end(); // expired or signed out elsewhere
+        if (!mounted) return;
+        _toLogin(message: 'Your session has ended. Please log in again.');
+      } else {
+        // Server not reachable right now: open with the saved details; the
+        // screens retry and a 401 later still logs out.
+        openHomeFor(context, saved.user);
+      }
+    }
+  }
+
+  void _toLogin({String? message}) {
+    Navigator.of(context).pushReplacement(
+      MaterialPageRoute(builder: (_) => LoginScreen(notice: message)),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return const Scaffold(
+      backgroundColor: Colors.white,
+      body: Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(LucideIcons.sprout, size: 48, color: Color(0xFF059669)),
+            SizedBox(height: 12),
+            Text('SwkHarvest', style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold, color: Color(0xFF0F172A))),
+            SizedBox(height: 20),
+            SizedBox(width: 24, height: 24, child: CircularProgressIndicator(strokeWidth: 2, color: Color(0xFF059669))),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
 class LoginScreen extends StatefulWidget {
-  const LoginScreen({super.key});
+  /// Shown once when the screen opens, e.g. "Your session has ended".
+  final String? notice;
+
+  const LoginScreen({super.key, this.notice});
 
   @override
   State<LoginScreen> createState() => _LoginScreenState();
@@ -18,6 +112,18 @@ class _LoginScreenState extends State<LoginScreen> {
   final _passwordController = TextEditingController();
   bool _obscurePassword = true;
   bool _isLoading = false;
+  bool _rememberMe = true;
+
+  @override
+  void initState() {
+    super.initState();
+    final notice = widget.notice;
+    if (notice != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) showCenterNotice(context, SnackBar(content: Text(notice), backgroundColor: const Color(0xFFB45309)));
+      });
+    }
+  }
 
   static const _fieldTextStyle = TextStyle(fontSize: 16, color: Color(0xFF0F172A));
 
@@ -79,19 +185,17 @@ class _LoginScreenState extends State<LoginScreen> {
     setState(() => _isLoading = false);
 
     final user = (result['user'] as Map?)?.cast<String, dynamic>() ?? {};
+    final token = (result['token'] ?? '').toString();
     final name = (user['name'] as String?)?.trim();
     final email = (user['email'] as String?)?.trim() ?? '';
-    final accountType = user['accountType'] as String?;
-    final division = (user['division'] as String?)?.trim() ?? '';
-    final idNumber = (user['idNumber'] as String?)?.trim() ?? '';
-    final verificationType = user['verificationType'] as String?;
-    final verificationCode = idNumber.isEmpty
-        ? ''
-        : (verificationType == 'ssm'
-            ? 'SSM Reg: $idNumber'
-            : 'MY-IC: $idNumber');
+    if (token.isEmpty) {
+      _showErrorDialog('The server did not return a login token. Please update the backend and try again.');
+      return;
+    }
+    await Session.start(token: token, user: user, remember: _rememberMe);
+    if (!mounted) return;
 
-    showCenterNotice(context, 
+    showCenterNotice(context,
       SnackBar(
         content: Row(
           children: [
@@ -105,18 +209,24 @@ class _LoginScreenState extends State<LoginScreen> {
       ),
     );
 
-    Navigator.pushReplacement(
+    openHomeFor(context, user);
+  }
+
+  Future<void> _openForgotPassword() async {
+    final result = await Navigator.push<Map<String, dynamic>>(
       context,
       MaterialPageRoute(
-        builder: (context) => FarmerScreen(
-          accountType: accountType,
-          userName: name,
-          userEmail: email,
-          userLoc: division.isEmpty ? null : '$division Division',
-          verificationCode: verificationCode.isEmpty ? null : verificationCode,
-        ),
+        builder: (_) => ForgotPasswordScreen(initialIdentifier: _emailController.text.trim()),
       ),
     );
+    // After a reset the user is logged in straight away.
+    if (result == null || !mounted) return;
+    final token = (result['token'] ?? '').toString();
+    final user = (result['user'] as Map?)?.cast<String, dynamic>() ?? {};
+    if (token.isEmpty || user.isEmpty) return;
+    await Session.start(token: token, user: user, remember: _rememberMe);
+    if (!mounted) return;
+    openHomeFor(context, user);
   }
 
   void _showErrorDialog(String message) {
@@ -263,19 +373,37 @@ class _LoginScreenState extends State<LoginScreen> {
                             return null;
                           },
                         ),
-                        Align(
-                          alignment: Alignment.centerRight,
-                          child: TextButton(
-                            onPressed: () {},
-                            child: const Text(
-                              'Forgot password?',
-                              style: TextStyle(
-                                color: Color(0xFF059669),
-                                fontWeight: FontWeight.bold,
-                                fontSize: 12,
+                        Row(
+                          children: [
+                            SizedBox(
+                              width: 32,
+                              height: 32,
+                              child: Checkbox(
+                                value: _rememberMe,
+                                activeColor: const Color(0xFF059669),
+                                onChanged: (v) => setState(() => _rememberMe = v ?? true),
                               ),
                             ),
-                          ),
+                            GestureDetector(
+                              onTap: () => setState(() => _rememberMe = !_rememberMe),
+                              child: const Text(
+                                'Keep me logged in',
+                                style: TextStyle(fontSize: 12, color: Color(0xFF334155), fontWeight: FontWeight.w600),
+                              ),
+                            ),
+                            const Spacer(),
+                            TextButton(
+                              onPressed: _isLoading ? null : _openForgotPassword,
+                              child: const Text(
+                                'Forgot password?',
+                                style: TextStyle(
+                                  color: Color(0xFF059669),
+                                  fontWeight: FontWeight.bold,
+                                  fontSize: 12,
+                                ),
+                              ),
+                            ),
+                          ],
                         ),
                         const SizedBox(height: 24),
                         SizedBox(
@@ -335,18 +463,18 @@ class _LoginScreenState extends State<LoginScreen> {
                           style: TextStyle(color: Color(0xFF059669), fontWeight: FontWeight.bold),
                         ),
                       ),
-                  ElevatedButton(
-                    onPressed: () async {
-                      try {
-                        final result = await ApiService.testConnection();
+                  // ElevatedButton(
+                  //   onPressed: () async {
+                  //     try {
+                  //       final result = await ApiService.testConnection();
 
-                        print(result);
-                      } catch (e) {
-                        print('API Error: $e');
-                      }
-                    },
-                    child: const Text('Test API Connection'),
-                  ),
+                  //       print(result);
+                  //     } catch (e) {
+                  //       print('API Error: $e');
+                  //     }
+                  //   },
+                  //   child: const Text('Test API Connection'),
+                  // ),
                     ],
                   ),
                 ),

@@ -13,6 +13,13 @@ const requestRoutes = require('./routes/requestRoutes');
 const orderRoutes = require('./routes/orderRoutes');
 const paymentRoutes = require('./routes/paymentRoutes');
 const notificationRoutes = require('./routes/notificationRoutes');
+const requireAuth = require('./middleware/requireAuth');
+const adminRoutes = require('./routes/adminRoutes');
+const { requireAdmin } = require('./utils/verification');
+
+if (!process.env.JWT_SECRET) {
+  console.error('JWT_SECRET is missing in backend/.env - logins will fail.');
+}
 
 const app = express();
 
@@ -27,13 +34,15 @@ connectDatabase();
 
 app.use('/api', testRoutes);
 app.use('/api/auth', authRoutes);
-app.use('/api/listings', listingRoutes);
-app.use('/api/chats', chatRoutes);
-app.use('/api/users', userRoutes);
-app.use('/api/requests', requestRoutes);
-app.use('/api/orders', orderRoutes);
-app.use('/api/payments', paymentRoutes);
-app.use('/api/notifications', notificationRoutes);
+// Everything below needs a login token (see middleware/requireAuth.js).
+app.use('/api/listings', requireAuth, listingRoutes);
+app.use('/api/chats', requireAuth, chatRoutes);
+app.use('/api/users', requireAuth, userRoutes);
+app.use('/api/requests', requireAuth, requestRoutes);
+app.use('/api/orders', requireAuth, orderRoutes);
+app.use('/api/payments', requireAuth, paymentRoutes);
+app.use('/api/notifications', requireAuth, notificationRoutes);
+app.use('/api/admin', requireAuth, requireAdmin, adminRoutes);
 
 app.get('/', (req, res) => {
   res.json({

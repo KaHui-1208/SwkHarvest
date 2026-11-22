@@ -313,17 +313,59 @@ user's profile from chat.
 Suggested next: a real Feedback directory.
 
 
-SETUP REMINDERS
----------------
-- backend/.env needs:  STRIPE_SECRET_KEY=sk_test_...   (test key only!)
-  (Optional: STRIPE_WEBHOOK_SECRET, PUBLIC_BACKEND_URL)
-- backend/.env is now in .gitignore - NEVER commit it (MongoDB password +
-  Stripe key are inside).
-- After backend changes, restart the backend (npm start / npm run dev).
-  (npm run dev uses nodemon, which restarts by itself on file changes.)
-- Run the app on the tablet with .
-un_tablet.ps1 (tablet on USB).
-- New npm package: stripe (already installed in backend/).
+SETUP REMINDERS (updated 19 Nov 2026)
+-------------------------------------
+backend/.env  (in .gitignore - NEVER commit it)
+  MONGODB_URI=...            MongoDB Atlas connection (password inside)
+  PORT=5000
+  STRIPE_SECRET_KEY=sk_test_...   test key only!
+                             (optional: STRIPE_WEBHOOK_SECRET, PUBLIC_BACKEND_URL)
+  JWT_SECRET=...             signs login tokens - keep secret; changing it
+                             logs everyone out (already added)
+  Password-reset emails (optional - without them the 6-digit code is
+  printed in the backend window):
+  SMTP_HOST=smtp.gmail.com
+  SMTP_PORT=465
+  SMTP_USER=your-gmail@gmail.com
+  SMTP_PASS=16-letter Gmail App password (Google Account > Security >
+            2-Step Verification on > App passwords)
+  MAIL_FROM="SwkHarvest <your-gmail@gmail.com>"   (optional)
+
+Firebase push notifications (project "swkharvest")
+  - backend/firebase-service-account.json   SECRET, in .gitignore
+  - android/app/google-services.json        not secret, OK to commit
+  - Android app ID is com.harvest.swk_harvest (must match Firebase).
+  - Backend prints "Push notifications on (Firebase project: swkharvest)"
+    when the first push is sent.
+  - On the tablet: allow notifications (Settings > Apps > swk_harvest >
+    Notifications if it was refused).
+
+Running
+  - Backend: cd backend, npm run dev (nodemon restarts by itself on file
+    changes; type rs to restart by hand). npm start = without nodemon.
+  - App on the tablet (USB): .\run_tablet.ps1
+    (If blocked: powershell -ExecutionPolicy Bypass -File .\run_tablet.ps1)
+  - PC has a static Wi-Fi IP 192.168.1.200 (= _pcIp in
+    lib/services/api_service.dart). If the tablet can't connect, check
+    ipconfig; run_tablet.ps1 uses the current IP anyway.
+  - After changing AndroidManifest / gradle / adding a plugin: full rebuild
+    (stop the app, run run_tablet.ps1 again), not just hot restart.
+  - Dart code changes: hot restart (R) is enough.
+
+Login
+  - Every API request needs a login token (except /api/auth and the Stripe
+    return page). An old app build without tokens gets "Please log in
+    again" - rebuild it.
+  - "Keep me logged in" keeps the token for 30 days; Sign Out clears it.
+
+Packages (already installed)
+  - backend: stripe, firebase-admin, jsonwebtoken, nodemailer
+  - app: firebase_core, firebase_messaging, flutter_secure_storage
+  - After pulling on another PC: npm install (backend) + flutter pub get.
+
+Testing
+  - Stripe test card: 4242 4242 4242 4242, any future date, any CVC.
+  - Stripe minimum charge in MYR is RM 2.00.
 
 
 NOT COMMITTED YET (git)
