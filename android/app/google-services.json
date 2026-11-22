@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "999674037976",
+    "project_id": "swkharvest",
+    "storage_bucket": "swkharvest.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:999674037976:android:788930b3b128cd664eb9ad",
+        "android_client_info": {
+          "package_name": "com.harvest.swk_harvest"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyCkN1F-_8_KXYA8hpsDqcnRlsphbpqnf_Y"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

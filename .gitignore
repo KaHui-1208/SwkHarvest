@@ -46,4 +46,7 @@ app.*.map.json
 
 # Backend secrets (MongoDB URI, Stripe keys) - never commit
 backend/.env
+# Firebase Admin key (can send pushes as SwkHarvest) - never commit
+backend/firebase-service-account.json
+backend/*firebase-adminsdk*.json
 .env

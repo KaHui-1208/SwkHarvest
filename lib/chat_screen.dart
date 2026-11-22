@@ -67,17 +67,10 @@ class ChatScreen extends StatefulWidget {
   final String? currentUserEmail;
   final String? currentUserName;
 
-  /// Accepted only so the mock screens (buyer_screen.dart, marketplace.dart)
-  /// keep compiling; the real inbox ignores them.
-  final String? initialSelectedUser;
-  final String? initialMessage;
-
   const ChatScreen({
     super.key,
     this.currentUserEmail,
     this.currentUserName,
-    this.initialSelectedUser,
-    this.initialMessage,
   });
 
   @override

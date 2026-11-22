@@ -9,13 +9,40 @@ import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 import 'package:printing/printing.dart';
 import 'package:url_launcher/url_launcher.dart';
+import 'address_book_screen.dart';
 import 'chat_screen.dart';
+import 'feedback_directory_screen.dart';
 import 'location_picker_screen.dart';
 import 'login_screen.dart';
 import 'notification_screen.dart';
 import 'services/api_service.dart';
+import 'services/push_service.dart';
 import 'user_profile_screen.dart';
+import 'sarawak_divisions.dart';
 import 'widgets/center_notice.dart';
+
+/// Listing types. Free, donation and lower price are "surplus" produce and
+/// are always posted under Limited Time.
+const Map<String, String> kListingTypeLabels = {
+  'standard': 'Standard',
+  'free': 'Free',
+  'donation': 'Donation',
+  'discount': 'Lower Price',
+};
+const Map<String, String> kListingTypeHints = {
+  'standard': 'Normal produce at your usual price.',
+  'free': 'Surplus produce given away for free to anyone.',
+  'donation': 'Surplus produce donated to charities, food banks or communities (RM 0).',
+  'discount': 'Surplus produce sold below your usual price.',
+};
+
+/// The listing's type; old listings only have the isFree flag.
+String listingTypeOf(Map<String, dynamic> crop) {
+  final t = (crop['listingType'] ?? '').toString();
+  if (kListingTypeLabels.containsKey(t) && t != 'standard') return t;
+  return crop['isFree'] == true ? 'free' : 'standard';
+}
+
 
 class FarmerScreen extends StatefulWidget {
   final String? accountType; // 'personal' or 'business'
@@ -63,6 +90,9 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
   String _selectedLocation = 'All Locations';
   String _selectedTag = 'All';
   String _selectedRatingSort = 'Default'; // 'Default', 'highest', 'lowest'
+  // Marketplace listing-type filter: 'All', 'Surplus', 'free', 'donation',
+  // 'discount' or 'Limited Time'.
+  String _selectedListingType = 'All';
 
   // Sourcing requests (buyer demands) loaded from the backend database;
   // expired requests are filtered out by the server.
@@ -70,40 +100,104 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
   bool _isLoadingRequests = true;
   String? _requestsError;
 
-  final List<Map<String, dynamic>> _notifications = [
-    {
-      'id': 'fn-1',
-      'title': 'Sourcing Interest Confirmed',
-      'message': 'Kuching Food Terminal has expressed interest in your Bario Red Rice list.',
-      'time': 'Just now',
-      'isRead': false,
-      'type': 'order'
-    },
-    {
-      'id': 'fn-2',
-      'title': 'Market demand is high',
-      'message': 'Miri distributors are actively purchasing pesticide-free local tubers. Check current rates!',
-      'time': '2 hours ago',
-      'isRead': false,
-      'type': 'info'
-    },
-    {
-      'id': 'fn-4',
-      'title': 'Governor Link Hub Secure',
-      'message': 'Your MyKAD verification link is active with Sarawak Digital Identity ledger.',
-      'time': '1 day ago',
-      'isRead': true,
-      'type': 'success'
-    },
-    {
-      'id': 'fn-5',
-      'title': 'Portal Account Verified',
-      'message': 'Welcome to Sarawak Direct Harvest. Secure trading controls initialized.',
-      'time': '2 days ago',
-      'isRead': true,
-      'type': 'success'
+  // The bell's notifications, loaded from the server (new orders, payments,
+  // order steps, reviews, chat messages, deal answers). Refreshed every 15 s.
+  List<Map<String, dynamic>> _notifications = [];
+  Timer? _notificationsTimer;
+
+  Future<void> _loadNotifications() async {
+    final email = widget.userEmail?.toLowerCase().trim() ?? '';
+    if (email.isEmpty) return;
+    try {
+      final items = await ApiService.getNotifications(email);
+      if (!mounted) return;
+      setState(() {
+        _notifications = [
+          for (final n in items)
+            {
+              'id': n['id'].toString(),
+              'title': n['title'] ?? '',
+              'message': n['message'] ?? '',
+              'type': n['type'] ?? 'info',
+              'target': n['target'] ?? '',
+              'isRead': n['isRead'] == true,
+              'time': _timeAgo(DateTime.tryParse(n['createdAt']?.toString() ?? '')?.toLocal()),
+            },
+        ];
+      });
+    } catch (_) {
+      // Keep the last list; the next refresh tries again.
     }
-  ];
+  }
+
+  // "Just now", "5 min ago", "3 hours ago", "2 days ago", or the date.
+  String _timeAgo(DateTime? t) {
+    if (t == null) return '';
+    final d = DateTime.now().difference(t);
+    if (d.inMinutes < 1) return 'Just now';
+    if (d.inMinutes < 60) return '${d.inMinutes} min ago';
+    if (d.inHours < 24) return '${d.inHours} hour${d.inHours == 1 ? '' : 's'} ago';
+    if (d.inDays < 7) return '${d.inDays} day${d.inDays == 1 ? '' : 's'} ago';
+    const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    return '${t.day} ${months[t.month - 1]} ${t.year}';
+  }
+
+  // Tapping a notification marks it read and opens the related tab.
+  void _openNotification(String id) {
+    final idx = _notifications.indexWhere((n) => n['id'] == id);
+    if (idx == -1) return;
+    final n = _notifications[idx];
+    final wasUnread = n['isRead'] == false;
+    final target = n['target'];
+    setState(() {
+      n['isRead'] = true;
+      if (target == 'orders' || target == 'chat') {
+        _showNotifications = false;
+        _bottomNavIndex = target == 'orders' ? 1 : 2;
+      }
+    });
+    if (target == 'orders') {
+      _loadOrders();
+      _startOrdersPolling();
+    } else if (target == 'chat') {
+      _stopOrdersPolling();
+    }
+    final email = widget.userEmail?.toLowerCase().trim() ?? '';
+    if (wasUnread && email.isNotEmpty) {
+      ApiService.markNotificationRead(id, email).catchError((_) {});
+    }
+  }
+
+  // A phone push was tapped: open its tab and mark it read, like tapping it
+  // in the bell list.
+  Future<void> _openFromPush(String target, String? notificationId) async {
+    await _loadNotifications();
+    if (!mounted) return;
+    if (notificationId != null && _notifications.any((n) => n['id'] == notificationId)) {
+      _openNotification(notificationId);
+      return;
+    }
+    if (target == 'orders' || target == 'chat') {
+      setState(() {
+        _showNotifications = false;
+        _bottomNavIndex = target == 'orders' ? 1 : 2;
+      });
+      if (target == 'orders') {
+        _loadOrders();
+        _startOrdersPolling();
+      }
+    }
+  }
+
+  void _markAllNotificationsRead() {
+    setState(() {
+      for (final n in _notifications) {
+        n['isRead'] = true;
+      }
+    });
+    final email = widget.userEmail?.toLowerCase().trim() ?? '';
+    if (email.isNotEmpty) ApiService.markAllNotificationsRead(email).catchError((_) {});
+  }
 
   // Orders loaded from the backend database, created when a buyer accepts a
   // deal in chat. "My Contract" = orders where this user is the seller,
@@ -116,6 +210,265 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
   // Logged-in user's profile photo (data URL), shown on the Profile tab.
   String _myProfilePhoto = '';
   bool _isUploadingPhoto = false;
+
+  // The user's own account from the server (name, phone, division, masked
+  // ID, member since, saved addresses). Empty until loaded.
+  Map<String, dynamic> _myAccount = {};
+
+  /// Current name: the edited one once the account has loaded.
+  String? get _myName {
+    final n = (_myAccount['name'] ?? '').toString().trim();
+    return n.isNotEmpty ? n : widget.userName;
+  }
+
+  /// Home division, e.g. "Kuching Division".
+  String? get _myLoc {
+    final d = (_myAccount['division'] ?? '').toString().trim();
+    if (d.isNotEmpty) return d.endsWith('Division') ? d : '$d Division';
+    return widget.userLoc;
+  }
+
+  List<Map<String, dynamic>> get _myAddresses {
+    final list = _myAccount['addresses'];
+    return list is List ? list.whereType<Map<String, dynamic>>().toList() : [];
+  }
+
+  Future<void> _loadMyAccount() async {
+    final email = widget.userEmail ?? '';
+    if (email.isEmpty) return;
+    try {
+      final account = await ApiService.getMyAccount(email);
+      if (!mounted || account.isEmpty) return;
+      setState(() => _myAccount = account);
+    } catch (_) {
+      // Profile falls back to the login details.
+    }
+  }
+
+  Future<void> _editMyName() async {
+    final email = widget.userEmail ?? '';
+    if (email.isEmpty) return;
+    final controller = TextEditingController(text: _myName ?? '');
+    final newName = await showDialog<String>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: const Text('Edit Name', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+        content: TextField(
+          controller: controller,
+          autofocus: true,
+          maxLength: 60,
+          textCapitalization: TextCapitalization.words,
+          decoration: const InputDecoration(
+            labelText: 'Display name',
+            helperText: 'Shown on your listings, requests and chats',
+            border: OutlineInputBorder(),
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(c), child: const Text('Cancel')),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF059669), foregroundColor: Colors.white),
+            onPressed: () => Navigator.pop(c, controller.text.trim()),
+            child: const Text('Save'),
+          ),
+        ],
+      ),
+    );
+    if (newName == null || newName == _myName) return;
+    await _saveMyAccount(name: newName, done: 'Name updated');
+  }
+
+  Future<void> _editMyPhone() async {
+    final controller = TextEditingController(text: (_myAccount['phoneNumber'] ?? '').toString());
+    final newPhone = await showDialog<String>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: const Text('Phone Number', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+        content: TextField(
+          controller: controller,
+          autofocus: true,
+          keyboardType: TextInputType.phone,
+          decoration: const InputDecoration(
+            labelText: 'Malaysian phone number',
+            hintText: 'e.g. +60123456789',
+            helperText: 'Trade partners call this number about deliveries\nand pickups. You can also log in with it.',
+            helperMaxLines: 3,
+            prefixIcon: Icon(LucideIcons.phone, size: 16),
+            border: OutlineInputBorder(),
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(c), child: const Text('Cancel')),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF059669), foregroundColor: Colors.white),
+            onPressed: () => Navigator.pop(c, controller.text.trim()),
+            child: const Text('Save'),
+          ),
+        ],
+      ),
+    );
+    if (newPhone == null || newPhone.isEmpty || newPhone == _myAccount['phoneNumber']) return;
+    await _saveMyAccount(phoneNumber: newPhone, done: 'Phone number updated');
+  }
+
+  /// Opens the phone's dialer for [phone].
+  Future<void> _callPhone(String phone) async {
+    final number = phone.replaceAll(RegExp(r'[^0-9+]'), '');
+    if (number.isEmpty) return;
+    final ok = await launchUrl(Uri(scheme: 'tel', path: number));
+    if (!ok && mounted) {
+      showCenterNotice(context, SnackBar(content: Text('Could not open the dialer. Call $phone'), backgroundColor: Colors.red));
+    }
+  }
+
+  /// Who to call about an order: the buyer for the seller, the seller for
+  /// the buyer, with Call and Chat buttons.
+  Widget _buildOrderContactCard(Map<String, dynamic> ord, {required bool isSeller, required bool isPickup}) {
+    final name = ((isSeller ? ord['buyer'] : ord['farmer']) ?? (isSeller ? 'Buyer' : 'Seller')).toString();
+    final email = ((isSeller ? ord['buyerEmail'] : ord['sellerEmail']) ?? '').toString();
+    final phone = ((isSeller ? ord['buyerPhone'] : ord['sellerPhone']) ?? '').toString();
+    final String hint;
+    if (isSeller) {
+      hint = isPickup ? 'Call the buyer when the order is ready to collect.' : 'Call the buyer when you arrive.';
+    } else {
+      hint = isPickup ? 'Call the seller when you arrive to collect.' : 'Call the seller about your delivery.';
+    }
+    return Container(
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(
+        color: const Color(0xFFEFF6FF),
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: const Color(0xFFBFDBFE)),
+      ),
+      child: Row(
+        children: [
+          const Icon(LucideIcons.phone, size: 16, color: Color(0xFF1D4ED8)),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  '${isSeller ? 'BUYER' : 'SELLER'}: $name',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: Color(0xFF1E3A8A)),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  phone.isEmpty ? 'No phone number - use chat' : phone,
+                  style: const TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: Color(0xFF0F172A)),
+                ),
+                Text(hint, style: const TextStyle(fontSize: 9.5, color: Color(0xFF475569))),
+              ],
+            ),
+          ),
+          if (phone.isNotEmpty)
+            ElevatedButton.icon(
+              onPressed: () => _callPhone(phone),
+              icon: const Icon(LucideIcons.phoneCall, size: 13),
+              label: const Text('Call', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
+              style: ElevatedButton.styleFrom(
+                backgroundColor: const Color(0xFF059669),
+                foregroundColor: Colors.white,
+                elevation: 0,
+                visualDensity: VisualDensity.compact,
+                padding: const EdgeInsets.symmetric(horizontal: 10),
+              ),
+            ),
+          if (email.isNotEmpty)
+            IconButton(
+              tooltip: 'Chat',
+              visualDensity: VisualDensity.compact,
+              onPressed: () => _openChatWith(contactEmail: email, contactName: name),
+              icon: const Icon(LucideIcons.messageCircle, size: 18, color: Color(0xFF1D4ED8)),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _editMyDivision() async {
+    String? selected = matchSarawakDivision(_myLoc);
+    final picked = await showDialog<String>(
+      context: context,
+      builder: (c) => SimpleDialog(
+        title: const Text('Home Division', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+        children: kSarawakDivisions
+            .map((d) => SimpleDialogOption(
+                  onPressed: () => Navigator.pop(c, d),
+                  child: Row(
+                    children: [
+                      Icon(d == selected ? Icons.radio_button_checked : Icons.radio_button_unchecked,
+                          size: 18, color: const Color(0xFF059669)),
+                      const SizedBox(width: 10),
+                      Text(d),
+                    ],
+                  ),
+                ))
+            .toList(),
+      ),
+    );
+    if (picked == null || picked == selected) return;
+    await _saveMyAccount(division: picked, done: 'Home division updated');
+  }
+
+  Future<void> _saveMyAccount({String? name, String? phoneNumber, String? division, required String done}) async {
+    final email = widget.userEmail ?? '';
+    try {
+      final account = await ApiService.updateMyAccount(email, name: name, phoneNumber: phoneNumber, division: division);
+      ProfileCache.invalidate(email);
+      if (!mounted) return;
+      setState(() => _myAccount = account);
+      if (name != null) {
+        // Listings / requests show the new name after a reload.
+        _loadMarketplaceListings();
+      }
+      showCenterNotice(context, SnackBar(content: Text(done), backgroundColor: const Color(0xFF059669)));
+    } catch (e) {
+      if (!mounted) return;
+      showCenterNotice(
+        context,
+        SnackBar(content: Text(e is ApiException ? e.message : 'Could not save. Please try again.'), backgroundColor: Colors.red),
+      );
+    }
+  }
+
+  Future<void> _openMyAddresses() async {
+    final email = widget.userEmail ?? '';
+    if (email.isEmpty) return;
+    await Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => AddressBookScreen(
+          email: email,
+          defaultRecipientName: _myName ?? '',
+          defaultPhone: (_myAccount['phoneNumber'] ?? '').toString(),
+        ),
+      ),
+    );
+    _loadMyAccount();
+  }
+
+  // Logged-in user's rating from reviews received (null = not reviewed yet).
+  double? _myRating;
+  int _myRatingCount = 0;
+
+  Future<void> _loadMyRating() async {
+    final email = widget.userEmail ?? '';
+    if (email.isEmpty) return;
+    try {
+      final data = await ApiService.getReviews(email);
+      final summary = (data['summary'] as Map<String, dynamic>?) ?? {};
+      if (!mounted) return;
+      setState(() {
+        _myRating = (summary['average'] as num?)?.toDouble();
+        _myRatingCount = (summary['count'] as num?)?.toInt() ?? 0;
+      });
+    } catch (_) {
+      // Keep the last known rating; the card still opens the directory.
+    }
+  }
 
   Future<void> _loadMyProfilePhoto() async {
     final email = widget.userEmail ?? '';
@@ -156,8 +509,20 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    _loadNotifications();
+    _notificationsTimer = Timer.periodic(const Duration(seconds: 15), (_) {
+      if (mounted) _loadNotifications();
+    });
     _loadMyListings();
     _loadMyProfilePhoto();
+    _loadMyRating();
+    _loadMyAccount();
+    // Phone push notifications (when Firebase is set up).
+    PushService.start(
+      email: widget.userEmail?.toLowerCase().trim() ?? '',
+      onOpen: _openFromPush,
+      onForegroundMessage: _loadNotifications,
+    );
     _loadMarketplaceListings();
     _loadRequests();
     _loadOrders();
@@ -354,6 +719,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
   // the other side may have paid or confirmed meanwhile, so reload now.
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && mounted) _loadNotifications();
     if (state == AppLifecycleState.resumed && mounted && _bottomNavIndex == 1 && !_isHistoryOpen) {
       _loadOrders();
     }
@@ -362,6 +728,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _notificationsTimer?.cancel();
     _stopOrdersPolling();
     super.dispose();
   }
@@ -430,6 +797,8 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
       'proofAt': DateTime.tryParse(o['proofAt']?.toString() ?? '')?.toLocal(),
       'sellerEmail': o['sellerEmail'],
       'buyerEmail': o['buyerEmail'],
+      'buyerPhone': (o['buyerPhone'] ?? '').toString(),
+      'sellerPhone': (o['sellerPhone'] ?? '').toString(),
       'scheduledDate': date == null ? null : fmt(date),
     };
   }
@@ -769,6 +1138,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                   setState(() {
                     _showNotifications = !_showNotifications;
                   });
+                  if (_showNotifications) _loadNotifications(); // show the latest
                 },
                 tooltip: 'Notifications',
               ),
@@ -857,7 +1227,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                   : _bottomNavIndex == 2
                       ? ChatScreen(
                           currentUserEmail: widget.userEmail,
-                          currentUserName: widget.userName,
+                          currentUserName: _myName,
                         )
                       : _buildProfileScreen(),
           if (_showNotifications) ...[
@@ -873,21 +1243,8 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
               right: 0,
               child: NotificationScreen(
                 notifications: _notifications,
-                onMarkAllRead: () {
-                  setState(() {
-                    for (var n in _notifications) {
-                      n['isRead'] = true;
-                    }
-                  });
-                },
-                onMarkAsRead: (id) {
-                  setState(() {
-                    final idx = _notifications.indexWhere((n) => n['id'] == id);
-                    if (idx != -1) {
-                      _notifications[idx]['isRead'] = true;
-                    }
-                  });
-                },
+                onMarkAllRead: _markAllNotificationsRead,
+                onMarkAsRead: _openNotification,
                 onClose: () {
                   setState(() {
                     _showNotifications = false;
@@ -1081,7 +1438,15 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
         matchesRating = cropRating < 3.0;
       }
 
-      return matchesSearch && matchesCategory && matchesLocation && matchesTag && matchesRating;
+      final cropType = listingTypeOf(crop);
+      final bool matchesType = switch (_selectedListingType) {
+        'All' => true,
+        'Surplus' => cropType != 'standard',
+        'Limited Time' => crop['isLimitedTime'] == true,
+        _ => cropType == _selectedListingType,
+      };
+
+      return matchesSearch && matchesCategory && matchesLocation && matchesTag && matchesRating && matchesType;
     }).toList();
 
     if (_selectedRatingSort == 'highest' || _selectedRatingSort == '4.9+' || _selectedRatingSort == '4.5+' || _selectedRatingSort == '4.0+') {
@@ -1304,6 +1669,51 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
               ),
               const SizedBox(height: 8),
 
+              // Surplus produce filter (free / donation / lower price / limited time).
+              SizedBox(
+                height: 32,
+                child: ListView(
+                  scrollDirection: Axis.horizontal,
+                  children: const [
+                    ['All', 'All Listings'],
+                    ['Surplus', 'All Surplus'],
+                    ['free', 'Free'],
+                    ['donation', 'Donation'],
+                    ['discount', 'Lower Price'],
+                    ['Limited Time', 'Limited Time'],
+                  ].map((opt) {
+                    final isSelected = _selectedListingType == opt[0];
+                    return Padding(
+                      padding: const EdgeInsets.only(right: 6),
+                      child: ChoiceChip(
+                        avatar: opt[0] == 'All'
+                            ? null
+                            : Icon(opt[0] == 'Limited Time' ? LucideIcons.clock : LucideIcons.leaf,
+                                size: 12, color: isSelected ? Colors.white : const Color(0xFFD97706)),
+                        label: Text(
+                          opt[1],
+                          style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.bold,
+                            color: isSelected ? Colors.white : const Color(0xFF92400E),
+                          ),
+                        ),
+                        selected: isSelected,
+                        showCheckmark: false,
+                        onSelected: (val) {
+                          if (val) setState(() => _selectedListingType = opt[0]);
+                        },
+                        selectedColor: const Color(0xFFD97706),
+                        backgroundColor: const Color(0xFFFFFBEB),
+                        side: BorderSide.none,
+                        padding: const EdgeInsets.symmetric(horizontal: 4),
+                      ),
+                    );
+                  }).toList(),
+                ),
+              ),
+              const SizedBox(height: 8),
+
               Row(
                 children: [
                   Expanded(
@@ -1364,7 +1774,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                 ],
               ),
 
-              if (_searchQuery.isNotEmpty || _selectedCategory != 'All' || _selectedLocation != 'All Locations' || _selectedTag != 'All' || _selectedRatingSort != 'Default') ...[
+              if (_searchQuery.isNotEmpty || _selectedCategory != 'All' || _selectedLocation != 'All Locations' || _selectedTag != 'All' || _selectedRatingSort != 'Default' || _selectedListingType != 'All') ...[
                 const SizedBox(height: 10),
                 Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -1384,6 +1794,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                           _selectedLocation = 'All Locations';
                           _selectedTag = 'All';
                           _selectedRatingSort = 'Default';
+                          _selectedListingType = 'All';
                         });
                       },
                     ),
@@ -1564,6 +1975,93 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
   // Pickup point input in the add / edit listing forms, shown when self-pickup
   // is ticked. The farmer types the address or selects the spot on the map
   // (which also fills in the address).
+  /// "Deliver to" box at checkout: the chosen saved address, tap to change.
+  Widget _buildDeliverToCard({
+    required Map<String, dynamic>? address,
+    required bool hasSavedAddresses,
+    required bool enabled,
+    required VoidCallback onTap,
+  }) {
+    final phone = (address?['phone'] ?? '').toString();
+    return InkWell(
+      borderRadius: BorderRadius.circular(12),
+      onTap: enabled ? onTap : null,
+      child: Container(
+        padding: const EdgeInsets.all(12),
+        decoration: BoxDecoration(
+          color: const Color(0xFFFFF7ED),
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: const Color(0xFFFDBA74)),
+        ),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Padding(
+              padding: EdgeInsets.only(top: 2),
+              child: Icon(LucideIcons.mapPin, size: 18, color: Color(0xFFEA580C)),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: address == null
+                  ? Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text('Deliver to', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Color(0xFF9A3412))),
+                        const SizedBox(height: 2),
+                        Text(
+                          hasSavedAddresses
+                              ? 'Choose one of your saved addresses, or type one below'
+                              : 'Save an address for next time, or type one below',
+                          style: const TextStyle(fontSize: 12, color: Color(0xFF334155)),
+                        ),
+                      ],
+                    )
+                  : Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            const Text('Deliver to', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Color(0xFF9A3412))),
+                            const SizedBox(width: 6),
+                            Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+                              decoration: BoxDecoration(
+                                borderRadius: BorderRadius.circular(3),
+                                border: Border.all(color: const Color(0xFFEA580C)),
+                              ),
+                              child: Text((address['label'] ?? 'Home').toString(),
+                                  style: const TextStyle(fontSize: 9, color: Color(0xFFEA580C), fontWeight: FontWeight.bold)),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          '${address['recipientName']}${phone.isEmpty ? '' : '  |  $phone'}',
+                          style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.bold, color: Color(0xFF0F172A)),
+                        ),
+                        Text(
+                          [address['address'], address['division']]
+                              .where((v) => (v ?? '').toString().isNotEmpty)
+                              .join(', '),
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(fontSize: 11.5, color: Color(0xFF475569)),
+                        ),
+                      ],
+                    ),
+            ),
+            const SizedBox(width: 6),
+            Text(
+              address == null ? (hasSavedAddresses ? 'Choose' : 'Add') : 'Change',
+              style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFFEA580C)),
+            ),
+            const Icon(LucideIcons.chevronRight, size: 16, color: Color(0xFFEA580C)),
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget _buildPickupLocationField({
     required TextEditingController controller,
     required double? lat,
@@ -1804,7 +2302,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
       MaterialPageRoute(
         builder: (context) => ChatConversationScreen(
           currentUserEmail: me,
-          currentUserName: widget.userName ?? me,
+          currentUserName: _myName ?? me,
           contactEmail: contactEmail,
           contactName: contactName,
           initialMessage: initialMessage,
@@ -1927,15 +2425,11 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                           const SizedBox(width: 6),
                           InkWell(
                             onTap: () {
-                              Navigator.push(
+                              openFeedbackDirectory(
                                 context,
-                                MaterialPageRoute(
-                                  builder: (context) => FeedbackDirectoryScreen(
-                                    isFarmer: true,
-                                    currentUserName: 'Ethan',
-                                    targetUserName: crop['farmer'] ?? 'Ethan',
-                                  ),
-                                ),
+                                viewerEmail: widget.userEmail ?? '',
+                                userEmail: (crop['farmerEmail'] ?? '').toString(),
+                                userName: (crop['farmer'] ?? 'Farmer').toString(),
                               );
                             },
                             child: Container(
@@ -1970,7 +2464,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                           const SizedBox(width: 12),
                           const Icon(LucideIcons.mapPin, size: 12, color: Colors.grey),
                           const SizedBox(width: 4),
-                          Text(crop['location'].split(' ')[0], style: const TextStyle(color: Colors.grey, fontSize: 11)),
+                          Text((crop['location'] ?? '').toString().replaceAll(' Division', '').trim().isEmpty ? 'Sarawak' : (crop['location'] ?? '').toString().replaceAll(' Division', '').trim(), style: const TextStyle(color: Colors.grey, fontSize: 11)),
                         ],
                       ),
                       const SizedBox(height: 6),
@@ -1988,21 +2482,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                       const SizedBox(height: 8),
                       Row(
                         children: [
-                          if (crop['isFree'] == true || (crop['price'] as num?) == 0)
-                            Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                              decoration: BoxDecoration(
-                                color: const Color(0xFFD1FAE5),
-                                borderRadius: BorderRadius.circular(6),
-                                border: Border.all(color: const Color(0xFF10B981)),
-                              ),
-                              child: const Text('FREE PRODUCE', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 11, color: Color(0xFF047857))),
-                            )
-                          else
-                          Text(
-                            'RM ${crop['price']}/kg',
-                            style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16, color: Color(0xFF059669)),
-                          ),
+                          Flexible(child: _buildPriceTag(crop)),
                           const SizedBox(width: 12),
                           Text('• ${crop['stock']}kg in reserve', style: const TextStyle(color: Colors.grey, fontSize: 11)),
                         ],
@@ -2024,7 +2504,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                               const Icon(LucideIcons.clock, size: 12, color: Color(0xFFD97706)),
                               const SizedBox(width: 4),
                               Text(
-                                'Limited Deal: ${crop['durationValue'] ?? 24} ${crop['durationUnit'] ?? "Hours"}',
+                                _listingEndsLabel(crop),
                                 style: const TextStyle(color: Color(0xFFB45309), fontSize: 10, fontWeight: FontWeight.bold),
                               ),
                             ],
@@ -2341,6 +2821,55 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
       }
     }
 
+    // The number the seller calls on arrival / when the order is ready.
+    final contactPhoneController = TextEditingController(text: (_myAccount['phoneNumber'] ?? '').toString());
+
+    // Saved address picked for delivery (null = typed / pinned by hand).
+    Map<String, dynamic>? chosenAddress;
+    void useAddress(Map<String, dynamic> a) {
+      chosenAddress = a;
+      final phone = (a['phone'] ?? '').toString();
+      if (phone.isNotEmpty) contactPhoneController.text = phone;
+      final division = (a['division'] ?? '').toString();
+      addressController.text = [
+        '${a['recipientName']}${phone.isEmpty ? '' : ' ($phone)'}',
+        a['address'],
+        if (division.isNotEmpty) division,
+      ].join(', ');
+      deliveryLat = (a['lat'] as num?)?.toDouble();
+      deliveryLng = (a['lng'] as num?)?.toDouble();
+    }
+
+    Future<void> chooseSavedAddress(BuildContext ctx) async {
+      final email = widget.userEmail ?? '';
+      if (email.isEmpty) return;
+      final picked = await Navigator.push<Map<String, dynamic>>(
+        ctx,
+        MaterialPageRoute(
+          builder: (_) => AddressBookScreen(
+            email: email,
+            selectMode: true,
+            selectedId: chosenAddress?['id']?.toString(),
+            defaultRecipientName: _myName ?? '',
+            defaultPhone: (_myAccount['phoneNumber'] ?? '').toString(),
+          ),
+        ),
+      );
+      _loadMyAccount(); // the address book may have changed
+      if (picked == null) return;
+      setSheet(() => useAddress(picked));
+      refreshQuote();
+    }
+
+    // Start with the default saved address, like a "Deliver to" box.
+    if (canDeliver) {
+      final saved = _myAddresses;
+      if (saved.isNotEmpty) {
+        useAddress(saved.firstWhere((a) => a['isDefault'] == true, orElse: () => saved.first));
+        Future.microtask(refreshQuote);
+      }
+    }
+
     if (canDeliver) {
       _deliveryOptions().then((o) {
         setSheet(() {
@@ -2367,6 +2896,9 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
             final double serviceFee = isDelivery ? ((quote?['total'] as num?)?.toDouble() ?? 0) : 0;
             final bool feeReady = !isDelivery || (quote != null && !quoting);
             double totalPrice = rawPrice + serviceFee;
+            // Free / donated produce collected by the buyer costs nothing:
+            // no payment step at all.
+            final bool nothingToPay = rawPrice <= 0 && method == 'collection';
 
             return Container(
               padding: EdgeInsets.only(
@@ -2568,6 +3100,15 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                     ),
                     const SizedBox(height: 12),
 
+                    if (method == 'delivery') ...[
+                      _buildDeliverToCard(
+                        address: chosenAddress,
+                        hasSavedAddresses: _myAddresses.isNotEmpty,
+                        enabled: !isPlacing,
+                        onTap: () => chooseSavedAddress(context),
+                      ),
+                      const SizedBox(height: 8),
+                    ],
                     if (method == 'delivery')
                       _buildPickupLocationField(
                         controller: addressController,
@@ -2578,6 +3119,8 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                           setSheetState(() {
                             deliveryLat = lat;
                             deliveryLng = lng;
+                            // Typing or moving the pin by hand = a one-off address.
+                            chosenAddress = null;
                           });
                           if (pinMoved) refreshQuote();
                         },
@@ -2611,6 +3154,47 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                     ],
                     const SizedBox(height: 16),
 
+                    // Contact number for both delivery and self-pickup.
+                    TextField(
+                      controller: contactPhoneController,
+                      keyboardType: TextInputType.phone,
+                      enabled: !isPlacing,
+                      onChanged: (_) => setSheetState(() {}),
+                      decoration: InputDecoration(
+                        labelText: 'Your contact number *',
+                        hintText: 'e.g. +60123456789',
+                        helperText: method == 'delivery'
+                            ? 'The seller calls this number when they arrive.'
+                            : 'The seller calls this number when your order is ready to collect.',
+                        prefixIcon: const Icon(LucideIcons.phone, size: 16),
+                        border: const OutlineInputBorder(),
+                        isDense: true,
+                        errorText: contactPhoneController.text.trim().isEmpty ? 'Needed so the seller can call you' : null,
+                      ),
+                    ),
+                    const SizedBox(height: 16),
+                    if (nothingToPay)
+                      Container(
+                        padding: const EdgeInsets.all(10),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFECFDF5),
+                          borderRadius: BorderRadius.circular(8),
+                          border: Border.all(color: const Color(0xFF10B981)),
+                        ),
+                        child: const Row(
+                          children: [
+                            Icon(LucideIcons.leaf, size: 16, color: Color(0xFF047857)),
+                            SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                'Nothing to pay - this surplus produce is free. Just collect it at the pickup point.',
+                                style: TextStyle(fontSize: 11, color: Color(0xFF047857), fontWeight: FontWeight.w600),
+                              ),
+                            ),
+                          ],
+                        ),
+                      )
+                    else ...[
                     const Text(
                       'HOW DO YOU WANT TO PAY?',
                       style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: Color(0xFF64748B), letterSpacing: 0.5),
@@ -2648,6 +3232,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                         'you received it and paid, then the seller confirms they collected the cash.',
                         style: const TextStyle(fontSize: 10, color: Color(0xFF64748B)),
                       ),
+                    ],
                     ],
                     const SizedBox(height: 16),
 
@@ -2748,6 +3333,15 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                           );
                           return;
                         }
+                        if (contactPhoneController.text.trim().isEmpty) {
+                          showCenterNotice(this.context,
+                            const SnackBar(
+                              content: Text('Please enter your contact number so the seller can call you.'),
+                              backgroundColor: Colors.red,
+                            ),
+                          );
+                          return;
+                        }
                         final email = widget.userEmail?.toLowerCase().trim() ?? '';
                         if (email.isEmpty) {
                           showCenterNotice(context, 
@@ -2763,7 +3357,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                         try {
                           saved = await ApiService.createOrder(
                             buyerEmail: email,
-                            buyerName: widget.userName,
+                            buyerName: _myName,
                             listingId: crop['id'].toString(),
                             quantity: qty,
                             method: method,
@@ -2775,7 +3369,8 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                             deliveryLat: method == 'delivery' ? deliveryLat : null,
                             deliveryLng: method == 'delivery' ? deliveryLng : null,
                             services: method == 'delivery' ? services.toList() : const [],
-                            paymentOption: paymentOption,
+                            paymentOption: nothingToPay ? 'online' : paymentOption,
+                            contactPhone: contactPhoneController.text.trim(),
                           );
                         } catch (e) {
                           if (bc.mounted) setSheetState(() => isPlacing = false);
@@ -2791,19 +3386,19 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                         final newOrderId = card['id'];
                         setState(() {
                           _myOrders.insert(0, card);
-
-                          _notifications.insert(0, {
-                            'id': 'fn-order-${DateTime.now().millisecondsSinceEpoch}',
-                            'title': '📦 Sourcing Order Placed',
-                            'message': 'Order #$newOrderId placed for ${qty.toInt()}kg of ${crop['name']}. Contract active.',
-                            'time': 'Just now',
-                            'isRead': false,
-                            'type': 'order'
-                          });
                         });
                         if (bc.mounted) Navigator.pop(bc);
                         // Stock went down, so refresh the marketplace.
                         _loadMarketplaceListings();
+                        if (nothingToPay || saved['paymentStatus'] == 'paid') {
+                          showCenterNotice(this.context,
+                            SnackBar(
+                              content: Text('Order #$newOrderId placed. Nothing to pay - collect it at the pickup point.'),
+                              backgroundColor: const Color(0xFF059669),
+                            ),
+                          );
+                          return;
+                        }
                         if (paymentOption == 'cash') {
                           showCenterNotice(this.context,
                             SnackBar(
@@ -2824,7 +3419,9 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                         _payForOrder(card);
                       },
                       child: Text(
-                        paymentOption == 'cash' ? 'Confirm Order (Pay Cash)' : 'Confirm Order & Pay with Stripe',
+                        nothingToPay
+                            ? 'Confirm Free Order'
+                            : paymentOption == 'cash' ? 'Confirm Order (Pay Cash)' : 'Confirm Order & Pay with Stripe',
                         style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
                       ),
                     ),
@@ -2931,18 +3528,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                                   overflow: TextOverflow.ellipsis,
                                 ),
                               ),
-                              if (myCrop['isFree'] == true || (myCrop['price'] as num?) == 0)
-                                Container(
-                                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                                  decoration: BoxDecoration(
-                                    color: const Color(0xFFD1FAE5),
-                                    borderRadius: BorderRadius.circular(4),
-                                    border: Border.all(color: const Color(0xFF10B981)),
-                                  ),
-                                  child: const Text('FREE', style: TextStyle(fontWeight: FontWeight.w800, color: Color(0xFF047857), fontSize: 10)),
-                                )
-                              else
-                              Text('RM ${myCrop['price']}/kg', style: const TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF059669))),
+                              _buildPriceTag(myCrop, compact: true),
                             ],
                           ),
                           const SizedBox(height: 6),
@@ -2954,13 +3540,19 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                             Container(
                               padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
                               decoration: BoxDecoration(
-                                color: const Color(0xFFFFFBEB),
+                                color: myCrop['isExpired'] == true ? const Color(0xFFFEF2F2) : const Color(0xFFFFFBEB),
                                 borderRadius: BorderRadius.circular(4),
-                                border: Border.all(color: const Color(0xFFFCD34D)),
+                                border: Border.all(
+                                    color: myCrop['isExpired'] == true ? const Color(0xFFFCA5A5) : const Color(0xFFFCD34D)),
                               ),
                               child: Text(
-                                'Limited Deal: ${myCrop['durationValue'] ?? 24} ${myCrop['durationUnit'] ?? "Hours"}',
-                                style: const TextStyle(color: Color(0xFFB45309), fontSize: 9, fontWeight: FontWeight.bold),
+                                myCrop['isExpired'] == true
+                                    ? 'ENDED - hidden from Marketplace. Edit to repost.'
+                                    : _listingEndsLabel(myCrop),
+                                style: TextStyle(
+                                    color: myCrop['isExpired'] == true ? const Color(0xFFB91C1C) : const Color(0xFFB45309),
+                                    fontSize: 9,
+                                    fontWeight: FontWeight.bold),
                               ),
                             ),
                           ],
@@ -3368,15 +3960,11 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                                 const SizedBox(width: 6),
                                 InkWell(
                                   onTap: () {
-                                    Navigator.push(
+                                    openFeedbackDirectory(
                                       context,
-                                      MaterialPageRoute(
-                                        builder: (context) => FeedbackDirectoryScreen(
-                                          isFarmer: true,
-                                          currentUserName: 'Ethan',
-                                          targetUserName: req['buyerName'] ?? 'Kuching Food Terminal',
-                                        ),
-                                      ),
+                                      viewerEmail: widget.userEmail ?? '',
+                                      userEmail: (req['buyerEmail'] ?? '').toString(),
+                                      userName: (req['buyerName'] ?? 'Buyer').toString(),
                                     );
                                   },
                                   child: Container(
@@ -3856,7 +4444,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                             'tags': _parseRequestTags(tagsController.text, selectedCategory),
                             'imageUrl': sampleImageUrl,
                             'durationHours': selectedDurationHours,
-                            'buyerName': widget.userName ?? 'User',
+                            'buyerName': _myName ?? 'User',
                             'buyerEmail': widget.userEmail ?? '',
                           });
                         } catch (e) {
@@ -3871,15 +4459,6 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
 
                         setState(() {
                           _buyerRequests.insert(0, created);
-
-                          _notifications.insert(0, {
-                            'id': 'fn-req-${DateTime.now().millisecondsSinceEpoch}',
-                            'title': 'Sourcing Request Live',
-                            'message': 'Successfully broadcasted sourcing request for $title.',
-                            'time': 'Just now',
-                            'isRead': false,
-                            'type': 'info'
-                          });
                         });
 
                         if (bc.mounted) Navigator.pop(bc);
@@ -4160,13 +4739,205 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
     );
   }
 
+  /// "Ends in 5h", "Ends in 2 days" - time left on a limited-time listing.
+  String _listingEndsLabel(Map<String, dynamic> crop) {
+    final end = DateTime.tryParse(crop['expiresAt']?.toString() ?? '');
+    if (end == null) {
+      return 'Limited Deal: ${crop['durationValue'] ?? 24} ${crop['durationUnit'] ?? "Hours"}';
+    }
+    final left = end.toLocal().difference(DateTime.now());
+    if (left.isNegative) return 'Limited Deal: Ended';
+    if (left.inHours < 1) return 'Limited Deal: ends in ${left.inMinutes < 1 ? 1 : left.inMinutes}m';
+    if (left.inDays < 1) return 'Limited Deal: ends in ${left.inHours}h';
+    return 'Limited Deal: ends in ${left.inDays} day${left.inDays == 1 ? '' : 's'}';
+  }
+
+  String _rmText(num? value) {
+    final v = (value ?? 0).toDouble();
+    return v == v.roundToDouble() ? v.toStringAsFixed(0) : v.toStringAsFixed(2);
+  }
+
+  /// Price shown on a listing card for each listing type.
+  Widget _buildPriceTag(Map<String, dynamic> crop, {bool compact = false}) {
+    final type = listingTypeOf(crop);
+    if (type == 'free' || type == 'donation') {
+      final donation = type == 'donation';
+      return Container(
+        padding: EdgeInsets.symmetric(horizontal: compact ? 6 : 8, vertical: compact ? 2 : 3),
+        decoration: BoxDecoration(
+          color: donation ? const Color(0xFFEDE9FE) : const Color(0xFFD1FAE5),
+          borderRadius: BorderRadius.circular(compact ? 4 : 6),
+          border: Border.all(color: donation ? const Color(0xFF8B5CF6) : const Color(0xFF10B981)),
+        ),
+        child: Text(
+          donation ? (compact ? 'DONATION' : 'DONATION (RM 0)') : (compact ? 'FREE' : 'FREE PRODUCE'),
+          style: TextStyle(
+            fontWeight: FontWeight.w800,
+            fontSize: compact ? 10 : 11,
+            color: donation ? const Color(0xFF6D28D9) : const Color(0xFF047857),
+          ),
+        ),
+      );
+    }
+    final price = Text(
+      'RM ${_rmText(crop['price'] as num?)}/kg',
+      style: TextStyle(fontWeight: FontWeight.bold, fontSize: compact ? 14 : 16, color: const Color(0xFF059669)),
+    );
+    final original = (crop['originalPrice'] as num?)?.toDouble();
+    final current = (crop['price'] as num?)?.toDouble() ?? 0;
+    if (type != 'discount' || original == null || original <= current) return price;
+    final off = ((1 - current / original) * 100).round();
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        price,
+        const SizedBox(width: 6),
+        Text(
+          'RM ${_rmText(original)}',
+          style: TextStyle(
+            fontSize: compact ? 10 : 11,
+            color: Colors.grey,
+            decoration: TextDecoration.lineThrough,
+          ),
+        ),
+        const SizedBox(width: 4),
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
+          decoration: BoxDecoration(color: const Color(0xFFDC2626), borderRadius: BorderRadius.circular(4)),
+          child: Text('-$off%',
+              style: const TextStyle(color: Colors.white, fontSize: 9, fontWeight: FontWeight.w800)),
+        ),
+      ],
+    );
+  }
+
+  /// Listing type chips (Standard / Free / Donation / Lower Price) plus the
+  /// matching price and stock fields, shared by the Add and Edit forms.
+  Widget _buildListingTypeFields({
+    required String listingType,
+    required TextEditingController priceController,
+    required TextEditingController originalPriceController,
+    required TextEditingController stockController,
+    required ValueChanged<String> onTypeChanged,
+  }) {
+    final bool zeroPrice = listingType == 'free' || listingType == 'donation';
+    final stockField = TextField(
+      controller: stockController,
+      keyboardType: TextInputType.number,
+      decoration: const InputDecoration(
+        labelText: 'Stock (kg)',
+        hintText: 'e.g. 500',
+        border: OutlineInputBorder(),
+        isDense: true,
+      ),
+    );
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const Text('Listing Type *',
+            style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFF334155))),
+        const SizedBox(height: 6),
+        Wrap(
+          spacing: 6,
+          runSpacing: 6,
+          children: kListingTypeLabels.entries.map((e) {
+            final selected = e.key == listingType;
+            return ChoiceChip(
+              label: Text(e.value,
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.bold,
+                    color: selected ? Colors.white : const Color(0xFF334155),
+                  )),
+              selected: selected,
+              showCheckmark: false,
+              selectedColor: e.key == 'standard' ? const Color(0xFF0F172A) : const Color(0xFF059669),
+              backgroundColor: const Color(0xFFF1F5F9),
+              onSelected: (_) => onTypeChanged(e.key),
+            );
+          }).toList(),
+        ),
+        const SizedBox(height: 6),
+        Text(
+          kListingTypeHints[listingType] ?? '',
+          style: TextStyle(
+            fontSize: 11,
+            color: listingType == 'standard' ? const Color(0xFF64748B) : const Color(0xFF047857),
+          ),
+        ),
+        const SizedBox(height: 12),
+        if (listingType == 'discount') ...[
+          Row(
+            children: [
+              Expanded(
+                child: TextField(
+                  controller: originalPriceController,
+                  keyboardType: TextInputType.number,
+                  decoration: const InputDecoration(
+                    labelText: 'Usual Price (RM/kg)',
+                    hintText: 'e.g. 10.00',
+                    border: OutlineInputBorder(),
+                    isDense: true,
+                    prefixText: 'RM ',
+                  ),
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: TextField(
+                  controller: priceController,
+                  keyboardType: TextInputType.number,
+                  decoration: const InputDecoration(
+                    labelText: 'Lower Price (RM/kg)',
+                    hintText: 'e.g. 6.00',
+                    border: OutlineInputBorder(),
+                    isDense: true,
+                    prefixText: 'RM ',
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          stockField,
+        ] else
+          Row(
+            children: [
+              Expanded(
+                child: TextField(
+                  controller: priceController,
+                  keyboardType: TextInputType.number,
+                  enabled: !zeroPrice,
+                  decoration: InputDecoration(
+                    labelText: zeroPrice
+                        ? 'Price (${listingType == 'donation' ? 'DONATION' : 'FREE'})'
+                        : 'Price (RM/kg)',
+                    hintText: zeroPrice ? '0.00' : 'e.g. 18.50',
+                    border: const OutlineInputBorder(),
+                    isDense: true,
+                    prefixText: zeroPrice ? null : 'RM ',
+                  ),
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(child: stockField),
+            ],
+          ),
+      ],
+    );
+  }
+
   void _showEditHarvestListingSheet(Map<String, dynamic> crop) {
     final nameController = TextEditingController(text: crop['name']);
     final priceController = TextEditingController(text: (crop['price'] ?? 0.0).toString());
     final stockController = TextEditingController(text: (crop['stock'] ?? 0).toString());
     
-    bool isFree = crop['isFree'] == true || (crop['price'] as num?) == 0;
-    bool isLimitedTime = crop['isLimitedTime'] == true;
+    String listingType = listingTypeOf(crop);
+    bool isFree = listingType == 'free' || listingType == 'donation';
+    bool isLimitedTime = crop['isLimitedTime'] == true || listingType != 'standard';
+    final originalPriceController = TextEditingController(
+        text: crop['originalPrice'] == null ? '' : crop['originalPrice'].toString());
     final durationController = TextEditingController(text: (crop['durationValue'] ?? 24).toString());
     String durationUnit = crop['durationUnit'] ?? 'Hours';
     bool offersSelfPickup = _offersSelfPickup(crop);
@@ -4177,6 +4948,9 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
     String? deliveryVehicle = (crop['deliveryVehicle'] ?? '').toString().isEmpty ? null : crop['deliveryVehicle'].toString();
     const categoryOptions = ['Grains', 'Spices', 'Vegetables', 'Fruits', 'Other'];
     String selectedCategory = categoryOptions.contains(crop['category']) ? crop['category'] : 'Vegetables';
+    String selectedDivision = matchSarawakDivision(crop['location']?.toString()) ??
+        matchSarawakDivision(_myLoc) ??
+        kSarawakDivisions.first;
 
     String initialTags = '';
     if (crop['tags'] is List) {
@@ -4250,74 +5024,38 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                       },
                     ),
                     const SizedBox(height: 12),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: TextField(
-                            controller: priceController,
-                            keyboardType: TextInputType.number,
-                            enabled: !isFree,
-                            decoration: InputDecoration(
-                              labelText: isFree ? 'Price (FREE)' : 'Price (RM/kg)',
-                              border: const OutlineInputBorder(),
-                              isDense: true,
-                              prefixText: isFree ? null : 'RM ',
-                            ),
-                          ),
-                        ),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: TextField(
-                            controller: stockController,
-                            keyboardType: TextInputType.number,
-                            decoration: const InputDecoration(
-                              labelText: 'Stock (kg)',
-                              border: OutlineInputBorder(),
-                              isDense: true,
-                            ),
-                          ),
-                        ),
-                      ],
+                    DropdownButtonFormField<String>(
+                      value: selectedDivision,
+                      decoration: const InputDecoration(
+                        labelText: 'Farm Location (Sarawak Division) *',
+                        helperText: 'Buyers filter the Marketplace by this division',
+                        border: OutlineInputBorder(),
+                        isDense: true,
+                      ),
+                      items: kSarawakDivisions
+                          .map((div) => DropdownMenuItem(value: div, child: Text(div)))
+                          .toList(),
+                      onChanged: (val) {
+                        if (val != null) setStateState(() => selectedDivision = val);
+                      },
                     ),
-                                        const SizedBox(height: 8),
-                    Row(
-                      children: [
-                        SizedBox(
-                          height: 24,
-                          width: 24,
-                          child: Checkbox(
-                            value: isFree,
-                            activeColor: const Color(0xFF059669),
-                            onChanged: (val) {
-                              setStateState(() {
-                                isFree = val ?? false;
-                                if (isFree) {
-                                  priceController.text = '0.00';
-                                } else if (priceController.text == '0.00' || priceController.text == '0') {
-                                  priceController.text = '10.00';
-                                }
-                              });
-                            },
-                          ),
-                        ),
-                        const SizedBox(width: 8),
-                        GestureDetector(
-                          onTap: () {
-                            setStateState(() {
-                              isFree = !isFree;
-                              if (isFree) {
-                                priceController.text = '0.00';
-                              } else if (priceController.text == '0.00' || priceController.text == '0') {
-                                priceController.text = '10.00';
-                              }
-                            });
-                          },
-                          child: const Text(
-                            'Set as FREE Produce (RM 0.00)',
-                            style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFF059669)),
-                          ),
-                        ),
-                      ],
+                    const SizedBox(height: 12),
+                    _buildListingTypeFields(
+                      listingType: listingType,
+                      priceController: priceController,
+                      originalPriceController: originalPriceController,
+                      stockController: stockController,
+                      onTypeChanged: (t) => setStateState(() {
+                        listingType = t;
+                        isFree = t == 'free' || t == 'donation';
+                        if (isFree) {
+                          priceController.text = '0.00';
+                        } else if (priceController.text == '0.00' || priceController.text == '0' || priceController.text == '0.0') {
+                          priceController.text = '';
+                        }
+                        // Surplus produce is always posted under Limited Time.
+                        if (t != 'standard') isLimitedTime = true;
+                      }),
                     ),
                     const SizedBox(height: 12),
                     Container(
@@ -4353,14 +5091,25 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                               Switch(
                                 value: isLimitedTime,
                                 activeColor: const Color(0xFFD97706),
-                                onChanged: (val) {
-                                  setStateState(() {
-                                    isLimitedTime = val;
-                                  });
-                                },
+                                // Surplus produce must have a time limit.
+                                onChanged: listingType != 'standard'
+                                    ? null
+                                    : (val) {
+                                        setStateState(() {
+                                          isLimitedTime = val;
+                                        });
+                                      },
                               ),
                             ],
                           ),
+                          if (listingType != 'standard')
+                            const Padding(
+                              padding: EdgeInsets.only(top: 2),
+                              child: Text(
+                                'Required for surplus produce: the listing leaves the Marketplace when the time ends.',
+                                style: TextStyle(fontSize: 10, color: Color(0xFF92400E)),
+                              ),
+                            ),
                           if (isLimitedTime) ...[
                             const SizedBox(height: 8),
                             Row(
@@ -4586,11 +5335,14 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                           final response = await ApiService.updateListing(listingId, {
                             'name': nameController.text.trim(),
                             'category': selectedCategory,
+                            'location': selectedDivision,
                             'price': price,
                             'stock': stock,
                             'tags': tags,
                             'imageUrl': imageUrl,
                             'isFree': isFree,
+                            'listingType': listingType,
+                            'originalPrice': listingType == 'discount' ? double.tryParse(originalPriceController.text.trim()) : null,
                             'isLimitedTime': isLimitedTime,
                             'durationValue': durVal,
                             'durationUnit': durationUnit,
@@ -4611,14 +5363,6 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                             if (idx != -1) {
                               _myListings[idx] = listing;
                             }
-                            _notifications.insert(0, {
-                              'id': 'fn-edit-${DateTime.now().millisecondsSinceEpoch}',
-                              'title': 'Listing Updated',
-                              'message': 'Successfully revised product ${nameController.text} details on the market.',
-                              'time': 'Just now',
-                              'isRead': false,
-                              'type': 'success'
-                            });
                           });
                           _loadMarketplaceListings();
                           Navigator.pop(bc);
@@ -4665,8 +5409,10 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
     final tagsController = TextEditingController();
     final durationController = TextEditingController(text: '24');
     
+    String listingType = 'standard';
     bool isFree = false;
     bool isLimitedTime = false;
+    final originalPriceController = TextEditingController();
     String durationUnit = 'Hours';
     bool offersSelfPickup = true;
     bool offersDelivery = false;
@@ -4675,6 +5421,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
     double? pickupLat;
     double? pickupLng;
     String selectedCategory = 'Vegetables';
+    String selectedDivision = matchSarawakDivision(_myLoc) ?? kSarawakDivisions.first;
     String selectedImageUrl = '';
     bool isCustomImageUploaded = false;
     String pickedFileName = '';
@@ -4742,76 +5489,38 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                       },
                     ),
                     const SizedBox(height: 12),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: TextField(
-                            controller: priceController,
-                            keyboardType: TextInputType.number,
-                            enabled: !isFree,
-                            decoration: InputDecoration(
-                              labelText: isFree ? 'Price (FREE)' : 'Price (RM/kg)',
-                              hintText: isFree ? '0.00' : 'e.g. 18.50',
-                              border: const OutlineInputBorder(),
-                              isDense: true,
-                              prefixText: isFree ? null : 'RM ',
-                            ),
-                          ),
-                        ),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: TextField(
-                            controller: stockController,
-                            keyboardType: TextInputType.number,
-                            decoration: const InputDecoration(
-                              labelText: 'Stock (kg)',
-                              hintText: 'e.g. 500',
-                              border: OutlineInputBorder(),
-                              isDense: true,
-                            ),
-                          ),
-                        ),
-                      ],
+                    DropdownButtonFormField<String>(
+                      value: selectedDivision,
+                      decoration: const InputDecoration(
+                        labelText: 'Farm Location (Sarawak Division) *',
+                        helperText: 'Buyers filter the Marketplace by this division',
+                        border: OutlineInputBorder(),
+                        isDense: true,
+                      ),
+                      items: kSarawakDivisions
+                          .map((div) => DropdownMenuItem(value: div, child: Text(div)))
+                          .toList(),
+                      onChanged: (val) {
+                        if (val != null) setStateState(() => selectedDivision = val);
+                      },
                     ),
-                    const SizedBox(height: 8),
-                    Row(
-                      children: [
-                        SizedBox(
-                          height: 24,
-                          width: 24,
-                          child: Checkbox(
-                            value: isFree,
-                            activeColor: const Color(0xFF059669),
-                            onChanged: (val) {
-                              setStateState(() {
-                                isFree = val ?? false;
-                                if (isFree) {
-                                  priceController.text = '0.00';
-                                } else if (priceController.text == '0.00' || priceController.text == '0') {
-                                  priceController.text = '10.00';
-                                }
-                              });
-                            },
-                          ),
-                        ),
-                        const SizedBox(width: 8),
-                        GestureDetector(
-                          onTap: () {
-                            setStateState(() {
-                              isFree = !isFree;
-                              if (isFree) {
-                                priceController.text = '0.00';
-                              } else if (priceController.text == '0.00' || priceController.text == '0') {
-                                priceController.text = '10.00';
-                              }
-                            });
-                          },
-                          child: const Text(
-                            'Set as FREE Produce (RM 0.00)',
-                            style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFF059669)),
-                          ),
-                        ),
-                      ],
+                    const SizedBox(height: 12),
+                    _buildListingTypeFields(
+                      listingType: listingType,
+                      priceController: priceController,
+                      originalPriceController: originalPriceController,
+                      stockController: stockController,
+                      onTypeChanged: (t) => setStateState(() {
+                        listingType = t;
+                        isFree = t == 'free' || t == 'donation';
+                        if (isFree) {
+                          priceController.text = '0.00';
+                        } else if (priceController.text == '0.00' || priceController.text == '0' || priceController.text == '0.0') {
+                          priceController.text = '';
+                        }
+                        // Surplus produce is always posted under Limited Time.
+                        if (t != 'standard') isLimitedTime = true;
+                      }),
                     ),
                     const SizedBox(height: 12),
                     Container(
@@ -4847,14 +5556,25 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                               Switch(
                                 value: isLimitedTime,
                                 activeColor: const Color(0xFFD97706),
-                                onChanged: (val) {
-                                  setStateState(() {
-                                    isLimitedTime = val;
-                                  });
-                                },
+                                // Surplus produce must have a time limit.
+                                onChanged: listingType != 'standard'
+                                    ? null
+                                    : (val) {
+                                        setStateState(() {
+                                          isLimitedTime = val;
+                                        });
+                                      },
                               ),
                             ],
                           ),
+                          if (listingType != 'standard')
+                            const Padding(
+                              padding: EdgeInsets.only(top: 2),
+                              child: Text(
+                                'Required for surplus produce: the listing leaves the Marketplace when the time ends.',
+                                style: TextStyle(fontSize: 10, color: Color(0xFF92400E)),
+                              ),
+                            ),
                           if (isLimitedTime) ...[
                             const SizedBox(height: 8),
                             Row(
@@ -5075,7 +5795,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                             ? selectedImageUrl
                             : 'https://images.unsplash.com/photo-1596547609652-9cf5d8d76921?auto=format&fit=crop&w=400&q=80';
                         final String farmerEmail = widget.userEmail ?? '';
-                        final String farmerName = widget.userName ?? 'My Farm (You)';
+                        final String farmerName = _myName ?? 'My Farm (You)';
 
                         if (farmerEmail.isEmpty) {
                           showCenterNotice(context, 
@@ -5092,11 +5812,14 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                           final response = await ApiService.createListing({
                             'name': nameController.text.trim(),
                             'category': selectedCategory,
+                            'location': selectedDivision,
                             'price': price,
                             'stock': stock,
                             'tags': tags,
                             'imageUrl': imageUrl,
                             'isFree': isFree,
+                            'listingType': listingType,
+                            'originalPrice': listingType == 'discount' ? double.tryParse(originalPriceController.text.trim()) : null,
                             'isLimitedTime': isLimitedTime,
                             'durationValue': durVal,
                             'durationUnit': durationUnit,
@@ -5111,20 +5834,10 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                           });
 
                           final listing = (response['listing'] as Map?)?.cast<String, dynamic>() ?? {};
-                          final dealSuffix = isLimitedTime ? ', $durVal $durationUnit deal' : '';
-                          final priceLabel = isFree ? 'FREE' : 'RM ${price.toStringAsFixed(2)}/kg';
 
                           if (!mounted) return;
                           setState(() {
                             _myListings.insert(0, listing);
-                            _notifications.insert(0, {
-                              'id': 'fn-add-${DateTime.now().millisecondsSinceEpoch}',
-                              'title': 'Listing Registered',
-                              'message': 'Successfully listed ${nameController.text} ($priceLabel$dealSuffix).',
-                              'time': 'Just now',
-                              'isRead': false,
-                              'type': 'success'
-                            });
                           });
                           _loadMarketplaceListings();
                           Navigator.pop(bc);
@@ -7052,6 +7765,11 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
               lng: ord['pickupLng'] as double?,
             ),
           ],
+          // Phone number of the other side, to call on arrival / at pickup.
+          if (!completed) ...[
+            const SizedBox(height: 10),
+            _buildOrderContactCard(ord, isSeller: isSeller, isPickup: isPickup),
+          ],
           if (proofProvider != null) ...[
             const SizedBox(height: 10),
             InkWell(
@@ -7188,7 +7906,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
       'status': (ord['status'] ?? 'Preparing').toString(),
       'sellerName': ord['farmer'] ?? 'Seller',
       'sellerEmail': ord['sellerEmail'],
-      'buyerName': ord['buyer'] ?? widget.userName ?? 'You',
+      'buyerName': ord['buyer'] ?? _myName ?? 'You',
       'buyerEmail': ord['buyerEmail'] ?? widget.userEmail,
       'method': method,
       'payment': ord['paymentStatus'] == 'paid'
@@ -8010,10 +8728,22 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
 
   Widget _buildProfileScreen() {
     final bool isBusiness = (widget.accountType ?? 'personal') == 'business';
-    final String userEmail = widget.userEmail ?? (isBusiness ? 'business@swkharvest.com' : 'farmer@swkharvest.com');
-    final String userName = widget.userName ?? (isBusiness ? 'ProRestaurantXXX' : 'Ethan');
-    final String userLoc = widget.userLoc ?? (isBusiness ? 'Kuching Commercial Hub' : 'Bario / Limbang Division');
-    final String verificationCode = widget.verificationCode ?? (isBusiness ? 'SSM Reg: 202401009876 (1543210-X)' : 'MY-IC: 750412-13-5891');
+    final String userEmail = widget.userEmail ?? '';
+    final String userName = (_myName ?? '').isNotEmpty ? _myName! : (userEmail.isNotEmpty ? userEmail : 'My Account');
+    final String userLoc = _myLoc ?? 'Not set - tap to choose';
+    final String phone = (_myAccount['phoneNumber'] ?? '').toString();
+    final bool verified = _myAccount['verified'] == true;
+    final String maskedId = (_myAccount['idNumberMasked'] ?? '').toString();
+    final String idLabel = _myAccount['verificationType'] == 'ssm' ? 'SSM Reg.' : 'MyKad';
+    final String credentials = maskedId.isNotEmpty
+        ? '$idLabel $maskedId · ${verified ? 'Verified' : 'Not verified'}'
+        : '-';
+    final DateTime? since = DateTime.tryParse((_myAccount['memberSince'] ?? '').toString())?.toLocal();
+    const months = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+    final String memberSince = since == null ? '-' : '${since.day} ${months[since.month - 1]} ${since.year}';
+    final addresses = _myAddresses;
+    final Map<String, dynamic>? defaultAddress =
+        addresses.isEmpty ? null : addresses.firstWhere((a) => a['isDefault'] == true, orElse: () => addresses.first);
 
     return ListView(
       padding: const EdgeInsets.all(24.0),
@@ -8070,10 +8800,27 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                 ),
               ),
               const SizedBox(height: 16),
-              Text(
-                userName,
-                textAlign: TextAlign.center,
-                style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 20, color: Color(0xFF0F172A)),
+              // Tap the name to edit it.
+              InkWell(
+                borderRadius: BorderRadius.circular(8),
+                onTap: _editMyName,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Flexible(
+                        child: Text(
+                          userName,
+                          textAlign: TextAlign.center,
+                          style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 20, color: Color(0xFF0F172A)),
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      const Icon(LucideIcons.pencil, size: 15, color: Color(0xFF059669)),
+                    ],
+                  ),
+                ),
               ),
               const SizedBox(height: 6),
               Container(
@@ -8095,7 +8842,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                     ),
                     const SizedBox(width: 5),
                     Text(
-                      isBusiness ? 'Business Enterprise Partner' : 'Personal',
+                      isBusiness ? 'Business' : 'Personal',
                       style: TextStyle(
                         color: isBusiness ? const Color(0xFF1D4ED8) : const Color(0xFF059669),
                         fontWeight: FontWeight.bold,
@@ -8114,26 +8861,42 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
           style: TextStyle(fontWeight: FontWeight.bold, fontSize: 11, color: Colors.grey, letterSpacing: 1.1),
         ),
         const SizedBox(height: 12),
-        _buildProfileItem(LucideIcons.mail, 'Email Address', userEmail),
-        _buildProfileItem(LucideIcons.mapPin, isBusiness ? 'Company Location / Hub' : 'Divisional Office', userLoc),
+        _buildProfileItem(LucideIcons.mail, 'Email Address', userEmail.isEmpty ? '-' : userEmail),
+        _buildProfileItem(
+          LucideIcons.phone,
+          'Phone Number',
+          phone.isEmpty ? 'Add your phone number' : phone,
+          onTap: _editMyPhone,
+        ),
+        _buildProfileItem(LucideIcons.map, 'Home Division', userLoc, onTap: _editMyDivision),
         _buildProfileItem(
           isBusiness ? LucideIcons.fileCheck : LucideIcons.shieldCheck,
-          isBusiness ? 'SSM Business Credentials' : 'Official Credentials',
-          verificationCode,
+          isBusiness ? 'Business Registration' : 'Identity',
+          credentials,
         ),
-        _buildProfileItem(LucideIcons.calendar, 'Member Since', 'January 2025'),
+        _buildProfileItem(LucideIcons.calendar, 'Member Since', memberSince),
+        _buildProfileItem(
+          LucideIcons.mapPin,
+          'My Addresses${addresses.isEmpty ? '' : ' (${addresses.length})'}',
+          defaultAddress == null
+              ? 'Add a delivery address'
+              : 'Default: ${defaultAddress['label'] ?? 'Home'} - ${defaultAddress['address']}',
+          onTap: _openMyAddresses,
+        ),
         const SizedBox(height: 12),
         InkWell(
-          onTap: () {
-            Navigator.push(
+          onTap: () async {
+            await Navigator.push(
               context,
               MaterialPageRoute(
                 builder: (context) => FeedbackDirectoryScreen(
-                  isFarmer: true,
-                  currentUserName: userName,
+                  viewerEmail: widget.userEmail ?? '',
+                  userEmail: widget.userEmail ?? '',
+                  userName: userName,
                 ),
               ),
             );
+            _loadMyRating();
           },
           child: Container(
             padding: const EdgeInsets.all(14),
@@ -8146,18 +8909,22 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
               children: [
                 const Icon(Icons.star, color: Colors.amber, size: 20),
                 const SizedBox(width: 14),
-                const Expanded(
+                Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        'View Feedback & Ratings Directory',
-                        style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFF166534)),
+                        _myRating == null
+                            ? 'My Reviews & Feedback'
+                            : 'My Rating: ${_myRating!.toStringAsFixed(1)} ★  ($_myRatingCount review${_myRatingCount == 1 ? '' : 's'})',
+                        style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFF166534)),
                       ),
-                      SizedBox(height: 2),
+                      const SizedBox(height: 2),
                       Text(
-                        'View and filter reviews given by trade partners',
-                        style: TextStyle(fontSize: 10, color: Color(0xFF15803D)),
+                        _myRating == null
+                            ? 'No reviews yet. Trade partners rate you after a completed order.'
+                            : 'See reviews you received and gave',
+                        style: const TextStyle(fontSize: 10, color: Color(0xFF15803D)),
                       ),
                     ],
                   ),
@@ -8183,9 +8950,8 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
     );
   }
 
-  Widget _buildProfileItem(IconData icon, String title, String value) {
-    return Container(
-      margin: const EdgeInsets.only(bottom: 12),
+  Widget _buildProfileItem(IconData icon, String title, String value, {VoidCallback? onTap}) {
+    final card = Container(
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
         color: Colors.white,
@@ -8196,473 +8962,41 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
         children: [
           Icon(icon, color: const Color(0xFF059669), size: 18),
           const SizedBox(width: 14),
-          Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                title,
-                style: const TextStyle(fontSize: 10, color: Colors.grey, fontWeight: FontWeight.bold),
-              ),
-              const SizedBox(height: 2),
-              Text(
-                value,
-                style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFF0F172A)),
-              ),
-            ],
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  title,
+                  style: const TextStyle(fontSize: 10, color: Colors.grey, fontWeight: FontWeight.bold),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  value,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFF0F172A)),
+                ),
+              ],
+            ),
           ),
+          if (onTap != null) const Icon(LucideIcons.chevronRight, size: 16, color: Color(0xFF94A3B8)),
         ],
       ),
+    );
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: onTap == null
+          ? card
+          : InkWell(borderRadius: BorderRadius.circular(12), onTap: onTap, child: card),
     );
   }
 
   void _handleLogout() {
+    PushService.stop(); // this device stops getting this account's pushes
     Navigator.of(context).pushAndRemoveUntil(
       MaterialPageRoute(builder: (context) => const LoginScreen()),
       (Route<dynamic> route) => false,
-    );
-  }
-}
-
-class FeedbackDirectoryScreen extends StatefulWidget {
-  final bool isFarmer;
-  final String currentUserName;
-  final String? targetUserName;
-
-  const FeedbackDirectoryScreen({
-    super.key,
-    required this.isFarmer,
-    required this.currentUserName,
-    this.targetUserName,
-  });
-
-  @override
-  State<FeedbackDirectoryScreen> createState() => _FeedbackDirectoryScreenState();
-}
-
-class _FeedbackDirectoryScreenState extends State<FeedbackDirectoryScreen> {
-  String _timeFilter = 'all'; // 'all', 'today', 'week', 'month', 'selected'
-  DateTime? _selectedDate;
-
-  final List<Map<String, dynamic>> _mockReviews = [
-    {
-      'id': 'rev-1',
-      'fromUser': 'Kuching Food Depot',
-      'toUser': 'Ethan',
-      'role': 'sourcing_partner',
-      'rating': 5,
-      'comment': 'Exceptional highland Bario red rice cargo! Pristine packaging and swift delivery.',
-      'date': '2026-06-22',
-    },
-    {
-      'id': 'rev-2',
-      'fromUser': 'Miri Organic Wholesalers',
-      'toUser': 'Ethan',
-      'role': 'sourcing_partner',
-      'rating': 4,
-      'comment': 'Good fresh tubers supplied. Slightly delayed transit logistics, but high caliber crop as expected.',
-      'date': '2026-06-18',
-    },
-    {
-      'id': 'rev-3',
-      'fromUser': 'Borneo Agro Exporters',
-      'toUser': 'Douglas Panyau',
-      'role': 'sourcing_partner',
-      'rating': 5,
-      'comment': 'Superb midin ferns, extremely crisp. Highly dependable grower from Limbang.',
-      'date': '2026-06-14',
-    },
-    {
-      'id': 'rev-4',
-      'fromUser': 'Ethan',
-      'toUser': 'Kuching Food Terminal',
-      'role': 'farmer',
-      'rating': 5,
-      'comment': 'Excellent prompt escrow release. Clear delivery terminal coordinates.',
-      'date': '2026-06-22',
-    },
-    {
-      'id': 'rev-5',
-      'fromUser': 'Douglas Panyau',
-      'toUser': 'Miri Organic Wholesalers',
-      'role': 'farmer',
-      'rating': 5,
-      'comment': 'Smooth negotiations, pleasant trading support staff.',
-      'date': '2026-05-15',
-    },
-    {
-      'id': 'rev-6',
-      'fromUser': 'Ethan',
-      'toUser': 'Evelyn Wong',
-      'role': 'farmer',
-      'rating': 5,
-      'comment': 'Very systematic trading partner. Escrow contract authorized instant verification.',
-      'date': '2026-06-22',
-    },
-    {
-      'id': 'rev-7',
-      'fromUser': 'Douglas Panyau',
-      'toUser': 'Evelyn Wong',
-      'role': 'farmer',
-      'rating': 4,
-      'comment': 'Professional procurement, clear logistics advice.',
-      'date': '2026-06-16',
-    },
-    {
-      'id': 'rev-8',
-      'fromUser': 'Kuching Food Depot',
-      'toUser': 'Ethan',
-      'role': 'sourcing_partner',
-      'rating': 5,
-      'comment': 'Premium white pepper of outstanding flavor density. Best organic source as certified by Sarawak Direct.',
-      'date': '2026-05-20',
-    }
-  ];
-
-  @override
-  Widget build(BuildContext context) {
-    final userReviews = _mockReviews.where((rev) {
-      if (widget.targetUserName != null) {
-        return rev['toUser'] == widget.targetUserName || rev['fromUser'] == widget.targetUserName;
-      }
-      if (widget.isFarmer) {
-        return rev['toUser'] == 'Ethan' || rev['role'] == 'sourcing_partner';
-      } else {
-        return rev['toUser'] == 'Evelyn Wong' || rev['toUser'] == 'Kuching Food Terminal' || rev['role'] == 'farmer';
-      }
-    }).toList();
-
-    final now = DateTime(2026, 6, 22);
-    final filteredReviews = userReviews.where((rev) {
-      final revDate = DateTime.parse(rev['date']);
-      
-      if (_timeFilter == 'today') {
-        return revDate.year == now.year && revDate.month == now.month && revDate.day == now.day;
-      } else if (_timeFilter == 'week') {
-        int diffDays = now.difference(revDate).inDays;
-        return diffDays >= 0 && diffDays <= 7;
-      } else if (_timeFilter == 'month') {
-        int diffDays = now.difference(revDate).inDays;
-        return diffDays >= 0 && diffDays <= 30;
-      } else if (_timeFilter == 'selected' && _selectedDate != null) {
-        return revDate.year == _selectedDate!.year && 
-               revDate.month == _selectedDate!.month && 
-               revDate.day == _selectedDate!.day;
-      }
-      return true;
-    }).toList();
-
-    double avgRating = 0.0;
-    if (filteredReviews.isNotEmpty) {
-      int sum = 0;
-      for (var r in filteredReviews) {
-        sum += (r['rating'] as int);
-      }
-      avgRating = sum / filteredReviews.length;
-    }
-
-    return Scaffold(
-      backgroundColor: const Color(0xFFF1F5F9),
-      appBar: AppBar(
-        backgroundColor: Colors.white,
-        foregroundColor: const Color(0xFF0F172A),
-        elevation: 0,
-        title: Text(
-          widget.targetUserName != null
-              ? 'Feedbacks: ${widget.targetUserName}'
-              : (widget.isFarmer ? 'Reviews & Feedback' : 'Reviews Directory'),
-          style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
-        ),
-        bottom: PreferredSize(
-          preferredSize: const Size.fromHeight(1.0),
-          child: Divider(color: Colors.grey.shade200, height: 1.0),
-        ),
-      ),
-      body: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          _buildMetricsHeader(filteredReviews.length, avgRating),
-          _buildFilterTabs(context),
-          Expanded(
-            child: filteredReviews.isEmpty
-                ? _buildEmptyState()
-                : ListView.builder(
-                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-                    itemCount: filteredReviews.length,
-                    itemBuilder: (context, idx) {
-                      return _buildReviewTile(filteredReviews[idx]);
-                    },
-                  ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildMetricsHeader(int count, double avg) {
-    return Container(
-      color: Colors.white,
-      padding: const EdgeInsets.all(16),
-      margin: const EdgeInsets.only(bottom: 12),
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-        children: [
-          Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                widget.isFarmer ? 'MY REPUTATION INDEX' : 'SOURCING TRUST INDEX',
-                style: const TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: Colors.grey, letterSpacing: 0.8),
-              ),
-              const SizedBox(height: 4),
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.baseline,
-                textBaseline: TextBaseline.alphabetic,
-                children: [
-                  Text(
-                    count > 0 ? avg.toStringAsFixed(1) : '5.0',
-                    style: const TextStyle(fontSize: 24, fontWeight: FontWeight.bold, color: Color(0xFF0F172A)),
-                  ),
-                  const SizedBox(width: 4),
-                  Row(
-                    children: List.generate(5, (index) {
-                      return Icon(
-                        index < avg.round() ? Icons.star : Icons.star_border,
-                        color: Colors.amber,
-                        size: 16,
-                      );
-                    }),
-                  ),
-                ],
-              )
-            ],
-          ),
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-            decoration: BoxDecoration(
-              color: const Color(0xFFECFDF5),
-              borderRadius: BorderRadius.circular(8),
-              border: Border.all(color: const Color(0xFFA7F3D0)),
-            ),
-            child: Column(
-              children: [
-                Text(
-                  '$count Reviews',
-                  style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: Color(0xFF047857)),
-                ),
-                const Text(
-                  '100% Legit Logs',
-                  style: TextStyle(fontSize: 9, color: Color(0xFF059669)),
-                )
-              ],
-            ),
-          )
-        ],
-      ),
-    );
-  }
-
-  Widget _buildFilterTabs(BuildContext context) {
-    return SizedBox(
-      height: 38,
-      child: ListView(
-        scrollDirection: Axis.horizontal,
-        padding: const EdgeInsets.symmetric(horizontal: 16),
-        children: [
-          _buildTab('All Time', 'all'),
-          _buildTab('Today', 'today'),
-          _buildTab('This Week', 'week'),
-          _buildTab('This Month', 'month'),
-          _buildSelectedTabButton(context),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildTab(String label, String filterKey) {
-    final isSelected = _timeFilter == filterKey;
-    return GestureDetector(
-      onTap: () {
-        setState(() {
-          _timeFilter = filterKey;
-        });
-      },
-      child: Container(
-        margin: const EdgeInsets.only(right: 8),
-        padding: const EdgeInsets.symmetric(horizontal: 14),
-        decoration: BoxDecoration(
-          color: isSelected ? const Color(0xFF059669) : Colors.white,
-          borderRadius: BorderRadius.circular(20),
-          border: Border.all(color: isSelected ? const Color(0xFF059669) : const Color(0xFFCBD5E1)),
-        ),
-        child: Center(
-          child: Text(
-            label,
-            style: TextStyle(
-              fontSize: 11,
-              fontWeight: FontWeight.bold,
-              color: isSelected ? Colors.white : const Color(0xFF475569),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _buildSelectedTabButton(BuildContext context) {
-    String label = 'Select Date...';
-    if (_timeFilter == 'selected' && _selectedDate != null) {
-      label = '${_selectedDate!.year}-${_selectedDate!.month.toString().padLeft(2, '0')}-${_selectedDate!.day.toString().padLeft(2, '0')}';
-    }
-    final isSelected = _timeFilter == 'selected';
-
-    return GestureDetector(
-      onTap: () async {
-        final DateTime? picked = await showDatePicker(
-          context: context,
-          initialDate: DateTime(2026, 6, 22),
-          firstDate: DateTime(2025, 1, 1),
-          lastDate: DateTime(2027, 12, 31),
-        );
-        if (picked != null) {
-          setState(() {
-            _selectedDate = picked;
-            _timeFilter = 'selected';
-          });
-        }
-      },
-      child: Container(
-        margin: const EdgeInsets.only(right: 8),
-        padding: const EdgeInsets.symmetric(horizontal: 14),
-        decoration: BoxDecoration(
-          color: isSelected ? const Color(0xFF0284C7) : Colors.white,
-          borderRadius: BorderRadius.circular(20),
-          border: Border.all(color: isSelected ? const Color(0xFF0284C7) : const Color(0xFFCBD5E1)),
-        ),
-        child: Row(
-          children: [
-            Icon(LucideIcons.calendar, size: 12, color: isSelected ? Colors.white : const Color(0xFF475569)),
-            const SizedBox(width: 4),
-            Text(
-              label,
-              style: TextStyle(
-                fontSize: 11,
-                fontWeight: FontWeight.bold,
-                color: isSelected ? Colors.white : const Color(0xFF475569),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _buildEmptyState() {
-    return Center(
-      child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          Icon(LucideIcons.lineChart, size: 40, color: Colors.grey[400]),
-          const SizedBox(height: 12),
-          const Text(
-            'No reviews found for this time period',
-            style: TextStyle(fontWeight: FontWeight.bold, color: Colors.grey, fontSize: 13),
-          ),
-          const SizedBox(height: 4),
-          const Text(
-            'Try switching date filters above',
-            style: TextStyle(color: Colors.grey, fontSize: 11),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildReviewTile(Map<String, dynamic> rev) {
-    return Container(
-      margin: const EdgeInsets.only(bottom: 12),
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: const Color(0xFFE2E8F0)),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Row(
-                children: [
-                   Container(
-                    width: 28,
-                    height: 28,
-                    decoration: const BoxDecoration(
-                      shape: BoxShape.circle,
-                      color: Color(0xFFF1F5F9),
-                    ),
-                    alignment: Alignment.center,
-                    child: Text(
-                      rev['fromUser'][0].toString().toUpperCase(),
-                      style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 11, color: Color(0xFF475569)),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        rev['fromUser'] ?? 'Trade Partner',
-                        style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12, color: Color(0xFF0F172A)),
-                      ),
-                      Text(
-                        'Role: ${rev['role'] == 'sourcing_partner' ? 'Buyer Terminal' : 'Local Grower'}',
-                        style: const TextStyle(fontSize: 9, color: Colors.grey),
-                      )
-                    ],
-                  ),
-                ],
-              ),
-              Row(
-                children: List.generate(5, (index) {
-                  return Icon(
-                    index < (rev['rating'] as int) ? Icons.star : Icons.star_border,
-                    color: Colors.amber,
-                    size: 12,
-                  );
-                }),
-              )
-            ],
-          ),
-          const SizedBox(height: 10),
-          Text(
-            '"${rev['comment']}"',
-            style: const TextStyle(fontSize: 11.5, fontStyle: FontStyle.italic, color: Color(0xFF334155), height: 1.45),
-          ),
-          const SizedBox(height: 10),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                decoration: BoxDecoration(
-                  color: const Color(0xFFEFF6FF),
-                  borderRadius: BorderRadius.circular(4),
-                  border: Border.all(color: const Color(0xFFDBEAFE)),
-                ),
-                child: const Text(
-                  '✓ VERIFIED TRADE LOG',
-                  style: TextStyle(fontSize: 8, fontWeight: FontWeight.bold, color: Color(0xFF1D4ED8), letterSpacing: 0.3),
-                ),
-              ),
-              Text(
-                rev['date'],
-                style: const TextStyle(fontSize: 9.5, color: Colors.grey, fontWeight: FontWeight.bold),
-              )
-            ],
-          )
-        ],
-      ),
     );
   }
 }

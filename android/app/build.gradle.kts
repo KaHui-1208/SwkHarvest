@@ -20,8 +20,9 @@ android {
     }
 
     defaultConfig {
-        // TODO: Specify your own unique Application ID (https://developer.android.com/studio/build/application-id.html).
-        applicationId = "com.example.swk_harvest"
+        // Must match the Android app registered in Firebase (google-services.json).
+        // The Kotlin code keeps the com.example.swk_harvest package (namespace above).
+        applicationId = "com.harvest.swk_harvest"
         // You can update the following values to match your application needs.
         // For more information, see: https://flutter.dev/to/review-gradle-config.
         minSdk = flutter.minSdkVersion
@@ -41,4 +42,13 @@ android {
 
 flutter {
     source = "../.."
+}
+
+// Firebase push notifications: needs android/app/google-services.json from
+// the Firebase console. Until that file is added the app builds and runs
+// without push (the in-app bell still works).
+if (file("google-services.json").exists()) {
+    apply(plugin = "com.google.gms.google-services")
+} else {
+    logger.warn("google-services.json not found: building without push notifications")
 }

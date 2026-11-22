@@ -4,6 +4,8 @@ const bcrypt = require('bcryptjs');
 const User = require('../models/User');
 const { readText } = require('../utils/ocr');
 
+const { normalisePhone } = require('../utils/phone');
+
 const router = express.Router();
 
 // Matches a Malaysian IC number, e.g. 950212-13-5819
@@ -96,15 +98,6 @@ const dataUrlToBuffer = (value) => {
   }
 };
 
-// Accept "+60 12-345 6789", "0123456789", etc. and return +60XXXXXXXXX,
-// or null if it isn't a valid Malaysian number (8-10 digits after +60).
-const normalisePhone = (value) => {
-  const digits = String(value || '')
-    .replace(/\D/g, '')
-    .replace(/^60/, '')
-    .replace(/^0+/, '');
-  return /^[1-9]\d{7,9}$/.test(digits) ? `+60${digits}` : null;
-};
 
 // POST /api/auth/register
 router.post('/register', async (req, res) => {

@@ -54,8 +54,6 @@ swk_harvest/
 │   ├── login_screen.dart     Login form (email or phone number)
 │   ├── registration_screen.dart  3-step register/verify wizard
 │   ├── farmer_screen.dart    Farmer dashboard (listings, requests, orders, feedback)
-│   ├── buyer_screen.dart     Buyer dashboard (browse, requests, orders, PDF export)
-│   ├── marketplace.dart      Standalone marketplace screen (not currently linked)
 │   ├── chat_screen.dart      In-app messaging UI
 │   ├── notification_screen.dart  Notifications list UI
 │   └── services/
@@ -101,11 +99,9 @@ swk_harvest/
 | Login | `login_screen.dart` | Email or +60 phone number + password, checked by `POST /api/auth/login`. Currently always routes to `FarmerScreen`. Has a **Test API Connection** button that calls `GET /api/test`. |
 | Registration | `registration_screen.dart` | 3 steps: details → IC/SSM verification (mocked) → password. Nothing is persisted. |
 | Farmer dashboard | `farmer_screen.dart` | Bottom nav: Crops / Orders / Messages. Sub‑tabs: My Harvest Listings, Browse Crops, Sourcing Requests. Contracts & orders, buyer demands. Receives `accountType`, `userName`, `userEmail`, `userLoc`, `verificationCode`. |
-| Buyer dashboard | `buyer_screen.dart` | Bottom nav: Market / Orders / Messages. Sub‑tabs: Browse Crops, Sourcing Requests. Exports order documents to PDF (`pdf` + `printing`). **Not reachable from login** (import commented out). |
-| Marketplace | `marketplace.dart` | Full browse/search UI. **Not imported anywhere** — currently orphaned. |
 | Chat | `chat_screen.dart` | Conversation UI with mock messages. Opened from farmer/buyer screens. |
 | Notifications | `notification_screen.dart` | Stateless list of mock notifications. |
-| Feedback directory | defined in both `farmer_screen.dart` and `buyer_screen.dart` | Rating & review browser. Class is **duplicated** across the two files. |
+| Feedback directory | `farmer_screen.dart` | Rating & review browser. |
 
 ### Dependencies (`pubspec.yaml`)
 
@@ -208,11 +204,9 @@ If running on the Android emulator, set the API base URL to
   Order, Message, Rating, Notification) and CRUD routes.
 - **Screen integration** — swap each screen's hard‑coded lists for API calls via
   `frontend/services/api_service.dart`; introduce a state‑management solution.
-- **Routing** — connect `BuyerScreen` to login (route by role) and either link
-  or remove the orphaned `marketplace.dart`.
-- **De‑duplication** — extract the duplicated `FeedbackDirectoryScreen` into a
-  shared file; consider splitting the 5k‑line `farmer_screen.dart` /
-  `buyer_screen.dart`.
+- **Routing** — route users by role after login (the old mock
+  `buyer_screen.dart` / `marketplace.dart` were removed on 19 Nov 2026).
+- **Splitting** — consider splitting the large `farmer_screen.dart`.
 - **Repo hygiene** — track `backend/` in git, add `backend/.gitignore`
   (`node_modules/`, `.env`), remove the stray root `package.json`, and update
   `test/widget_test.dart` (the default counter test does not match this app).

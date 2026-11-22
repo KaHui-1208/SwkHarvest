@@ -6,6 +6,16 @@ const Order = require('../models/Order');
 const Listing = require('../models/Listing');
 const User = require('../models/User');
 const { quoteDelivery, deliveryOptions, FareError, ESCROW_FEE } = require('../utils/deliveryFare');
+const { notify, rm } = require('../utils/notify');
+const { isListingExpired } = require('../utils/listingExpiry');
+const { normalisePhone } = require('../utils/phone');
+
+// Account phone numbers by email, for orders placed before phones were saved
+// on the order.
+const phonesByEmail = async (emails) => {
+  const users = await User.find({ email: { $in: [...new Set(emails.filter(Boolean))] } }).select('email phoneNumber');
+  return new Map(users.map((u) => [u.email, u.phoneNumber || '']));
+};
 
 const router = express.Router();
 
@@ -61,6 +71,8 @@ const publicOrder = (order) => ({
   sellerName: order.sellerName,
   buyerEmail: order.buyerEmail,
   buyerName: order.buyerName,
+  buyerPhone: order.buyerPhone || '',
+  sellerPhone: order.sellerPhone || '',
   createdAt: order.createdAt,
 });
 
@@ -71,6 +83,7 @@ const createOrderFromDeal = async ({ message, conversationId, buyerEmail, names 
   if (existing) return existing;
 
   const { deal } = message;
+  const phones = await phonesByEmail([message.senderEmail, buyerEmail]);
   try {
     return await Order.create({
       orderNumber: `ORD-${String(message._id).slice(-6).toUpperCase()}`,
@@ -85,6 +98,8 @@ const createOrderFromDeal = async ({ message, conversationId, buyerEmail, names 
       sellerName: names.get(message.senderEmail) || message.senderEmail,
       buyerEmail,
       buyerName: names.get(buyerEmail) || buyerEmail,
+      sellerPhone: phones.get(message.senderEmail) || '',
+      buyerPhone: phones.get(buyerEmail) || '',
       conversation: conversationId,
       dealMessage: message._id,
     });
@@ -109,7 +124,19 @@ router.get('/', async (req, res) => {
       createdAt: -1,
     });
 
-    return res.json({ success: true, orders: orders.map(publicOrder) });
+    // Older orders have no phone numbers saved: use the account numbers.
+    const missing = orders.filter((o) => !o.buyerPhone || !o.sellerPhone);
+    const phones = missing.length
+      ? await phonesByEmail(missing.flatMap((o) => [o.buyerEmail, o.sellerEmail]))
+      : new Map();
+    return res.json({
+      success: true,
+      orders: orders.map((o) => ({
+        ...publicOrder(o),
+        buyerPhone: o.buyerPhone || phones.get(o.buyerEmail) || '',
+        sellerPhone: o.sellerPhone || phones.get(o.sellerEmail) || '',
+      })),
+    });
   } catch (error) {
     console.error('Fetch orders failed:', error.message);
     return res.status(500).json({ success: false, message: 'Failed to load orders, please try again' });
@@ -198,10 +225,18 @@ router.post('/', async (req, res) => {
     if (method === 'delivery' && !deliveryAddress) {
       return res.status(400).json({ success: false, message: 'Please enter a delivery address' });
     }
+    // The number the seller calls on arrival / when the order is ready.
+    const contactPhone = req.body.contactPhone ? normalisePhone(req.body.contactPhone) : null;
+    if (req.body.contactPhone && !contactPhone) {
+      return res.status(400).json({ success: false, message: 'Enter a valid Malaysian phone number (+60) so the seller can call you' });
+    }
 
     const listing = await Listing.findById(listingId);
     if (!listing) {
       return res.status(404).json({ success: false, message: 'This listing is no longer available' });
+    }
+    if (isListingExpired(listing)) {
+      return res.status(410).json({ success: false, message: 'This limited-time listing has ended' });
     }
     if (listing.farmerEmail === buyerEmail) {
       return res.status(403).json({ success: false, message: 'You cannot order your own listing' });
@@ -247,7 +282,8 @@ router.post('/', async (req, res) => {
       });
     }
 
-    const buyer = await User.findOne({ email: buyerEmail }).select('name');
+    const buyer = await User.findOne({ email: buyerEmail }).select('name phoneNumber');
+    const seller = await User.findOne({ email: listing.farmerEmail }).select('phoneNumber');
     const pricePerUnit = listing.price || 0;
     const subtotal = Math.round(quantity * pricePerUnit * 100) / 100;
     const _id = new mongoose.Types.ObjectId();
@@ -278,14 +314,38 @@ router.post('/', async (req, res) => {
         sellerName: listing.farmerName,
         buyerEmail,
         buyerName: (buyer && buyer.name) || req.body.buyerName || buyerEmail,
+        buyerPhone: contactPhone || (buyer && buyer.phoneNumber) || '',
+        sellerPhone: (seller && seller.phoneNumber) || '',
         source: 'marketplace',
         listing: listing._id,
+        // Free / donated produce with self-pickup costs nothing, so there is
+        // no payment step: the seller can start straight away.
+        ...(paymentOption === 'online' && subtotal + serviceFee <= 0
+          ? {
+              paymentStatus: 'paid',
+              paidAt: new Date(),
+              amountPaid: 0,
+              paymentMethod: 'Free - no payment needed',
+              sellerPayment: 'held',
+            }
+          : {}),
       });
     } catch (error) {
       // Give the stock back if the order couldn't be saved.
       await Listing.updateOne({ _id: listing._id }, { $inc: { stock: quantity } });
       throw error;
     }
+
+    const qtyText = `${Number.isInteger(quantity) ? quantity : quantity.toFixed(2)} kg ${order.item}`;
+    await notify(order.sellerEmail, {
+      type: 'order',
+      target: 'orders',
+      title: paymentOption === 'cash' ? 'New Cash Order' : 'New Order',
+      message:
+        paymentOption === 'cash'
+          ? `${order.buyerName} ordered ${qtyText} (${order.orderNumber}), paying ${rm(order.totalPrice)} in cash ${method === 'delivery' ? 'on delivery' : 'at pickup'}. You can start preparing it.`
+          : `${order.buyerName} ordered ${qtyText} (${order.orderNumber}) for ${rm(order.totalPrice)}. Waiting for their online payment before you start.`,
+    });
 
     return res.status(201).json({ success: true, order: publicOrder(order) });
   } catch (error) {
@@ -323,6 +383,55 @@ const isCompleted = (order) => order.status === 'Delivered' || flowOf(order).sli
 const PHOTO_STEPS = ['Arrived', 'Picked Up'];
 // Steps the buyer does; the seller does every other step.
 const BUYER_STEPS = ['Received', 'Picked Up'];
+
+// Tells the other side of an order that it moved to [status].
+const notifyStatusChange = async (order, status) => {
+  const ref = `${order.item} (${order.orderNumber})`;
+  const cash = isCash(order);
+  const rateNote = isCompleted(order) ? ' Please rate your trade partner in Orders > History.' : '';
+  const toBuyer = (title, message, type = 'order') => notify(order.buyerEmail, { title, message, type, target: 'orders' });
+  const toSeller = (title, message, type = 'order') => notify(order.sellerEmail, { title, message, type, target: 'orders' });
+
+  switch (status) {
+    case 'Ready to Deliver':
+      return toBuyer('Order Packed', `${order.sellerName || 'The seller'} has packed ${ref} and will send it out soon.`, 'info');
+    case 'On the Way':
+      return toBuyer('Order On the Way', `${order.sellerName || 'The seller'} is delivering ${ref} to you.`);
+    case 'Arrived':
+      return toBuyer(
+        'Order Arrived - Please Confirm',
+        cash
+          ? `${ref} has arrived. Check it, pay ${rm(order.totalPrice)} in cash, then tap "Confirm Received & Cash Paid".`
+          : `${ref} has arrived. Check it, then tap "Confirm Order Received" to release the payment to the seller.`,
+        'alert'
+      );
+    case 'Ready for Pickup':
+      return toBuyer(
+        'Ready for Pickup',
+        `${ref} is ready to collect at ${order.pickupLocation || 'the farm'}.${cash ? ` Bring ${rm(order.totalPrice)} in cash.` : ''}`
+      );
+    case 'Received':
+    case 'Picked Up': {
+      const what = status === 'Received' ? 'received' : 'picked up';
+      if (cash) {
+        return toSeller(
+          'Confirm Cash Collected',
+          `${order.buyerName || 'The buyer'} ${what} ${ref} and says they paid ${rm(order.totalPrice)} in cash. Tap "Confirm Cash Collected" once you have it.`,
+          'alert'
+        );
+      }
+      return toSeller(
+        'Payment Released',
+        `${order.buyerName || 'The buyer'} ${what} ${ref}. ${rm(order.sellerAmount)} has been released to you.${rateNote}`,
+        'success'
+      );
+    }
+    case 'Cash Collected':
+      return toBuyer('Order Completed', `${order.sellerName || 'The seller'} confirmed your cash payment for ${ref}.${rateNote}`, 'success');
+    default:
+      return undefined;
+  }
+};
 
 // PATCH /api/orders/:id/status
 // Body: { email, status, proofImage? }
@@ -429,6 +538,8 @@ router.patch('/:id/status', async (req, res) => {
       return res.status(409).json({ success: false, message: 'This order was just updated, please refresh' });
     }
 
+    await notifyStatusChange(updated, nextStatus);
+
     return res.json({ success: true, order: publicOrder(updated) });
   } catch (error) {
     console.error('Update order status failed:', error.message);
@@ -510,6 +621,14 @@ router.post('/:id/review', async (req, res) => {
     const reviewedEmail = prefix === 'seller' ? updated.sellerEmail : updated.buyerEmail;
     const userRating = await averageRating({ [`${prefix}Email`]: reviewedEmail }, `${prefix}Rating`);
     await User.updateOne({ email: reviewedEmail }, { $set: userRating });
+
+    const reviewerName = prefix === 'seller' ? updated.buyerName : updated.sellerName;
+    await notify(reviewedEmail, {
+      type: 'info',
+      target: 'orders',
+      title: `New ${rating}★ Review`,
+      message: `${reviewerName || 'Your trade partner'} rated you ${rating}/5 for ${updated.item} (${updated.orderNumber}): "${feedback.length > 120 ? `${feedback.slice(0, 117)}...` : feedback}"`,
+    });
 
     // A buyer's review of a marketplace order also rates that listing.
     if (prefix === 'seller' && updated.listing) {

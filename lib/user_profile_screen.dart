@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 
+import 'feedback_directory_screen.dart';
 import 'services/api_service.dart';
 
 const _green = Color(0xFF059669);
@@ -207,6 +208,8 @@ class _UserProfileScreenState extends State<UserProfileScreen> {
     final entity = (p['entityName'] ?? '').toString();
     final division = (p['division'] ?? '').toString();
     final since = DateTime.tryParse((p['memberSince'] ?? '').toString());
+    final rating = (p['rating'] as num?)?.toDouble();
+    final ratingCount = (p['ratingCount'] as num?)?.toInt() ?? 0;
 
     return ListView(
       padding: const EdgeInsets.all(24),
@@ -260,6 +263,36 @@ class _UserProfileScreenState extends State<UserProfileScreen> {
         _infoRow(LucideIcons.shieldCheck, 'Identity', verified ? 'Verified' : 'Not verified yet'),
         if (since != null)
           _infoRow(LucideIcons.calendar, 'Member since', '${since.day}/${since.month}/${since.year}'),
+        const Divider(color: Color(0xFFE2E8F0)),
+        // Rating from completed orders; tap to read the reviews.
+        InkWell(
+          onTap: () => openFeedbackDirectory(
+            context,
+            // Another user's profile: shows the reviews they received.
+            viewerEmail: '',
+            userEmail: widget.email,
+            userName: name,
+          ),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 10),
+            child: Row(
+              children: [
+                const Icon(Icons.star, size: 18, color: Colors.amber),
+                const SizedBox(width: 12),
+                const Text('Rating', style: TextStyle(color: Color(0xFF64748B), fontSize: 13)),
+                const Spacer(),
+                Text(
+                  rating == null
+                      ? 'No reviews yet'
+                      : '${rating.toStringAsFixed(1)} ★ ($ratingCount review${ratingCount == 1 ? '' : 's'})',
+                  style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13, color: Color(0xFF0F172A)),
+                ),
+                const SizedBox(width: 4),
+                const Icon(LucideIcons.chevronRight, size: 16, color: Color(0xFF94A3B8)),
+              ],
+            ),
+          ),
+        ),
         const Divider(color: Color(0xFFE2E8F0)),
         const SizedBox(height: 12),
         Text(

@@ -1,0 +1,279 @@
+SwkHarvest - Requirements Check, 19 Nov 2026
+=============================================
+
+Each objective and scope item (from WORK_LOG_2026-11-09.txt) was checked
+against the code in lib/ and backend/src.
+
+  [DONE]     works for real, saved on the server
+  [PARTIAL]  exists, but something the requirement asks for is missing
+  [MISSING]  not built yet
+
+
+=================================================================
+PART A - OBJECTIVES
+=================================================================
+
+1. Role-based platform connecting farmers and sourcing partners .. [PARTIAL]
+   - Done: role ('farmer' / 'partner') is saved at registration
+     (backend/src/models/User.js).
+   - Missing: the app never uses it. After login EVERYONE opens the same
+     FarmerScreen (lib/login_screen.dart) and sees the same tabs.
+   - Problem: the role is picked from the account type
+     (lib/registration_screen.dart:369): Personal = farmer,
+     Business = partner. So a personal buyer can't be a sourcing partner,
+     and a registered farm business is treated as a partner.
+
+2. Location-based filtering by geographical area ................ [PARTIAL]
+   - Done: Marketplace has a "Division" dropdown (Kuching, Samarahan, ...)
+     and filters on the listing's location (lib/farmer_screen.dart:1103).
+   - BUG: the Add Listing form never sends a location
+     (lib/farmer_screen.dart ~5103, createListing). Every listing is saved
+     with location = '', so picking any division shows NO crops.
+     The location filter doesn't actually work.
+   - Sourcing requests DO save a division (request form, line ~3721).
+
+3. Buyer request feature (post, farmers view and respond) ......... [DONE]
+   - Post / edit / delete requests with category, quantity, max price,
+     tags, duration, emergency flag (backend/src/routes/requestRoutes.js).
+   - Expired requests are hidden by the server.
+   - Farmers respond with "Contact Buyer & Propose" -> chat -> deal
+     proposal -> order.
+
+4. User verification with MyKad or business registration ....... [PARTIAL]
+   - Done: MyKad front + back upload with OCR scan (/api/auth/scan-ic);
+     SSM certificate OCR with number matching (/api/auth/verify-ssm).
+   - Weak points:
+     a) If OCR fails, typing ANY 12 digits marks the account as verified
+        (lib/registration_screen.dart:236-244).
+     b) The server believes the 'verified' value the app sends, and also
+        marks anyone who uploaded two images as verified
+        (backend/src/routes/authRoutes.js ~208).
+     c) The same IC number can register more than one account.
+     d) No "Verified" badge shown to other users, so the trust benefit isn't
+        visible. (Check whether your report needs one.)
+
+5. Rating and feedback after transactions ...................... [PARTIAL]
+   - Done: after an order is Received / Picked Up, both sides can rate;
+     saved via POST /api/orders/:id/review and updates the user's and
+     listing's rating.
+   - Missing:
+     a) No server route to READ reviews.
+     b) "Feedback & Ratings Directory" shows 8 built-in sample reviews
+        ("Ethan", "Douglas Panyau"...) (lib/farmer_screen.dart ~8250).
+     c) Review links use the fixed name "Ethan"; date filter uses a fixed
+        date (22 Jun 2026).
+     d) Profile doesn't show your own rating / number of reviews.
+
+6. Categorized listings: standard, free and low-cost produce ... [PARTIAL]
+   - Done: standard (priced) listings; "Free" checkbox (price = 0);
+     "Limited Time" switch with duration (hours/days).
+   - Missing:
+     a) No "Donation" option.
+     b) No "Lower price / discounted" option (e.g. original price vs.
+        surplus price).
+     c) Limited-time listings NEVER expire. The duration is saved but no
+        expiry date is worked out, and GET /api/listings returns every
+        listing (backend/src/routes/listingRoutes.js:63).
+     d) No filter / section in the Marketplace to browse only Free /
+        Donation / Low-cost / Limited-time produce.
+
+7. In-app messaging between farmers and sourcing partners .......... [DONE]
+   - Real chat saved on the server, deal proposals, open the other
+     user's profile, chat notifications.
+
+
+=================================================================
+PART B - SCOPE
+=================================================================
+
+1. FARMER
+   Register and login ............................................ [DONE]
+     (no "Forgot password", no "stay logged in", no login tokens)
+   Verify identity using MyKad ................................. [PARTIAL]
+     (see Objective 4)
+   Add / manage products (name, image, quantity, category) ........ [DONE]
+     (image from camera or gallery; edit and delete work)
+   Add tags to products ........................................... [DONE]
+   View and respond to requests from sourcing partners ............ [DONE]
+   Chat with sourcing partners .................................... [DONE]
+   Post extra produce as free / donation / lower price,
+     under a limited time category ............................. [PARTIAL]
+     (only Free + Limited Time; no Donation, no Lower price, no expiry)
+   Give feedback and rating to sourcing partners ............... [PARTIAL]
+     (can give, but nobody can see it)
+
+2. SOURCING PARTNER
+   Register and login ............................................ [DONE]
+   Verify identity using MyKad ................................. [PARTIAL]
+     (business accounts go through SSM, not MyKad; a personal account
+      can't become a sourcing partner - see Objective 1)
+   Search products by location, category and tags .............. [PARTIAL]
+     (category + tags + text search work; location is broken)
+   Chat with farmers .............................................. [DONE]
+   Post requests for products needed .............................. [DONE]
+   Post extra produce (free / donation / lower price,
+     limited time) ............................................. [PARTIAL]
+     (same as farmer - every user has the same screen)
+   Give feedback and rating to farmers ......................... [PARTIAL]
+
+3. SYSTEM
+   Support two types of users .................................. [PARTIAL]
+   Search by location, category and tags ....................... [PARTIAL]
+   MyKad verification for user trust ........................... [PARTIAL]
+   Feedback and rating system .................................. [PARTIAL]
+   Limited-time surplus (free / donation / lower price) ........ [PARTIAL]
+   Notifications for messages and updates ......................... [DONE]
+     (in-app bell, saved on the server; no phone push notifications
+      when the app is closed - fine unless your scope says "push")
+
+
+=================================================================
+PART C - SUMMARY
+=================================================================
+
+  DONE:     Buyer requests, Messaging, Notifications, Product management,
+            Tags, Register / login
+  PARTIAL:  Roles, Location search, Verification, Ratings,
+            Free / donation / low-cost listings
+  MISSING:  nothing is completely missing, but Donation, Lower price and
+            listing expiry don't exist at all
+
+Built but NOT in your scope (fine to keep; mention it as extra in your
+report): Stripe + cash payments, delivery fee by vehicle / distance,
+order status steps with photo proof, escrow / My Earnings, invoices + PDF.
+
+
+=================================================================
+PART D - WHAT TO DO FIRST (in order)
+=================================================================
+
+1. FIX LOCATION ON LISTINGS   >>> DONE 19 Nov: "Farm Location (Sarawak
+   Division) *" dropdown added to Add + Edit Listing; it is saved and the
+   Division filter now matches. Old listings still need editing once. <<<
+   - Add a "Sarawak Division" dropdown to the Add / Edit Listing form (copy
+     the one from the request form) and send 'location' in createListing /
+     updateListing.
+   - Or fill it automatically from the farmer's division at registration.
+   - Edit existing listings so they get a division.
+   -> Makes Objective 2 work.
+
+2. SURPLUS CATEGORIES: FREE / DONATION / LOWER PRICE + EXPIRY   (medium)
+   >>> DONE 19 Nov:
+   - Listing form: "Listing Type *" chips Standard / Free / Donation /
+     Lower Price. Lower Price asks for Usual Price + Lower Price (server
+     refuses if lower >= usual). Free / Donation are RM 0.
+   - Surplus types are always Limited Time (switch locked on).
+   - New Listing fields: listingType, originalPrice, expiresAt.
+     Old listings with only isFree still work (count as "free").
+   - Server hides ended listings from the Marketplace and refuses orders
+     on them. My Listings shows "ENDED - Edit to repost"; saving the
+     edit restarts the timer.
+   - Cards: FREE / DONATION badge, Lower Price shows the usual price
+     crossed out + "-40%", "Limited Deal: ends in 5h".
+   - Marketplace filter row: All Listings / All Surplus / Free / Donation /
+     Lower Price / Limited Time.
+   - Free/donation + self-pickup = RM 0 order: no payment step, the seller
+     can start straight away ("Confirm Free Order").
+   - New file: backend/src/utils/listingExpiry.js
+   - Tested on the live backend (test data deleted).
+   <<<
+   - Replace the "Free" checkbox with a listing type:
+     Standard / Free / Donation / Lower Price.
+     Lower Price: keep the original price and show it crossed out next to
+     the surplus price.
+   - Save an expiresAt date for limited-time listings; the server hides
+     expired ones (same as requestRoutes.js does for requests).
+   - Add a "Surplus / Limited Time" filter chip in the Marketplace.
+   -> Makes Objective 6 and the surplus scope items work. This is the
+      main "reduce food waste" point of the project, so examiners will
+      look for it.
+
+3. REAL FEEDBACK & RATINGS DIRECTORY                          (medium)
+   >>> DONE 19 Nov:
+   - New route GET /api/users/reviews?email= -> summary (average, count,
+     how many of each star), reviews received, reviews given. Built from
+     the ratings saved on completed orders (marketplace + chat deals).
+   - New screen lib/feedback_directory_screen.dart (replaces the old one
+     with 8 sample reviews):
+       own page: "Received (n)" / "Given (n)" tabs
+       anyone else: the reviews they received
+       rating summary with star bars, filters by date (real today's
+       date) and by stars, pull to refresh, tap a reviewer to open their
+       profile, each review shows the item + order number.
+   - Links fixed: listing rating badge -> that farmer's reviews; request
+     rating badge -> that buyer's reviews (no more fixed "Ethan").
+   - Profile tab card shows "My Rating: 5.0 ★ (3 reviews)".
+   - Public profile (from chat) shows a Rating row -> their reviews.
+   - /api/users/profile now also returns rating + ratingCount.
+   <<<
+   - New route GET /api/reviews?email= (reviews received + given).
+   - Replace the 8 sample reviews and the fixed "Ethan" / fixed date.
+   - Show the rating + review count on the profile and the public profile.
+   -> Makes Objective 5 work.
+
+4. USE THE ROLES                                              (medium)
+   - Let users pick Farmer or Sourcing Partner at registration, separately
+     from Personal / Business.
+   - Show / hide tabs by role. Example: only farmers see "Contact Buyer &
+     Propose" and My Listings; only partners post requests (decide what
+     your report says each role can do - see Part B).
+   -> Makes Objective 1 and "Support two types of users" work.
+
+5. TIGHTEN VERIFICATION                                       (small)
+   - Server sets 'verified' only after its own OCR check; don't trust the
+     app's value.
+   - If OCR fails, save the account as "Pending verification" instead of
+     verified.
+   - Block a second account with the same IC / SSM number.
+   - Show a "Verified" badge on profiles, listings and requests.
+   -> Makes Objective 4 stronger.
+
+6. AFTER THE OBJECTIVES ARE MET (nice to have)
+   - Profile: edit name / location, remove the sample
+     values.
+     >>> DONE 19 Nov:
+     - Tap the name to edit it. The new name is copied to your listings,
+       requests and chats (past orders keep the old name).
+     - Home Division is editable (also the default for new listings).
+     - Address book (like Shopee): Profile > My Addresses. Up to 10
+       addresses, each with recipient, phone, division, address, map pin
+       (required, for the delivery fee), label Home / Work / Farm / Other,
+       and one Default.
+     - Checkout: "Deliver to" box starts with your default address;
+       "Change" opens the address list (you can add one there too).
+       Typing / pinning by hand still works for a one-off address.
+     - Sample values removed: real Member Since, phone, MyKad / SSM shown
+       masked (•••• 5891) + Verified / Not verified.
+     - Phone number on Profile: tap to add / change (checked as a valid
+       +60 number, must not belong to another account - it is also a
+       login ID).
+     - Checkout: "Your contact number *" (from the chosen address or the
+       profile) for delivery AND self-pickup. Saved on the order
+       (buyerPhone, sellerPhone).
+     - Order progress box (both sides, until completed): BUYER / SELLER
+       name + phone with a "Call" button (opens the dialer) and Chat.
+       Old orders use the account phone numbers.
+     - New routes: GET/PUT /api/users/me, PUT /api/users/addresses
+     - New files: lib/address_book_screen.dart, lib/sarawak_divisions.dart
+     <<<
+   - Forgot password, stay logged in, login tokens.
+   - Phone push notifications.
+     >>> CODE DONE 19 Nov (Firebase Cloud Messaging) - needs Firebase setup:
+     - Every bell notification is also sent as a phone push (app open,
+       in background or closed). Tapping it opens Orders / Messages and
+       marks it read. Grouped chat notifications replace each other.
+     - Sign-out stops pushes to that device; one device = one account.
+     - Until the 2 Firebase files are added, push is OFF and everything
+       else works as before (the app still builds).
+     - Backend: config/firebase.js, utils/push.js, User.pushTokens,
+       POST/DELETE /api/users/push-token. App: lib/services/push_service.dart,
+       MainActivity.kt (notification channel), AndroidManifest permission.
+     - SETUP: android/app/google-services.json  +
+              backend/firebase-service-account.json (gitignored, secret)
+     - iOS push also needs a paid Apple Developer account (APNs key).
+     <<<
+   - (DONE 19 Nov) Deleted old screens lib/buyer_screen.dart and
+     lib/marketplace.dart.
+   - Commit the uncommitted work (see "NOT COMMITTED YET" in the work log).
+
+7. Additional: Add dual language features let user to choose whether ENG|CN, put the selection beside notification so that they can change and when user want register/login
