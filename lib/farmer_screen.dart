@@ -1237,7 +1237,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
             GestureDetector(
               onTap: () => setState(() => _showNotifications = false),
               child: Container(
-                color: Colors.black.withOpacity(0.35),
+                color: Colors.black.withValues(alpha: 0.35),
               ),
             ),
             Positioned(
@@ -3656,7 +3656,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(title, style: TextStyle(fontSize: 11, color: text.withOpacity(0.8), fontWeight: FontWeight.bold)),
+          Text(title, style: TextStyle(fontSize: 11, color: text.withValues(alpha: 0.8), fontWeight: FontWeight.bold)),
           const SizedBox(height: 4),
           Text(value, style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: text)),
         ],
@@ -3728,7 +3728,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                                 color: _requestFilterIndex == 0 ? Colors.white : Colors.transparent,
                                 borderRadius: BorderRadius.circular(7),
                                 boxShadow: _requestFilterIndex == 0
-                                    ? [BoxShadow(color: Colors.black.withOpacity(0.06), blurRadius: 4, offset: const Offset(0, 1))]
+                                    ? [BoxShadow(color: Colors.black.withValues(alpha: 0.06), blurRadius: 4, offset: const Offset(0, 1))]
                                     : [],
                               ),
                               child: Text(
@@ -3751,7 +3751,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                                 color: _requestFilterIndex == 1 ? Colors.white : Colors.transparent,
                                 borderRadius: BorderRadius.circular(7),
                                 boxShadow: _requestFilterIndex == 1
-                                    ? [BoxShadow(color: Colors.black.withOpacity(0.06), blurRadius: 4, offset: const Offset(0, 1))]
+                                    ? [BoxShadow(color: Colors.black.withValues(alpha: 0.06), blurRadius: 4, offset: const Offset(0, 1))]
                                     : [],
                               ),
                               child: Text(
@@ -3774,7 +3774,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                                 color: _requestFilterIndex == 2 ? Colors.white : Colors.transparent,
                                 borderRadius: BorderRadius.circular(7),
                                 boxShadow: _requestFilterIndex == 2
-                                    ? [BoxShadow(color: Colors.black.withOpacity(0.06), blurRadius: 4, offset: const Offset(0, 1))]
+                                    ? [BoxShadow(color: Colors.black.withValues(alpha: 0.06), blurRadius: 4, offset: const Offset(0, 1))]
                                     : [],
                               ),
                               child: Text(
@@ -4263,7 +4263,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                       children: [
                         Expanded(
                           child: DropdownButtonFormField<String>(
-                            value: selectedCategory,
+                            initialValue: selectedCategory,
                             decoration: const InputDecoration(
                               labelText: 'Category',
                               labelStyle: TextStyle(fontSize: 11, fontWeight: FontWeight.bold),
@@ -4281,7 +4281,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                         const SizedBox(width: 8),
                         Expanded(
                           child: DropdownButtonFormField<String>(
-                            value: selectedLocation,
+                            initialValue: selectedLocation,
                             decoration: const InputDecoration(
                               labelText: 'Sarawak Division',
                               labelStyle: TextStyle(fontSize: 11, fontWeight: FontWeight.bold),
@@ -4572,7 +4572,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                       children: [
                         Expanded(
                           child: DropdownButtonFormField<String>(
-                            value: ['Vegetables', 'Fruits', 'Spices', 'Grains', 'Other'].contains(selectedCategory)
+                            initialValue: ['Vegetables', 'Fruits', 'Spices', 'Grains', 'Other'].contains(selectedCategory)
                                 ? selectedCategory
                                 : 'Vegetables',
                             decoration: const InputDecoration(
@@ -4591,7 +4591,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                         const SizedBox(width: 8),
                         Expanded(
                           child: DropdownButtonFormField<String>(
-                            value: [
+                            initialValue: [
                               'Kuching Division',
                               'Samarahan Division',
                               'Serian Division',
@@ -5015,7 +5015,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                     ),
                     const SizedBox(height: 12),
                     DropdownButtonFormField<String>(
-                      value: selectedCategory,
+                      initialValue: selectedCategory,
                       decoration: const InputDecoration(
                         labelText: 'Category',
                         border: OutlineInputBorder(),
@@ -5030,7 +5030,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                     ),
                     const SizedBox(height: 12),
                     DropdownButtonFormField<String>(
-                      value: selectedDivision,
+                      initialValue: selectedDivision,
                       decoration: const InputDecoration(
                         labelText: 'Farm Location (Sarawak Division) *',
                         helperText: 'Buyers filter the Marketplace by this division',
@@ -5095,7 +5095,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                               ),
                               Switch(
                                 value: isLimitedTime,
-                                activeColor: const Color(0xFFD97706),
+                                activeThumbColor: const Color(0xFFD97706),
                                 // Surplus produce must have a time limit.
                                 onChanged: listingType != 'standard'
                                     ? null
@@ -5137,7 +5137,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                                 Expanded(
                                   flex: 2,
                                   child: DropdownButtonFormField<String>(
-                                    value: durationUnit,
+                                    initialValue: durationUnit,
                                     decoration: const InputDecoration(
                                       labelText: 'Unit',
                                       border: OutlineInputBorder(),
@@ -5480,7 +5480,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                     ),
                     const SizedBox(height: 12),
                     DropdownButtonFormField<String>(
-                      value: selectedCategory,
+                      initialValue: selectedCategory,
                       decoration: const InputDecoration(
                         labelText: 'Category',
                         border: OutlineInputBorder(),
@@ -5495,7 +5495,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                     ),
                     const SizedBox(height: 12),
                     DropdownButtonFormField<String>(
-                      value: selectedDivision,
+                      initialValue: selectedDivision,
                       decoration: const InputDecoration(
                         labelText: 'Farm Location (Sarawak Division) *',
                         helperText: 'Buyers filter the Marketplace by this division',
@@ -5560,7 +5560,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                               ),
                               Switch(
                                 value: isLimitedTime,
-                                activeColor: const Color(0xFFD97706),
+                                activeThumbColor: const Color(0xFFD97706),
                                 // Surplus produce must have a time limit.
                                 onChanged: listingType != 'standard'
                                     ? null
@@ -5602,7 +5602,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                                 Expanded(
                                   flex: 2,
                                   child: DropdownButtonFormField<String>(
-                                    value: durationUnit,
+                                    initialValue: durationUnit,
                                     decoration: const InputDecoration(
                                       labelText: 'Unit',
                                       border: OutlineInputBorder(),
@@ -5907,7 +5907,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                         color: _contractsSubTabNavIndex == 0 ? Colors.white : Colors.transparent,
                         borderRadius: BorderRadius.circular(9),
                         boxShadow: _contractsSubTabNavIndex == 0
-                            ? [BoxShadow(color: Colors.black.withOpacity(0.06), blurRadius: 4, offset: const Offset(0, 1))]
+                            ? [BoxShadow(color: Colors.black.withValues(alpha: 0.06), blurRadius: 4, offset: const Offset(0, 1))]
                             : [],
                       ),
                       child: Row(
@@ -5941,7 +5941,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                         color: _contractsSubTabNavIndex == 1 ? Colors.white : Colors.transparent,
                         borderRadius: BorderRadius.circular(9),
                         boxShadow: _contractsSubTabNavIndex == 1
-                            ? [BoxShadow(color: Colors.black.withOpacity(0.06), blurRadius: 4, offset: const Offset(0, 1))]
+                            ? [BoxShadow(color: Colors.black.withValues(alpha: 0.06), blurRadius: 4, offset: const Offset(0, 1))]
                             : [],
                       ),
                       child: Row(
@@ -8716,7 +8716,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                   decoration: BoxDecoration(
                     color: statusBg,
                     borderRadius: BorderRadius.circular(4),
-                    border: Border.all(color: statusColor.withOpacity(0.3)),
+                    border: Border.all(color: statusColor.withValues(alpha: 0.3)),
                   ),
                   child: Text(
                     statusText,
@@ -9058,33 +9058,25 @@ class _PaymentWaitDialog extends StatefulWidget {
     required this.orderNo,
     required this.checkPaid,
     required this.onReopen,
-    this.title = 'Complete your payment',
-    this.message,
-    this.waitingText = 'Waiting for payment...',
-    this.notYetText = 'Not paid yet - still waiting...',
-    this.checkLabel = "I've paid - check now",
-    this.laterLabel = 'Pay later',
-    this.reopenLabel = 'Open payment page again',
   });
 
   final double amount;
   final String orderNo;
   final Future<bool> Function() checkPaid;
   final Future<bool> Function() onReopen;
-  // Wording, so the same dialog can wait for other Stripe pages too.
-  final String title;
-  final String? message;
-  final String waitingText;
-  final String notYetText;
-  final String checkLabel;
-  final String laterLabel;
-  final String reopenLabel;
 
   @override
   State<_PaymentWaitDialog> createState() => _PaymentWaitDialogState();
 }
 
 class _PaymentWaitDialogState extends State<_PaymentWaitDialog> {
+  static const _title = 'Complete your payment';
+  static const _waitingText = 'Waiting for payment...';
+  static const _notYetText = 'Not paid yet - still waiting...';
+  static const _checkLabel = "I've paid - check now";
+  static const _laterLabel = 'Pay later';
+  static const _reopenLabel = 'Open payment page again';
+
   Timer? _timer;
   bool _checking = false;
   bool _notYet = false;
@@ -9135,15 +9127,14 @@ class _PaymentWaitDialogState extends State<_PaymentWaitDialog> {
             const Icon(LucideIcons.creditCard, size: 36, color: Color(0xFF635BFF)),
             const SizedBox(height: 10),
             Text(
-              widget.title,
+              _title,
               textAlign: TextAlign.center,
               style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16, color: Color(0xFF0F172A)),
             ),
             const SizedBox(height: 6),
             Text(
-              widget.message ??
-                  'Pay RM ${widget.amount.toStringAsFixed(2)} for order #${widget.orderNo} on the Stripe page that just opened. '
-                      'This screen updates automatically once the payment goes through.',
+              'Pay RM ${widget.amount.toStringAsFixed(2)} for order #${widget.orderNo} on the Stripe page that just opened. '
+              'This screen updates automatically once the payment goes through.',
               textAlign: TextAlign.center,
               style: const TextStyle(fontSize: 12, color: Color(0xFF475569), height: 1.4),
             ),
@@ -9154,7 +9145,7 @@ class _PaymentWaitDialogState extends State<_PaymentWaitDialog> {
                 const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2, color: Color(0xFF635BFF))),
                 const SizedBox(width: 8),
                 Text(
-                  _notYet ? widget.notYetText : widget.waitingText,
+                  _notYet ? _notYetText : _waitingText,
                   style: const TextStyle(fontSize: 11, color: Color(0xFF64748B)),
                 ),
               ],
@@ -9169,16 +9160,16 @@ class _PaymentWaitDialogState extends State<_PaymentWaitDialog> {
                 elevation: 0,
               ),
               onPressed: _checking ? null : () => _check(manual: true),
-              child: Text(widget.checkLabel, style: const TextStyle(fontWeight: FontWeight.bold)),
+              child: Text(_checkLabel, style: const TextStyle(fontWeight: FontWeight.bold)),
             ),
             const SizedBox(height: 6),
             TextButton(
               onPressed: () => widget.onReopen(),
-              child: Text(widget.reopenLabel, style: const TextStyle(fontSize: 12)),
+              child: Text(_reopenLabel, style: const TextStyle(fontSize: 12)),
             ),
             TextButton(
               onPressed: () => Navigator.pop(context, false),
-              child: Text(widget.laterLabel, style: const TextStyle(fontSize: 12, color: Colors.grey)),
+              child: Text(_laterLabel, style: const TextStyle(fontSize: 12, color: Colors.grey)),
             ),
           ],
         ),

@@ -1191,7 +1191,7 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
         const Text('SARAWAK DISTRICT/DIVISION *', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 11, color: Colors.grey)),
         const SizedBox(height: 6),
         DropdownButtonFormField<String>(
-          value: _selectedDivision,
+          initialValue: _selectedDivision,
           decoration: const InputDecoration(
             filled: true,
             fillColor: Color(0xFFF8FAFC),
