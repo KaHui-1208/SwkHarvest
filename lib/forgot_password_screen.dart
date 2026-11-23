@@ -7,6 +7,7 @@ import 'package:lucide_icons/lucide_icons.dart';
 
 import 'services/api_service.dart';
 import 'widgets/center_notice.dart';
+import 'l10n/app_lang.dart';
 
 const _green = Color(0xFF059669);
 const _ink = Color(0xFF0F172A);
@@ -62,7 +63,7 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
   }
 
   void _error(String message) =>
-      showCenterNotice(context, SnackBar(content: Text(message), backgroundColor: Colors.red));
+      showCenterNotice(context, SnackBar(content: Text(tr(message)), backgroundColor: Colors.red));
 
   void _startResendTimer() {
     _timer?.cancel();
@@ -95,7 +96,7 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
       case 'network-request-failed':
         return 'No internet connection.';
       default:
-        return e.message ?? 'Phone verification failed (${e.code}).';
+        return e.message ?? trf('Phone verification failed ({0}).', [e.code]);
     }
   }
 
@@ -136,7 +137,7 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
           _startResendTimer();
           showCenterNotice(
             context,
-            SnackBar(content: Text('A 6-digit code has been sent by SMS to $phone.'), backgroundColor: _green),
+            SnackBar(content: Text(trf('A 6-digit code has been sent by SMS to {0}.', [phone])), backgroundColor: _green),
           );
         },
         codeAutoRetrievalTimeout: (verificationId) => _verificationId = verificationId,
@@ -167,14 +168,14 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
           PhoneAuthProvider.credential(verificationId: _verificationId!, smsCode: code);
       final signedIn = await auth.signInWithCredential(credential);
       final idToken = await signedIn.user?.getIdToken();
-      if (idToken == null) throw FirebaseAuthException(code: 'no-token', message: 'Phone verification failed.');
+      if (idToken == null) throw FirebaseAuthException(code: 'no-token', message: tr('Phone verification failed.'));
 
       final res = await ApiService.resetPasswordWithPhone(idToken: idToken, newPassword: _password.text);
       await auth.signOut(); // Firebase is only used to prove the phone number
       if (!mounted) return;
       showCenterNotice(
         context,
-        SnackBar(content: Text((res['message'] ?? 'Password changed.').toString()), backgroundColor: _green),
+        SnackBar(content: Text(tr((res['message'] ?? 'Password changed.').toString())), backgroundColor: _green),
       );
       Navigator.pop(context, res);
     } on FirebaseAuthException catch (e) {
@@ -205,7 +206,8 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
         backgroundColor: Colors.white,
         foregroundColor: _ink,
         elevation: 0,
-        title: const Text('Reset Password', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
+        title: Text(tr('Reset Password'), style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
+        actions: const [Padding(padding: EdgeInsets.only(right: 12), child: Center(child: LanguageToggle()))],
       ),
       body: SafeArea(
         child: ListView(
@@ -214,16 +216,15 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
             const Icon(LucideIcons.keyRound, size: 44, color: _green),
             const SizedBox(height: 12),
             Text(
-              _codeSent ? 'Check your SMS' : 'Forgot your password?',
+              tr(_codeSent ? 'Check your SMS' : 'Forgot your password?'),
               textAlign: TextAlign.center,
               style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold, color: _ink),
             ),
             const SizedBox(height: 6),
             Text(
-              _codeSent
-                  ? 'We sent a 6-digit code by SMS to ${_sentTo ?? 'your phone'}. '
-                      'Enter it below with your new password.'
-                  : 'Enter the phone number of your account. We will send you a 6-digit code by SMS.',
+              tr(_codeSent
+                  ? trf('We sent a 6-digit code by SMS to {0}. ' 'Enter it below with your new password.', [_sentTo ?? tr('your phone')])
+                  : 'Enter the phone number of your account. We will send you a 6-digit code by SMS.'),
               textAlign: TextAlign.center,
               style: const TextStyle(fontSize: 13, color: _muted, height: 1.4),
             ),
@@ -277,7 +278,7 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
                 children: [
                   TextButton(
                     onPressed: _busy || _resendIn > 0 ? null : _sendCode,
-                    child: Text(_resendIn > 0 ? 'Resend code in ${_resendIn}s' : 'Resend code',
+                    child: Text(tr(_resendIn > 0 ? trf('Resend code in {0}s', [_resendIn]) : 'Resend code'),
                         style: const TextStyle(fontWeight: FontWeight.bold)),
                   ),
                   TextButton(
@@ -290,12 +291,12 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
                               _resendToken = null;
                               _autoCredential = null;
                             }),
-                    child: const Text('Use another number', style: TextStyle(color: _muted)),
+                    child: Text(tr('Use another number'), style: TextStyle(color: _muted)),
                   ),
                 ],
               ),
-              const Text(
-                'Changing your password signs you out on your other devices.',
+              Text(
+                tr('Changing your password signs you out on your other devices.'),
                 textAlign: TextAlign.center,
                 style: TextStyle(fontSize: 11, color: Colors.grey),
               ),
@@ -318,7 +319,7 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
           ),
           child: _busy
               ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2))
-              : Text(label, style: const TextStyle(fontWeight: FontWeight.bold)),
+              : Text(tr(label), style: const TextStyle(fontWeight: FontWeight.bold)),
         ),
       );
 }

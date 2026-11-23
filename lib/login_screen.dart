@@ -6,6 +6,7 @@ import 'farmer_screen.dart';
 import 'forgot_password_screen.dart';
 import 'services/session.dart';
 import 'widgets/center_notice.dart';
+import 'l10n/app_lang.dart';
 
 /// Opens the main screen for a logged-in [user] (login response shape) and
 /// clears everything behind it.
@@ -16,7 +17,7 @@ void openHomeFor(BuildContext context, Map<String, dynamic> user) {
   final idNumber = (user['idNumber'] as String?)?.trim() ?? '';
   final verificationCode = idNumber.isEmpty
       ? ''
-      : (user['verificationType'] == 'ssm' ? 'SSM Reg: $idNumber' : 'MY-IC: $idNumber');
+      : (user['verificationType'] == 'ssm' ? trf('SSM Reg: {0}', [idNumber]) : 'MY-IC: $idNumber');
   Navigator.of(context).pushAndRemoveUntil(
     MaterialPageRoute(
       builder: (context) => FarmerScreen(
@@ -61,7 +62,7 @@ class _StartupScreenState extends State<StartupScreen> {
       if (e.isAuthError) {
         await Session.end(); // expired or signed out elsewhere
         if (!mounted) return;
-        _toLogin(message: 'Your session has ended. Please log in again.');
+        _toLogin(message: tr('Your session has ended. Please log in again.'));
       } else {
         // Server not reachable right now: open with the saved details; the
         // screens retry and a 401 later still logs out.
@@ -78,7 +79,7 @@ class _StartupScreenState extends State<StartupScreen> {
 
   @override
   Widget build(BuildContext context) {
-    return const Scaffold(
+    return Scaffold(
       backgroundColor: Colors.white,
       body: Center(
         child: Column(
@@ -86,7 +87,7 @@ class _StartupScreenState extends State<StartupScreen> {
           children: [
             Icon(LucideIcons.sprout, size: 48, color: Color(0xFF059669)),
             SizedBox(height: 12),
-            Text('SwkHarvest', style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold, color: Color(0xFF0F172A))),
+            Text(tr('SwkHarvest'), style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold, color: Color(0xFF0F172A))),
             SizedBox(height: 20),
             SizedBox(width: 24, height: 24, child: CircularProgressIndicator(strokeWidth: 2, color: Color(0xFF059669))),
           ],
@@ -120,7 +121,7 @@ class _LoginScreenState extends State<LoginScreen> {
     final notice = widget.notice;
     if (notice != null) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) showCenterNotice(context, SnackBar(content: Text(notice), backgroundColor: const Color(0xFFB45309)));
+        if (mounted) showCenterNotice(context, SnackBar(content: Text(tr(notice)), backgroundColor: const Color(0xFFB45309)));
       });
     }
   }
@@ -201,7 +202,7 @@ class _LoginScreenState extends State<LoginScreen> {
           children: [
             const Icon(LucideIcons.checkCircle2, color: Colors.green, size: 20),
             const SizedBox(width: 8),
-            Expanded(child: Text('Welcome back, ${name ?? email}!')),
+            Expanded(child: Text(trf('Welcome back, {0}!', [name ?? email]))),
           ],
         ),
         backgroundColor: const Color(0xFF0F172A), // Slate-900
@@ -236,18 +237,18 @@ class _LoginScreenState extends State<LoginScreen> {
         return AlertDialog(
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
           title: Row(
-            children: const [
+            children: [
               Icon(LucideIcons.alertCircle, color: Colors.red),
               SizedBox(width: 8),
-              Text('Login Failed'),
+              Text(tr('Login Failed')),
             ],
           ),
-          content: Text(message),
+          content: Text(tr(message)),
           actions: [
             TextButton(
               onPressed: () => Navigator.of(context).pop(),
-              child: const Text(
-                'Try Again',
+              child: Text(
+                tr('Try Again'),
                 style: TextStyle(
                   color: Color(0xFF059669),
                   fontWeight: FontWeight.bold,
@@ -266,6 +267,13 @@ class _LoginScreenState extends State<LoginScreen> {
 
     return Scaffold(
       backgroundColor: theme.colorScheme.surface,
+      // ENG | 中文 switch, top right (requirements Part D #7).
+      appBar: AppBar(
+        backgroundColor: Colors.transparent,
+        elevation: 0,
+        automaticallyImplyLeading: false,
+        actions: const [Padding(padding: EdgeInsets.only(right: 12), child: Center(child: LanguageToggle()))],
+      ),
       body: Center(
         child: SingleChildScrollView(
           padding: const EdgeInsets.all(24.0),
@@ -293,11 +301,11 @@ class _LoginScreenState extends State<LoginScreen> {
                         ),
                         child: Row(
                           mainAxisSize: MainAxisSize.min,
-                          children: const [
+                          children: [
                             Icon(LucideIcons.sprout, color: Color(0xFF047857), size: 14),
                             SizedBox(width: 6),
                             Text(
-                              'Sarawak AgroNet Sourcing',
+                              tr('Sarawak AgroNet Sourcing'),
                               style: TextStyle(
                                 color: Color(0xFF047857),
                                 fontWeight: FontWeight.bold,
@@ -308,8 +316,8 @@ class _LoginScreenState extends State<LoginScreen> {
                         ),
                       ),
                       const SizedBox(height: 12),
-                      const Text(
-                        'Sign In',
+                      Text(
+                        tr('Sign In'),
                         style: TextStyle(
                           fontSize: 28,
                           fontWeight: FontWeight.bold,
@@ -317,8 +325,8 @@ class _LoginScreenState extends State<LoginScreen> {
                         ),
                       ),
                       const SizedBox(height: 4),
-                      const Text(
-                        'Access your SwkHarvest portal account',
+                      Text(
+                        tr('Access your SwkHarvest portal account'),
                         style: TextStyle(color: Colors.grey, fontSize: 12),
                       ),
                     ],
@@ -386,16 +394,16 @@ class _LoginScreenState extends State<LoginScreen> {
                             ),
                             GestureDetector(
                               onTap: () => setState(() => _rememberMe = !_rememberMe),
-                              child: const Text(
-                                'Keep me logged in',
+                              child: Text(
+                                tr('Keep me logged in'),
                                 style: TextStyle(fontSize: 12, color: Color(0xFF334155), fontWeight: FontWeight.w600),
                               ),
                             ),
                             const Spacer(),
                             TextButton(
                               onPressed: _isLoading ? null : _openForgotPassword,
-                              child: const Text(
-                                'Forgot password?',
+                              child: Text(
+                                tr('Forgot password?'),
                                 style: TextStyle(
                                   color: Color(0xFF059669),
                                   fontWeight: FontWeight.bold,
@@ -425,8 +433,8 @@ class _LoginScreenState extends State<LoginScreen> {
                                     width: 20,
                                     child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2),
                                   )
-                                : const Text(
-                                    'Sign In',
+                                : Text(
+                                    tr('Sign In'),
                                     style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
                                   ),
                           ),
@@ -450,7 +458,7 @@ class _LoginScreenState extends State<LoginScreen> {
                     alignment: WrapAlignment.center,
                     crossAxisAlignment: WrapCrossAlignment.center,
                     children: [
-                      const Text("Don't have an account?", style: TextStyle(color: Colors.grey, fontSize: 13)),
+                      Text(tr("Don't have an account?"), style: TextStyle(color: Colors.grey, fontSize: 13)),
                       TextButton(
                         onPressed: () {
                           Navigator.push(
@@ -458,8 +466,8 @@ class _LoginScreenState extends State<LoginScreen> {
                             MaterialPageRoute(builder: (context) => const RegistrationScreen()),
                           );
                         },
-                        child: const Text(
-                          'Register here',
+                        child: Text(
+                          tr('Register here'),
                           style: TextStyle(color: Color(0xFF059669), fontWeight: FontWeight.bold),
                         ),
                       ),

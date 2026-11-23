@@ -6,6 +6,7 @@ import 'package:lucide_icons/lucide_icons.dart';
 
 import 'services/api_service.dart';
 import 'widgets/center_notice.dart';
+import 'l10n/app_lang.dart';
 
 const _green = Color(0xFF059669);
 const _ink = Color(0xFF0F172A);
@@ -73,7 +74,7 @@ class _AdminReviewScreenState extends State<AdminReviewScreen> {
         backgroundColor: Colors.white,
         foregroundColor: _ink,
         elevation: 0,
-        title: const Text('Review Verifications', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
+        title: Text(tr('Review Verifications'), style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
       ),
       body: Column(
         children: [
@@ -87,7 +88,7 @@ class _AdminReviewScreenState extends State<AdminReviewScreen> {
                   Padding(
                     padding: const EdgeInsets.only(right: 8),
                     child: ChoiceChip(
-                      label: Text('${_statusLabels[s]} (${_counts[s] ?? 0})'),
+                      label: Text(trf('{0} ({1})', [_statusLabels[s], _counts[s] ?? 0])),
                       selected: _status == s,
                       selectedColor: const Color(0xFFD1FAE5),
                       onSelected: (_) {
@@ -105,12 +106,12 @@ class _AdminReviewScreenState extends State<AdminReviewScreen> {
               child: _loading
                   ? const Center(child: CircularProgressIndicator(color: _green))
                   : _error != null
-                      ? ListView(children: [Padding(padding: const EdgeInsets.all(24), child: Text(_error!, textAlign: TextAlign.center))])
+                      ? ListView(children: [Padding(padding: const EdgeInsets.all(24), child: Text(tr(_error!), textAlign: TextAlign.center))])
                       : _users.isEmpty
                           ? ListView(children: [
                               Padding(
                                 padding: const EdgeInsets.all(32),
-                                child: Text('No ${_statusLabels[_status]!.toLowerCase()} accounts.',
+                                child: Text(trf('No {0} accounts.', [_statusLabels[_status]!.toLowerCase()]),
                                     textAlign: TextAlign.center, style: const TextStyle(color: _muted)),
                               ),
                             ])
@@ -152,15 +153,15 @@ class _AdminReviewScreenState extends State<AdminReviewScreen> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      business && (u['entityName'] ?? '').toString().isNotEmpty ? '${u['entityName']} (${u['name']})' : '${u['name']}',
+                      tr(business && (u['entityName'] ?? '').toString().isNotEmpty ? '${u['entityName']} (${u['name']})' : '${u['name']}'),
                       style: const TextStyle(fontWeight: FontWeight.bold, color: _ink),
                     ),
                     const SizedBox(height: 2),
-                    Text('${business ? 'SSM' : 'MyKad'} ${u['idNumber']} · ${u['email']}',
+                    Text(trf('{0} {1} · {2}', [business ? 'SSM' : 'MyKad', u['idNumber'], u['email']]),
                         style: const TextStyle(fontSize: 11, color: _muted)),
                     if ((u['verificationNote'] ?? '').toString().isNotEmpty) ...[
                       const SizedBox(height: 4),
-                      Text(u['verificationNote'].toString(), style: const TextStyle(fontSize: 11, color: Color(0xFF92400E))),
+                      Text(tr(u['verificationNote'].toString()), style: const TextStyle(fontSize: 11, color: Color(0xFF92400E))),
                     ],
                   ],
                 ),
@@ -215,21 +216,21 @@ class _ReviewDetailScreenState extends State<_ReviewDetailScreen> {
       final ok = await showDialog<bool>(
         context: context,
         builder: (c) => AlertDialog(
-          title: const Text('Reject verification'),
+          title: Text(tr('Reject verification')),
           content: TextField(
             controller: controller,
             autofocus: true,
             maxLines: 3,
-            decoration: const InputDecoration(
-              hintText: 'Reason, e.g. "The photo is blurry" or "The name does not match the card"',
+            decoration: InputDecoration(
+              hintText: tr('Reason, e.g. "The photo is blurry" or "The name does not match the card"'),
               border: OutlineInputBorder(),
             ),
           ),
           actions: [
-            TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Cancel')),
+            TextButton(onPressed: () => Navigator.pop(c, false), child: Text(tr('Cancel'))),
             TextButton(
               onPressed: () => Navigator.pop(c, true),
-              child: const Text('Reject', style: TextStyle(color: Colors.red, fontWeight: FontWeight.bold)),
+              child: Text(tr('Reject'), style: TextStyle(color: Colors.red, fontWeight: FontWeight.bold)),
             ),
           ],
         ),
@@ -239,7 +240,7 @@ class _ReviewDetailScreenState extends State<_ReviewDetailScreen> {
       if (ok != true) return;
       if (reason.isEmpty) {
         if (!mounted) return;
-        showCenterNotice(context, const SnackBar(content: Text('Give a reason so the user knows what to fix.'), backgroundColor: Colors.red));
+        showCenterNotice(context, SnackBar(content: Text(tr('Give a reason so the user knows what to fix.')), backgroundColor: Colors.red));
         return;
       }
     }
@@ -249,7 +250,7 @@ class _ReviewDetailScreenState extends State<_ReviewDetailScreen> {
       if (!mounted) return;
       showCenterNotice(
         context,
-        SnackBar(content: Text(approve ? 'Account approved.' : 'Account rejected.'), backgroundColor: approve ? _green : Colors.red),
+        SnackBar(content: Text(tr(approve ? 'Account approved.' : 'Account rejected.')), backgroundColor: approve ? _green : Colors.red),
       );
       Navigator.pop(context, true);
     } catch (e) {
@@ -257,7 +258,7 @@ class _ReviewDetailScreenState extends State<_ReviewDetailScreen> {
       setState(() => _busy = false);
       showCenterNotice(
         context,
-        SnackBar(content: Text(e is ApiException ? e.message : 'Could not save the decision.'), backgroundColor: Colors.red),
+        SnackBar(content: Text(tr(e is ApiException ? e.message : 'Could not save the decision.')), backgroundColor: Colors.red),
       );
     }
   }
@@ -271,10 +272,10 @@ class _ReviewDetailScreenState extends State<_ReviewDetailScreen> {
         backgroundColor: Colors.white,
         foregroundColor: _ink,
         elevation: 0,
-        title: Text(u == null ? 'Account' : u['name'].toString(), style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
+        title: Text(tr(u == null ? 'Account' : u['name'].toString()), style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
       ),
       body: _error != null
-          ? Center(child: Text(_error!))
+          ? Center(child: Text(tr(_error!)))
           : u == null
               ? const Center(child: CircularProgressIndicator(color: _green))
               : _detail(u),
@@ -302,17 +303,17 @@ class _ReviewDetailScreenState extends State<_ReviewDetailScreen> {
         _row('Note', u['verificationNote']),
         const SizedBox(height: 8),
         Text(
-          business
+          tr(business
               ? 'Check the SSM number and business name on the certificate. You can also look the number up on SSM e-Info (ssm-einfo.my).'
-              : 'Check the photo is a real MyKAD, the name matches and the last 4 digits match the number above.',
+              : 'Check the photo is a real MyKAD, the name matches and the last 4 digits match the number above.'),
           style: const TextStyle(fontSize: 12, color: _muted, height: 1.4),
         ),
         const SizedBox(height: 12),
         for (final (label, bytes) in images) ...[
-          Text(label, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),
+          Text(tr(label), style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),
           const SizedBox(height: 6),
           bytes == null
-              ? const Text('No image uploaded', style: TextStyle(color: Colors.red, fontSize: 12))
+              ? Text(tr('No image uploaded'), style: TextStyle(color: Colors.red, fontSize: 12))
               : InteractiveViewer(
                   maxScale: 5,
                   child: ClipRRect(borderRadius: BorderRadius.circular(8), child: Image.memory(bytes, fit: BoxFit.contain)),
@@ -320,14 +321,13 @@ class _ReviewDetailScreenState extends State<_ReviewDetailScreen> {
           const SizedBox(height: 14),
         ],
         if (history.isNotEmpty) ...[
-          const Text('History', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),
+          Text(tr('History'), style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),
           const SizedBox(height: 6),
           for (final h in history.reversed)
             Padding(
               padding: const EdgeInsets.only(bottom: 6),
               child: Text(
-                '${(DateTime.tryParse('${h['at']}')?.toLocal().toString() ?? '').split('.').first}  ·  '
-                '${_statusLabels[h['status']] ?? h['status']} by ${h['by']}\n${h['note'] ?? ''}',
+                trf('{0}  ·  ' '{1} by {2}\n{3}', [(DateTime.tryParse('${h['at']}')?.toLocal().toString() ?? '').split('.').first, _statusLabels[h['status']] ?? h['status'], h['by'], h['note'] ?? '']),
                 style: const TextStyle(fontSize: 11, color: _muted, height: 1.4),
               ),
             ),
@@ -341,7 +341,7 @@ class _ReviewDetailScreenState extends State<_ReviewDetailScreen> {
                 child: OutlinedButton.icon(
                   onPressed: _busy || status == 'rejected' ? null : () => _decide(false),
                   icon: const Icon(LucideIcons.x, size: 16, color: Colors.red),
-                  label: const Text('Reject', style: TextStyle(color: Colors.red, fontWeight: FontWeight.bold)),
+                  label: Text(tr('Reject'), style: TextStyle(color: Colors.red, fontWeight: FontWeight.bold)),
                   style: OutlinedButton.styleFrom(side: const BorderSide(color: Colors.red)),
                 ),
               ),
@@ -353,7 +353,7 @@ class _ReviewDetailScreenState extends State<_ReviewDetailScreen> {
                 child: ElevatedButton.icon(
                   onPressed: _busy || status == 'verified' ? null : () => _decide(true),
                   icon: const Icon(LucideIcons.check, size: 16),
-                  label: const Text('Approve', style: TextStyle(fontWeight: FontWeight.bold)),
+                  label: Text(tr('Approve'), style: TextStyle(fontWeight: FontWeight.bold)),
                   style: ElevatedButton.styleFrom(backgroundColor: _green, foregroundColor: Colors.white, elevation: 0),
                 ),
               ),
@@ -372,8 +372,8 @@ class _ReviewDetailScreenState extends State<_ReviewDetailScreen> {
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          SizedBox(width: 110, child: Text(label, style: const TextStyle(fontSize: 12, color: _muted))),
-          Expanded(child: Text(text, style: const TextStyle(fontSize: 13, color: _ink, fontWeight: FontWeight.w600))),
+          SizedBox(width: 110, child: Text(tr(label), style: const TextStyle(fontSize: 12, color: _muted))),
+          Expanded(child: Text(tr(text), style: const TextStyle(fontSize: 13, color: _ink, fontWeight: FontWeight.w600))),
         ],
       ),
     );

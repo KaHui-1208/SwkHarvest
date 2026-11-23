@@ -7,6 +7,7 @@ import 'package:lucide_icons/lucide_icons.dart';
 
 import 'services/api_service.dart';
 import 'widgets/center_notice.dart';
+import 'l10n/app_lang.dart';
 
 const _green = Color(0xFF059669);
 const _ink = Color(0xFF0F172A);
@@ -45,7 +46,7 @@ class _VerificationScreenState extends State<VerificationScreen> {
   }
 
   void _error(String message) =>
-      showCenterNotice(context, SnackBar(content: Text(message), backgroundColor: Colors.red));
+      showCenterNotice(context, SnackBar(content: Text(tr(message)), backgroundColor: Colors.red));
 
   Future<ImageSource?> _chooseSource(String title) async {
     if (!_picker.supportsImageSource(ImageSource.camera)) return ImageSource.gallery;
@@ -58,18 +59,18 @@ class _VerificationScreenState extends State<VerificationScreen> {
           children: [
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 16, 16, 4),
-              child: Text(title, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
+              child: Text(tr(title), style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
             ),
             ListTile(
               leading: const Icon(LucideIcons.camera, color: _green),
-              title: const Text('Scan with Camera'),
-              subtitle: const Text('Lay the card flat in good light, fill the frame, avoid glare',
+              title: Text(tr('Scan with Camera')),
+              subtitle: Text(tr('Lay the card flat in good light, fill the frame, avoid glare'),
                   style: TextStyle(fontSize: 11)),
               onTap: () => Navigator.pop(c, ImageSource.camera),
             ),
             ListTile(
               leading: const Icon(LucideIcons.image, color: _green),
-              title: const Text('Choose from Gallery'),
+              title: Text(tr('Choose from Gallery')),
               onTap: () => Navigator.pop(c, ImageSource.gallery),
             ),
             const SizedBox(height: 8),
@@ -137,7 +138,7 @@ class _VerificationScreenState extends State<VerificationScreen> {
       showCenterNotice(
         context,
         SnackBar(
-          content: Text((res['message'] ?? 'Documents sent.').toString()),
+          content: Text(tr((res['message'] ?? 'Documents sent.').toString())),
           backgroundColor: verified ? _green : const Color(0xFFB45309),
         ),
       );
@@ -166,7 +167,7 @@ class _VerificationScreenState extends State<VerificationScreen> {
         backgroundColor: Colors.white,
         foregroundColor: _ink,
         elevation: 0,
-        title: const Text('Verification', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
+        title: Text(tr('Verification'), style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
       ),
       body: SafeArea(
         child: ListView(
@@ -184,10 +185,10 @@ class _VerificationScreenState extends State<VerificationScreen> {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text(label, style: TextStyle(fontWeight: FontWeight.bold, color: fg, fontSize: 15)),
+                        Text(tr(label), style: TextStyle(fontWeight: FontWeight.bold, color: fg, fontSize: 15)),
                         if (note.isNotEmpty) ...[
                           const SizedBox(height: 4),
-                          Text(note, style: TextStyle(color: fg, fontSize: 12, height: 1.4)),
+                          Text(tr(note), style: TextStyle(color: fg, fontSize: 12, height: 1.4)),
                         ],
                       ],
                     ),
@@ -196,15 +197,14 @@ class _VerificationScreenState extends State<VerificationScreen> {
               ),
             ),
             const SizedBox(height: 14),
-            const Text(
-              'Only verified accounts can post listings and requests, send deal proposals and accept deals. '
-              'You can still browse, chat and buy.',
+            Text(
+              tr('Only verified accounts can post listings and requests, send deal proposals and accept deals. ' 'You can still browse, chat and buy.'),
               style: TextStyle(fontSize: 12, color: _muted, height: 1.4),
             ),
             if (canRescan) ...[
               const SizedBox(height: 24),
               Text(
-                _isBusiness ? 'SCAN YOUR SSM CERTIFICATE AGAIN' : 'SCAN YOUR MyKAD AGAIN',
+                tr(_isBusiness ? 'SCAN YOUR SSM CERTIFICATE AGAIN' : 'SCAN YOUR MyKAD AGAIN'),
                 style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 11, color: Colors.grey),
               ),
               const SizedBox(height: 10),
@@ -239,15 +239,15 @@ class _VerificationScreenState extends State<VerificationScreen> {
                     shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
                   ),
                   child: _busy
-                      ? const Row(
+                      ? Row(
                           mainAxisAlignment: MainAxisAlignment.center,
                           children: [
                             SizedBox(width: 18, height: 18, child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2)),
                             SizedBox(width: 10),
-                            Text('Reading your documents...'),
+                            Text(tr('Reading your documents...')),
                           ],
                         )
-                      : const Text('Send for Verification', style: TextStyle(fontWeight: FontWeight.bold)),
+                      : Text(tr('Send for Verification'), style: TextStyle(fontWeight: FontWeight.bold)),
                 ),
               ),
             ],
@@ -275,9 +275,9 @@ class _VerificationScreenState extends State<VerificationScreen> {
               children: [
                 Icon(has ? LucideIcons.checkCircle2 : LucideIcons.camera, size: 18, color: has ? _green : Colors.grey),
                 const SizedBox(width: 8),
-                Text(label, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),
+                Text(tr(label), style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),
                 const Spacer(),
-                Text(has ? 'Replace' : 'Tap to scan or upload',
+                Text(tr(has ? 'Replace' : 'Tap to scan or upload'),
                     style: const TextStyle(color: _green, fontSize: 11, fontWeight: FontWeight.bold)),
               ],
             ),

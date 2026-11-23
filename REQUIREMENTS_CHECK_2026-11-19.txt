@@ -28,7 +28,7 @@ PROGRESS AT A GLANCE
   [x] Forgot password (by SMS, 22 Nov) / stay logged in / login
       tokens (19 Nov)                                     -> Part D #6
   [ ] Role-based access (farmer vs sourcing partner)      -> Part D #4
-  [ ] Dual language ENG | CN                              -> Part D #7
+  [x] Dual language ENG | 中文 (22 Nov)                     -> Part D #7
 
 
 =================================================================
@@ -594,3 +594,25 @@ PART D - WHAT TO DO FIRST (in order)
    - Commit the uncommitted work (see "NOT COMMITTED YET" in the work log).
 
 7. Additional: Add dual language features let user to choose whether ENG|CN, put the selection beside notification so that they can change and when user want register/login
+   >>> DONE 22 Nov (branch dual-language, not committed yet):
+     - "EN | 中文" switch beside the notification bell (main screen) and on
+       the Login, Register and Forgot Password screens. The choice is
+       saved on the phone; switching redraws every open screen at once
+       without losing what the user typed or logging them out.
+     - lib/l10n/app_lang.dart: tr('English text') / trf('Hi {0}', [name]).
+       The English text is the key; lib/l10n/zh.dart has 1,109 Simplified
+       Chinese translations (Malaysian terms: 省 = Division, 古晋 Kuching,
+       诗巫 Sibu, ...). A missing one just shows English.
+     - Covers all 15 app screens: ~920 texts, incl. texts with values
+       ("{0} days ago"), status names, the server's verification /
+       "only verified accounts can ..." messages and the app's errors.
+     - Kept in English on purpose: the PDF invoice (its font has no
+       Chinese letters), chat messages pre-filled for the OTHER person,
+       values the app compares or sends to the server (statuses,
+       divisions), user content (names, product names, chat text),
+       dates (e.g. "22 November 2026") and most server error messages
+       that contain values.
+     - Tests: test/l10n_test.dart (4 pass). Checked on the tablet:
+       main screen and reviews screen in Chinese, switch back to EN.
+       (test/widget_test.dart is Flutter's old counter template and
+       fails with or without this change.)

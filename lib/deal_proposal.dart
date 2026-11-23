@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:lucide_icons/lucide_icons.dart';
+import 'l10n/app_lang.dart';
 
 // Deal proposals sent inside a chat: the seller fills in the offer with
 // [showDealProposalSheet], and both sides see it as a [DealCard] that the
@@ -127,7 +128,7 @@ class _DealProposalSheetState extends State<_DealProposalSheet> {
 
   String? _positive(String? v, String what) {
     final n = double.tryParse(v ?? '');
-    if (n == null || n <= 0) return 'Enter $what';
+    if (n == null || n <= 0) return trf('Enter {0}', [what]);
     return null;
   }
 
@@ -167,8 +168,8 @@ class _DealProposalSheetState extends State<_DealProposalSheet> {
                 children: [
                   const Icon(LucideIcons.fileSignature, color: _green, size: 20),
                   const SizedBox(width: 8),
-                  const Expanded(
-                    child: Text('PROPOSE DEAL', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w800, color: _slate)),
+                  Expanded(
+                    child: Text(tr('PROPOSE DEAL'), style: TextStyle(fontSize: 14, fontWeight: FontWeight.w800, color: _slate)),
                   ),
                   IconButton(icon: const Icon(LucideIcons.x, size: 20), onPressed: () => Navigator.pop(context)),
                 ],
@@ -211,7 +212,7 @@ class _DealProposalSheetState extends State<_DealProposalSheet> {
                     child: DropdownButtonFormField<String>(
                       initialValue: _unit,
                       decoration: _decoration('Unit'),
-                      items: dealUnits.map((u) => DropdownMenuItem(value: u, child: Text(u))).toList(),
+                      items: dealUnits.map((u) => DropdownMenuItem(value: u, child: Text(tr(u)))).toList(),
                       onChanged: (v) => setState(() => _unit = v ?? _unit),
                     ),
                   ),
@@ -239,7 +240,7 @@ class _DealProposalSheetState extends State<_DealProposalSheet> {
                 validator: (v) => double.tryParse(v ?? '') == null ? 'Enter the total price' : null,
               ),
               const SizedBox(height: 16),
-              const Text('Delivery / collection method',
+              Text(tr('Delivery / collection method'),
                   style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: _muted)),
               const SizedBox(height: 6),
               FormField<String>(
@@ -256,7 +257,7 @@ class _DealProposalSheetState extends State<_DealProposalSheet> {
                         ])
                           ChoiceChip(
                             avatar: Icon(option.$3, size: 16, color: _method == option.$1 ? Colors.white : _muted),
-                            label: Text(option.$2),
+                            label: Text(tr(option.$2)),
                             selected: _method == option.$1,
                             showCheckmark: false,
                             selectedColor: _green,
@@ -274,7 +275,7 @@ class _DealProposalSheetState extends State<_DealProposalSheet> {
                     if (field.hasError)
                       Padding(
                         padding: const EdgeInsets.only(top: 4, left: 4),
-                        child: Text(field.errorText!, style: const TextStyle(color: Colors.red, fontSize: 12)),
+                        child: Text(tr(field.errorText!), style: const TextStyle(color: Colors.red, fontSize: 12)),
                       ),
                   ],
                 ),
@@ -284,9 +285,9 @@ class _DealProposalSheetState extends State<_DealProposalSheet> {
                 onPressed: _pickDate,
                 icon: Icon(LucideIcons.calendar, size: 16, color: _dateMissing ? Colors.red : _slate),
                 label: Text(
-                  _date == null
-                      ? 'Choose ${_method == 'collection' ? 'collection' : _method == 'delivery' ? 'delivery' : 'delivery / collection'} date'
-                      : _dealDate(_date!),
+                  tr(_date == null
+                      ? trf('Choose {0} date', [_method == 'collection' ? tr('collection') : _method == 'delivery' ? tr('delivery') : tr('delivery / collection')])
+                      : _dealDate(_date!)),
                   style: TextStyle(color: _dateMissing ? Colors.red : _slate, fontWeight: FontWeight.w600),
                 ),
                 style: OutlinedButton.styleFrom(
@@ -297,9 +298,9 @@ class _DealProposalSheetState extends State<_DealProposalSheet> {
                 ),
               ),
               if (_dateMissing)
-                const Padding(
+                Padding(
                   padding: EdgeInsets.only(top: 4, left: 4),
-                  child: Text('Choose a date', style: TextStyle(color: Colors.red, fontSize: 12)),
+                  child: Text(tr('Choose a date'), style: TextStyle(color: Colors.red, fontSize: 12)),
                 ),
               const SizedBox(height: 20),
               ElevatedButton(
@@ -310,7 +311,7 @@ class _DealProposalSheetState extends State<_DealProposalSheet> {
                   padding: const EdgeInsets.symmetric(vertical: 14),
                   shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
                 ),
-                child: const Text('SEND PROPOSAL', style: TextStyle(fontWeight: FontWeight.bold)),
+                child: Text(tr('SEND PROPOSAL'), style: TextStyle(fontWeight: FontWeight.bold)),
               ),
             ],
           ),
@@ -364,11 +365,11 @@ class DealCard extends StatelessWidget {
             children: [
               Icon(icon, size: 14, color: _muted),
               const SizedBox(width: 6),
-              Text(label, style: const TextStyle(fontSize: 12, color: _muted)),
+              Text(tr(label), style: const TextStyle(fontSize: 12, color: _muted)),
               const SizedBox(width: 8),
               Expanded(
                 child: Text(
-                  value,
+                  tr(value),
                   textAlign: TextAlign.right,
                   style: TextStyle(
                     fontSize: strong ? 14 : 12.5,
@@ -396,13 +397,13 @@ class DealCard extends StatelessWidget {
             children: [
               const Icon(LucideIcons.fileSignature, size: 16, color: _green),
               const SizedBox(width: 6),
-              const Expanded(
-                child: Text('Deal Proposal', style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w800, color: _slate)),
+              Expanded(
+                child: Text(tr('Deal Proposal'), style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w800, color: _slate)),
               ),
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                 decoration: BoxDecoration(color: statusBg, borderRadius: BorderRadius.circular(6)),
-                child: Text(statusLabel,
+                child: Text(tr(statusLabel),
                     style: TextStyle(fontSize: 10, fontWeight: FontWeight.w800, color: statusColor)),
               ),
             ],
@@ -411,7 +412,7 @@ class DealCard extends StatelessWidget {
           if ((deal['item'] ?? '').toString().isNotEmpty)
             Padding(
               padding: const EdgeInsets.only(bottom: 4),
-              child: Text(deal['item'].toString(),
+              child: Text(tr(deal['item'].toString()),
                   style: const TextStyle(fontSize: 14, fontWeight: FontWeight.bold, color: _slate)),
             ),
           row(LucideIcons.package, 'Quantity', '${_qty(quantity)} $unit'),
@@ -435,7 +436,7 @@ class DealCard extends StatelessWidget {
                             foregroundColor: const Color(0xFFDC2626),
                             side: const BorderSide(color: Color(0xFFFECACA)),
                           ),
-                          child: const Text('Reject', style: TextStyle(fontWeight: FontWeight.bold)),
+                          child: Text(tr('Reject'), style: TextStyle(fontWeight: FontWeight.bold)),
                         ),
                       ),
                       const SizedBox(width: 8),
@@ -443,18 +444,18 @@ class DealCard extends StatelessWidget {
                         child: ElevatedButton(
                           onPressed: onAccept,
                           style: ElevatedButton.styleFrom(backgroundColor: _green, foregroundColor: Colors.white, elevation: 0),
-                          child: const Text('Accept', style: TextStyle(fontWeight: FontWeight.bold)),
+                          child: Text(tr('Accept'), style: TextStyle(fontWeight: FontWeight.bold)),
                         ),
                       ),
                     ],
                   )
           else
             Text(
-              switch (status) {
-                'accepted' => isMine ? '$otherName accepted this offer' : 'You accepted this offer',
-                'rejected' => isMine ? '$otherName rejected this offer' : 'You rejected this offer',
-                _ => isMine ? 'Waiting for $otherName to respond' : 'Waiting for your response',
-              },
+              tr(switch (status) {
+                'accepted' => isMine ? trf('{0} accepted this offer', [otherName]) : 'You accepted this offer',
+                'rejected' => isMine ? trf('{0} rejected this offer', [otherName]) : 'You rejected this offer',
+                _ => isMine ? trf('Waiting for {0} to respond', [otherName]) : 'Waiting for your response',
+              }),
               style: const TextStyle(fontSize: 11, color: _muted, fontStyle: FontStyle.italic),
             ),
           const SizedBox(height: 4),
