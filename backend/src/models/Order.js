@@ -165,6 +165,16 @@ const orderSchema = new mongoose.Schema(
       enum: ['online', 'cash'],
       default: 'online',
     },
+    // Deal orders: after accepting in chat the buyer still has to choose how
+    // to pay (online / cash) and, for delivery, where to deliver. Until then
+    // it is 'pending' and the order can't be paid or started. Marketplace
+    // orders get both at checkout, so they are 'confirmed' straight away.
+    checkoutStatus: {
+      type: String,
+      enum: ['pending', 'confirmed'],
+      default: 'confirmed',
+    },
+    checkoutConfirmedAt: { type: Date, default: null },
     paidAt: { type: Date, default: null },
     amountPaid: { type: Number, default: 0 },
     // e.g. "Visa •••• 4242" or "FPX Online Banking".

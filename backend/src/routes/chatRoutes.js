@@ -4,6 +4,7 @@ const Conversation = require('../models/Conversation');
 const Message = require('../models/Message');
 const User = require('../models/User');
 const Request = require('../models/Request');
+const Order = require('../models/Order');
 const { createOrderFromDeal, publicOrder } = require('./orderRoutes');
 const { notify, rm } = require('../utils/notify');
 const Notification = require('../models/Notification');
@@ -37,6 +38,7 @@ const publicMessage = (message) => ({
   text: message.text,
   location: message.type === 'location' ? message.location : undefined,
   deal: message.type === 'deal' ? message.deal : undefined,
+  checkout: message.type === 'checkout' ? message.checkout : undefined,
   createdAt: message.createdAt,
   readAt: message.readAt,
 });
@@ -408,6 +410,39 @@ router.post('/:id/messages/:messageId/respond', async (req, res) => {
       respondedAt
     );
 
+    // Automatic follow-up from the seller's side: the buyer chooses how to pay
+    // (online / cash) and, for delivery, where to deliver.
+    let checkoutMessage = null;
+    if (order && order.checkoutStatus === 'pending') {
+      checkoutMessage = await Message.findOne({ type: 'checkout', 'checkout.order': order._id });
+      if (!checkoutMessage) {
+        const at = new Date(respondedAt.getTime() + 1);
+        checkoutMessage = await Message.create({
+          conversation: conversation._id,
+          senderEmail: updated.senderEmail,
+          type: 'checkout',
+          text: '',
+          checkout: {
+            order: order._id,
+            orderNumber: order.orderNumber,
+            item: order.item,
+            totalPrice: order.totalPrice,
+            method: order.method,
+            date: order.date,
+            buyerEmail: order.buyerEmail,
+            status: 'pending',
+          },
+          createdAt: at,
+        });
+        await bumpConversation(
+          conversation,
+          updated.senderEmail,
+          order.method === 'delivery' ? '🧾 Choose payment & delivery address' : '🧾 Choose payment method',
+          at
+        );
+      }
+    }
+
     // Tell the person who proposed the deal.
     const responderName = withPlainMaps(conversation).names.get(email) || email;
     const dealText = `${updated.deal.quantity} ${updated.deal.unit} ${updated.deal.item}`;
@@ -417,18 +452,131 @@ router.post('/:id/messages/:messageId/respond', async (req, res) => {
       title: status === 'accepted' ? 'Deal Accepted' : 'Deal Rejected',
       message:
         status === 'accepted'
-          ? `${responderName} accepted your deal for ${dealText}. Order ${order ? order.orderNumber : ''} is in My Contract, waiting for their payment.`
+          ? `${responderName} accepted your deal for ${dealText}. Order ${order ? order.orderNumber : ''} is in My Contract, waiting for them to choose payment${order && order.method === 'delivery' ? ' and delivery address' : ''}.`
           : `${responderName} rejected your deal for ${dealText}.`,
     });
 
     return res.json({
       success: true,
       message: publicMessage(updated),
+      checkoutMessage: checkoutMessage ? publicMessage(checkoutMessage) : null,
       order: order ? publicOrder(order) : null,
     });
   } catch (error) {
     console.error('Respond to deal failed:', error.message);
     return res.status(500).json({ success: false, message: 'Failed to answer the deal, please try again' });
+  }
+});
+
+// POST /api/chats/:id/messages/:messageId/checkout
+// Body: { email, paymentOption: 'online' | 'cash', deliveryAddress?, deliveryLat?, deliveryLng? }
+// The buyer answers the automatic checkout message sent after accepting a
+// deal: how they pay and (for delivery) where to deliver. Saved on the order,
+// which can then be paid (online) or prepared (cash). Answered once.
+router.post('/:id/messages/:messageId/checkout', async (req, res) => {
+  try {
+    const email = normEmail(req.body.email);
+    const paymentOption = String(req.body.paymentOption || '');
+    if (!email) return res.status(400).json({ success: false, message: 'email is required' });
+    if (paymentOption !== 'online' && paymentOption !== 'cash') {
+      return res.status(400).json({ success: false, message: 'Choose online payment or cash' });
+    }
+
+    const conversation = await loadOwnConversation(req.params.id, email, res);
+    if (!conversation) return;
+
+    let message;
+    try {
+      message = await Message.findOne({ _id: req.params.messageId, conversation: conversation._id, type: 'checkout' });
+    } catch (_) {
+      message = null;
+    }
+    if (!message) return res.status(404).json({ success: false, message: 'Checkout not found' });
+
+    const order = await Order.findById(message.checkout.order);
+    if (!order) return res.status(404).json({ success: false, message: 'Order not found' });
+    if (order.buyerEmail !== email) {
+      return res.status(403).json({ success: false, message: 'Only the buyer can choose payment and delivery address' });
+    }
+    if (order.checkoutStatus !== 'pending') {
+      return res.status(409).json({ success: false, message: 'Payment and delivery address were already chosen' });
+    }
+
+    const isDelivery = order.method === 'delivery';
+    const deliveryAddress = isDelivery ? String(req.body.deliveryAddress || '').trim() : '';
+    if (isDelivery && !deliveryAddress) {
+      return res.status(400).json({ success: false, message: 'Enter the delivery address' });
+    }
+    if (deliveryAddress.length > 500) {
+      return res.status(400).json({ success: false, message: 'The delivery address is too long' });
+    }
+    const lat = Number(req.body.deliveryLat);
+    const lng = Number(req.body.deliveryLng);
+    const hasPin =
+      isDelivery &&
+      req.body.deliveryLat != null && req.body.deliveryLng != null &&
+      req.body.deliveryLat !== '' && req.body.deliveryLng !== '' &&
+      Number.isFinite(lat) && Number.isFinite(lng) && Math.abs(lat) <= 90 && Math.abs(lng) <= 180;
+    // Stripe can't take less than RM 2.00.
+    if (paymentOption === 'online' && order.totalPrice < 2) {
+      return res.status(400).json({ success: false, message: 'Online payment needs an order total of at least RM 2.00. Choose cash instead.' });
+    }
+
+    const now = new Date();
+    // Only flip a pending checkout, so two taps can't both win.
+    const savedOrder = await Order.findOneAndUpdate(
+      { _id: order._id, checkoutStatus: 'pending' },
+      {
+        $set: {
+          checkoutStatus: 'confirmed',
+          checkoutConfirmedAt: now,
+          paymentOption,
+          deliveryAddress,
+          deliveryLat: hasPin ? lat : null,
+          deliveryLng: hasPin ? lng : null,
+        },
+      },
+      { new: true }
+    );
+    if (!savedOrder) {
+      return res.status(409).json({ success: false, message: 'Payment and delivery address were already chosen' });
+    }
+
+    const savedMessage = await Message.findByIdAndUpdate(
+      message._id,
+      {
+        $set: {
+          'checkout.status': 'confirmed',
+          'checkout.paymentOption': paymentOption,
+          'checkout.deliveryAddress': deliveryAddress,
+          'checkout.deliveryLat': hasPin ? lat : null,
+          'checkout.deliveryLng': hasPin ? lng : null,
+          'checkout.confirmedAt': now,
+        },
+      },
+      { new: true }
+    );
+
+    const payText =
+      paymentOption === 'cash' ? (isDelivery ? 'Cash on Delivery' : 'Cash at Pickup') : 'Online payment (Stripe)';
+    await bumpConversation(conversation, email, `✅ ${payText}${isDelivery ? ' • address sent' : ''}`, now);
+
+    const buyerName = withPlainMaps(conversation).names.get(email) || email;
+    const ref = `${savedOrder.item} (${savedOrder.orderNumber})`;
+    await notify(savedOrder.sellerEmail, {
+      type: 'order',
+      target: 'orders',
+      title: paymentOption === 'cash' ? 'Buyer Chose Cash' : 'Buyer Chose Online Payment',
+      message:
+        paymentOption === 'cash'
+          ? `${buyerName} will pay ${rm(savedOrder.totalPrice)} in cash ${isDelivery ? 'on delivery' : 'at pickup'} for ${ref}.${isDelivery ? ` Deliver to: ${deliveryAddress}.` : ''} You can start preparing it in My Contract.`
+          : `${buyerName} will pay ${rm(savedOrder.totalPrice)} online for ${ref}.${isDelivery ? ` Deliver to: ${deliveryAddress}.` : ''} You can start preparing once it is paid.`,
+    });
+
+    return res.json({ success: true, message: publicMessage(savedMessage), order: publicOrder(savedOrder) });
+  } catch (error) {
+    console.error('Deal checkout failed:', error.message);
+    return res.status(500).json({ success: false, message: 'Failed to save your choice, please try again' });
   }
 });
 

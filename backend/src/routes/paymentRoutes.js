@@ -149,6 +149,12 @@ router.post('/checkout-session', async (req, res) => {
     if (order.paymentStatus === 'paid') {
       return res.status(409).json({ success: false, message: 'This order is already paid', order: publicOrder(order) });
     }
+    if (order.checkoutStatus === 'pending') {
+      return res.status(409).json({
+        success: false,
+        message: 'Choose how to pay and where to deliver in the chat with the seller first',
+      });
+    }
     if (order.paymentOption === 'cash') {
       return res.status(400).json({ success: false, message: 'This order is paid in cash on delivery / pickup' });
     }

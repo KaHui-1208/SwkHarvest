@@ -32,8 +32,18 @@ void openHomeFor(BuildContext context, Map<String, dynamic> user) {
   );
 }
 
+/// Opens the Marketplace (Browse Crops) for a guest who hasn't logged in,
+/// clearing everything behind it. Ordering, chat, orders and the profile ask
+/// the guest to log in or register first.
+void openGuestHome(BuildContext context) {
+  Navigator.of(context).pushAndRemoveUntil(
+    MaterialPageRoute(builder: (_) => const FarmerScreen()),
+    (route) => false,
+  );
+}
+
 /// First screen: goes straight into the app when a saved login ("Keep me
-/// logged in") is still valid, otherwise shows the login screen.
+/// logged in") is still valid, otherwise opens the Marketplace as a guest.
 class StartupScreen extends StatefulWidget {
   const StartupScreen({super.key});
 
@@ -51,7 +61,8 @@ class _StartupScreenState extends State<StartupScreen> {
   Future<void> _check() async {
     final saved = await Session.restore();
     if (!mounted) return;
-    if (saved == null) return _toLogin();
+    // Not logged in: let them browse crops first; they log in when needed.
+    if (saved == null) return openGuestHome(context);
     try {
       final user = await ApiService.getMe();
       await Session.updateUser(user);
@@ -271,7 +282,8 @@ class _LoginScreenState extends State<LoginScreen> {
       appBar: AppBar(
         backgroundColor: Colors.transparent,
         elevation: 0,
-        automaticallyImplyLeading: false,
+        // A back arrow when opened from the guest Marketplace.
+        automaticallyImplyLeading: true,
         actions: const [Padding(padding: EdgeInsets.only(right: 12), child: Center(child: LanguageToggle()))],
       ),
       body: Center(
@@ -440,6 +452,26 @@ class _LoginScreenState extends State<LoginScreen> {
                           ),
                         ),
                       ],
+                    ),
+                  ),
+                ),
+
+                // Back to (or straight into) the Marketplace without logging in.
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: TextButton.icon(
+                    onPressed: () {
+                      final nav = Navigator.of(context);
+                      if (nav.canPop()) {
+                        nav.popUntil((route) => route.isFirst);
+                      } else {
+                        openGuestHome(context);
+                      }
+                    },
+                    icon: const Icon(LucideIcons.sprout, size: 16, color: Color(0xFF059669)),
+                    label: Text(
+                      tr('Browse crops without logging in'),
+                      style: const TextStyle(color: Color(0xFF059669), fontWeight: FontWeight.w600, fontSize: 13),
                     ),
                   ),
                 ),

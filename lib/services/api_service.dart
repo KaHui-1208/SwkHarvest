@@ -657,6 +657,16 @@ class ApiService {
     return (body['user'] as Map?)?.cast<String, dynamic>() ?? {};
   }
 
+  /// The SwkHarvest support account (an admin) for "Chat with Support".
+  static Future<({String email, String name})> getSupportContact() async {
+    final body = await _chatRequest(
+      () => _client.get(Uri.parse('$baseUrl/users/support')),
+      'Support is not available right now',
+    );
+    final support = (body['support'] as Map?) ?? {};
+    return (email: (support['email'] ?? '').toString(), name: (support['name'] ?? '').toString());
+  }
+
   /// The logged-in user's own account: name, phone, division, masked ID,
   /// member since, rating and saved addresses.
   static Future<Map<String, dynamic>> getMyAccount(String email) async {
@@ -871,9 +881,10 @@ class ApiService {
     return (body['message'] as Map?)?.cast<String, dynamic>() ?? {};
   }
 
-  /// Accepts or rejects a deal proposal. Returns `{message, order}`: the
-  /// updated deal message, and the order created when it was accepted.
-  static Future<({Map<String, dynamic> message, Map<String, dynamic>? order})> respondToDeal(
+  /// Accepts or rejects a deal proposal. Returns the updated deal message,
+  /// the order created when it was accepted, and the automatic checkout
+  /// message (choose payment & delivery address) sent after accepting.
+  static Future<({Map<String, dynamic> message, Map<String, dynamic>? order, Map<String, dynamic>? checkoutMessage})> respondToDeal(
     String conversationId,
     String messageId,
     String email, {
@@ -890,6 +901,40 @@ class ApiService {
     return (
       message: (body['message'] as Map?)?.cast<String, dynamic>() ?? <String, dynamic>{},
       order: (body['order'] as Map?)?.cast<String, dynamic>(),
+      checkoutMessage: (body['checkoutMessage'] as Map?)?.cast<String, dynamic>(),
+    );
+  }
+
+  /// The buyer answers the checkout message sent after accepting a deal:
+  /// [paymentOption] is 'online' or 'cash'; delivery orders also need the
+  /// [deliveryAddress] (and the map pin, when one was picked). Returns the
+  /// updated checkout message and order.
+  static Future<({Map<String, dynamic> message, Map<String, dynamic> order})> confirmDealCheckout(
+    String conversationId,
+    String messageId,
+    String email, {
+    required String paymentOption,
+    String deliveryAddress = '',
+    double? deliveryLat,
+    double? deliveryLng,
+  }) async {
+    final body = await _chatRequest(
+      () => _client.post(
+        Uri.parse('$baseUrl/chats/$conversationId/messages/$messageId/checkout'),
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode({
+          'email': email,
+          'paymentOption': paymentOption,
+          'deliveryAddress': deliveryAddress,
+          'deliveryLat': deliveryLat,
+          'deliveryLng': deliveryLng,
+        }),
+      ),
+      'Failed to save your choice',
+    );
+    return (
+      message: (body['message'] as Map?)?.cast<String, dynamic>() ?? <String, dynamic>{},
+      order: (body['order'] as Map?)?.cast<String, dynamic>() ?? <String, dynamic>{},
     );
   }
 

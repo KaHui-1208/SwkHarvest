@@ -16,6 +16,7 @@ import 'feedback_directory_screen.dart';
 import 'location_picker_screen.dart';
 import 'login_screen.dart';
 import 'notification_screen.dart';
+import 'registration_screen.dart';
 import 'services/api_service.dart';
 import 'services/push_service.dart';
 import 'services/session.dart';
@@ -23,6 +24,7 @@ import 'user_profile_screen.dart';
 import 'verification_screen.dart';
 import 'sarawak_divisions.dart';
 import 'widgets/center_notice.dart';
+import 'widgets/responsive_grid.dart';
 import 'l10n/app_lang.dart';
 
 /// Listing types. Free, donation and lower price are "surplus" produce and
@@ -69,11 +71,90 @@ class FarmerScreen extends StatefulWidget {
 }
 
 class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver {
+  /// Not logged in: the guest can only browse the Marketplace (Browse Crops).
+  /// Everything else asks them to log in or register first.
+  bool get _isGuest => (widget.userEmail ?? '').trim().isEmpty;
+
+  /// For guests: shows the "log in or register" sheet and returns true, so
+  /// the caller stops. Returns false (does nothing) for logged-in users.
+  bool _requireLogin([String? reason]) {
+    if (!_isGuest) return false;
+    showModalBottomSheet<void>(
+      context: context,
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
+      builder: (sheet) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(24, 24, 24, 16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const Icon(LucideIcons.lock, size: 36, color: Color(0xFF059669)),
+              const SizedBox(height: 12),
+              Text(
+                tr('Log in to continue'),
+                textAlign: TextAlign.center,
+                style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: Color(0xFF0F172A)),
+              ),
+              const SizedBox(height: 8),
+              Text(
+                tr(reason ?? 'Log in or create a free account to use this feature.'),
+                textAlign: TextAlign.center,
+                style: const TextStyle(fontSize: 13, color: Color(0xFF64748B)),
+              ),
+              const SizedBox(height: 20),
+              ElevatedButton(
+                onPressed: () {
+                  Navigator.pop(sheet);
+                  Navigator.push(context, MaterialPageRoute(builder: (_) => const LoginScreen()));
+                },
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: const Color(0xFF059669),
+                  foregroundColor: Colors.white,
+                  elevation: 0,
+                  padding: const EdgeInsets.symmetric(vertical: 14),
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                ),
+                child: Text(tr('Log In'), style: const TextStyle(fontWeight: FontWeight.bold)),
+              ),
+              const SizedBox(height: 10),
+              OutlinedButton(
+                onPressed: () {
+                  Navigator.pop(sheet);
+                  // Login screen underneath, so finishing registration lands there.
+                  Navigator.push(context, MaterialPageRoute(builder: (_) => const LoginScreen()));
+                  Navigator.push(context, MaterialPageRoute(builder: (_) => const RegistrationScreen()));
+                },
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: const Color(0xFF059669),
+                  side: const BorderSide(color: Color(0xFF059669)),
+                  padding: const EdgeInsets.symmetric(vertical: 14),
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                ),
+                child: Text(tr('Register'), style: const TextStyle(fontWeight: FontWeight.bold)),
+              ),
+              TextButton(
+                onPressed: () => Navigator.pop(sheet),
+                child: Text(tr('Keep browsing'), style: const TextStyle(color: Color(0xFF64748B))),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    return true;
+  }
+
   int _bottomNavIndex = 0; // 0: Crops, 1: Orders, 2: Messages
   bool _showNotifications = false;
 
   // Section tabs for Farmers
-  int _farmerSubsectionIndex = 0; // 0: My Harvest Listings, 1: Browse Crops, 2: Sourcing Requests
+  int _farmerSubsectionIndex = 1; // 0: My Harvest Listings, 1: Browse Crops (main, shown first), 2: Sourcing Requests
+  // Marketplace lists (My Listings, Browse Crops, Requests) share one scroll
+  // controller, and so do the Orders lists (My Contract, My Order); only one
+  // list is on screen at a time. Used by the "Back to top" button.
+  final ScrollController _marketScroll = ScrollController();
+  final ScrollController _ordersScroll = ScrollController();
   int _requestFilterIndex = 0; // 0: All Requests, 1: Buyer Demands, 2: My Sourcing Requests
   int _contractsSubTabNavIndex = 0; // 0: My Contracts (Sales), 1: My Orders (Farmer Purchases)
 
@@ -513,6 +594,17 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    if (_isGuest) {
+      // Guest: open on Browse Crops and load nothing that needs a login.
+      _farmerSubsectionIndex = 1;
+      _isLoadingMyListings = false;
+      _isLoadingRequests = false;
+      _isLoadingOrders = false;
+      _loadMarketplaceListings();
+      return;
+    }
+    // "Pay Now" on a chat checkout card uses this screen's Stripe flow.
+    ChatConversationScreen.payOrder = _payOrderById;
     _loadNotifications();
     _notificationsTimer = Timer.periodic(const Duration(seconds: 15), (_) {
       if (mounted) _loadNotifications();
@@ -732,6 +824,9 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _marketScroll.dispose();
+    _ordersScroll.dispose();
+    if (ChatConversationScreen.payOrder == _payOrderById) ChatConversationScreen.payOrder = null;
     _notificationsTimer?.cancel();
     _stopOrdersPolling();
     super.dispose();
@@ -784,6 +879,9 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
       // Stripe payment
       'paymentStatus': o['paymentStatus'] ?? 'unpaid',
       'paymentOption': o['paymentOption'] ?? 'online',
+      // Deal orders: 'pending' until the buyer chooses payment & address in chat.
+      'checkoutStatus': o['checkoutStatus'] ?? 'confirmed',
+      'source': o['source'] ?? 'deal',
       'paidAt': DateTime.tryParse(o['paidAt']?.toString() ?? '')?.toLocal(),
       'amountPaid': (o['amountPaid'] as num? ?? 0).toDouble(),
       'paymentMethod': (o['paymentMethod'] ?? '').toString(),
@@ -1142,6 +1240,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
               IconButton(
                 icon: const Icon(LucideIcons.bell, size: 18, color: Colors.grey),
                 onPressed: () {
+                  if (_requireLogin('Log in to see your notifications.')) return;
                   setState(() {
                     _showNotifications = !_showNotifications;
                   });
@@ -1176,11 +1275,20 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                 ),
             ],
           ),
-          IconButton(
-            icon: const Icon(LucideIcons.logOut, size: 18, color: Colors.grey),
-            onPressed: _handleLogout,
-            tooltip: tr('Sign Out'),
-          )
+          if (_isGuest)
+            Padding(
+              padding: const EdgeInsets.only(right: 8),
+              child: TextButton(
+                onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const LoginScreen())),
+                child: Text(tr('Log In'), style: const TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF059669))),
+              ),
+            )
+          else
+            IconButton(
+              icon: const Icon(LucideIcons.logOut, size: 18, color: Colors.grey),
+              onPressed: _handleLogout,
+              tooltip: tr('Sign Out'),
+            )
         ],
         backgroundColor: Colors.white,
         elevation: 0.5,
@@ -1193,6 +1301,15 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
         selectedLabelStyle: const TextStyle(fontWeight: FontWeight.bold, fontSize: 11),
         unselectedLabelStyle: const TextStyle(fontWeight: FontWeight.w600, fontSize: 11),
         onTap: (index) {
+          if (index != 0 &&
+              _requireLogin(const [
+                '',
+                'Log in to see and track your orders.',
+                'Log in to chat with farmers and buyers.',
+                'Log in to see your profile.',
+              ][index])) {
+            return;
+          }
           setState(() {
             _bottomNavIndex = index;
             _showNotifications = false;
@@ -1273,31 +1390,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
           color: Colors.white,
           child: Row(
             children: [
-              Expanded(
-                child: InkWell(
-                  onTap: () => setState(() => _farmerSubsectionIndex = 0),
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(vertical: 14),
-                    decoration: BoxDecoration(
-                      border: Border(
-                        bottom: BorderSide(
-                          color: _farmerSubsectionIndex == 0 ? const Color(0xFF059669) : Colors.transparent,
-                          width: 2.5,
-                        ),
-                      ),
-                    ),
-                    child: Text(
-                      tr('My Listings'),
-                      textAlign: TextAlign.center,
-                      style: TextStyle(
-                        fontWeight: FontWeight.bold,
-                        fontSize: 12,
-                        color: _farmerSubsectionIndex == 0 ? const Color(0xFF059669) : const Color(0xFF64748B),
-                      ),
-                    ),
-                  ),
-                ),
-              ),
+              // Browse Crops is the main tab, so it comes first.
               Expanded(
                 child: InkWell(
                   onTap: () => setState(() => _farmerSubsectionIndex = 1),
@@ -1330,7 +1423,38 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
               ),
               Expanded(
                 child: InkWell(
-                  onTap: () => setState(() => _farmerSubsectionIndex = 2),
+                  onTap: () {
+                    if (_requireLogin('Log in to post and manage your own harvest listings.')) return;
+                    setState(() => _farmerSubsectionIndex = 0);
+                  },
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(vertical: 14),
+                    decoration: BoxDecoration(
+                      border: Border(
+                        bottom: BorderSide(
+                          color: _farmerSubsectionIndex == 0 ? const Color(0xFF059669) : Colors.transparent,
+                          width: 2.5,
+                        ),
+                      ),
+                    ),
+                    child: Text(
+                      tr('My Listings'),
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        fontWeight: FontWeight.bold,
+                        fontSize: 12,
+                        color: _farmerSubsectionIndex == 0 ? const Color(0xFF059669) : const Color(0xFF64748B),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+              Expanded(
+                child: InkWell(
+                  onTap: () {
+                    if (_requireLogin('Log in to see and post sourcing requests.')) return;
+                    setState(() => _farmerSubsectionIndex = 2);
+                  },
                   child: Container(
                     padding: const EdgeInsets.symmetric(vertical: 14),
                     decoration: BoxDecoration(
@@ -1374,11 +1498,15 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
           ),
         ),
         Expanded(
-          child: _farmerSubsectionIndex == 0
-              ? _buildFarmerCropsList()
-              : _farmerSubsectionIndex == 1
-                  ? _buildMarketplaceBrowseCrops()
-                  : _buildBuyerRequestsSection(isFarmerView: true),
+          child: BackToTopButton(
+            controller: _marketScroll,
+            resetKey: _farmerSubsectionIndex,
+            child: _farmerSubsectionIndex == 0
+                ? _buildFarmerCropsList()
+                : _farmerSubsectionIndex == 1
+                    ? _buildMarketplaceBrowseCrops()
+                    : _buildBuyerRequestsSection(isFarmerView: true),
+          ),
         ),
       ],
     );
@@ -1870,13 +1998,18 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                     ),
                   ),
                 )
-              : ListView.builder(
-                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-                  itemCount: filteredCrops.length,
-                  itemBuilder: (context, index) {
-                    return _buildMarketplaceCropCard(filteredCrops[index]);
-                  },
-                ),
+              : Builder(builder: (context) {
+                  // Guests see the first few matches; the rest need a login.
+                  final shown = _isGuest && filteredCrops.length > _guestViewLimit
+                      ? filteredCrops.take(_guestViewLimit).toList()
+                      : filteredCrops;
+                  final hidden = filteredCrops.length - shown.length;
+                  return _responsiveGridList(
+                    itemCount: shown.length,
+                    itemBuilder: (context, index) => _buildMarketplaceCropCard(shown[index]),
+                    footer: hidden > 0 ? _buildGuestMoreCard(hidden) : null,
+                  );
+                }),
         ),
       ],
     );
@@ -2335,6 +2468,97 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
     );
   }
 
+  /// How many crops a guest (not logged in) can see in Browse Crops.
+  static const _guestViewLimit = 5;
+
+  /// End of a guest's Browse Crops list: how many more crops there are, with
+  /// a button to log in or register to see them all.
+  /// Cards per row (see widgets/responsive_grid.dart).
+  static int _gridColumns(double width) => gridColumns(width);
+
+  /// A scrolling card list laid out as a responsive grid. Cards are built
+  /// lazily one row at a time and keep their own bottom margin as the row gap.
+  /// [footer] (e.g. the guest "View More" card) spans the full width at the end.
+  Widget _responsiveGridList({
+    required int itemCount,
+    required IndexedWidgetBuilder itemBuilder,
+    Widget? footer,
+    bool equalHeight = true,
+  }) {
+    const gap = 12.0;
+    return LayoutBuilder(builder: (context, constraints) {
+      const padding = EdgeInsets.symmetric(horizontal: 16, vertical: 8);
+      final cols = _gridColumns(constraints.maxWidth - padding.horizontal);
+      final rows = (itemCount / cols).ceil();
+      return ListView.builder(
+        controller: _marketScroll, // used by Browse Crops and Requests
+        padding: padding,
+        itemCount: rows + (footer != null ? 1 : 0),
+        itemBuilder: (context, row) {
+          if (row == rows) return footer!;
+          if (cols == 1) return itemBuilder(context, row);
+          // Cards in a row share the tallest card's height (balanced rows).
+          final cells = Row(
+            crossAxisAlignment: equalHeight ? CrossAxisAlignment.stretch : CrossAxisAlignment.start,
+            children: [
+              for (var c = 0; c < cols; c++) ...[
+                if (c > 0) const SizedBox(width: gap),
+                Expanded(
+                  child: row * cols + c < itemCount ? itemBuilder(context, row * cols + c) : const SizedBox.shrink(),
+                ),
+              ],
+            ],
+          );
+          return equalHeight ? IntrinsicHeight(child: cells) : cells;
+        },
+      );
+    });
+  }
+
+  /// Card grid for the Orders tab and History. Cards in a row share the
+  /// tallest card's height, so short and long order cards line up evenly.
+  Widget _cardGrid(List<Widget> cards) => ResponsiveCardGrid(equalHeight: true, children: cards);
+
+  Widget _buildGuestMoreCard(int hidden) {
+    return Container(
+      margin: const EdgeInsets.only(top: 4, bottom: 16),
+      padding: const EdgeInsets.all(20),
+      decoration: BoxDecoration(
+        color: const Color(0xFFECFDF5),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: const Color(0xFFA7F3D0)),
+      ),
+      child: Column(
+        children: [
+          const Icon(LucideIcons.lock, size: 28, color: Color(0xFF059669)),
+          const SizedBox(height: 10),
+          Text(
+            trf('{0} more crops available', [hidden]),
+            textAlign: TextAlign.center,
+            style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold, color: Color(0xFF065F46)),
+          ),
+          const SizedBox(height: 6),
+          Text(
+            tr('Log in or register for free to see every crop on the Marketplace.'),
+            textAlign: TextAlign.center,
+            style: const TextStyle(fontSize: 12, color: Color(0xFF047857)),
+          ),
+          const SizedBox(height: 14),
+          ElevatedButton(
+            onPressed: () => _requireLogin('Log in or register to see all crops.'),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: const Color(0xFF059669),
+              foregroundColor: Colors.white,
+              elevation: 0,
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+            ),
+            child: Text(tr('View More Crops'), style: const TextStyle(fontWeight: FontWeight.bold)),
+          ),
+        ],
+      ),
+    );
+  }
+
   // True when the listing was posted by the logged-in farmer.
   bool _isOwnListing(Map<String, dynamic> crop) {
     final me = (widget.userEmail ?? '').toLowerCase().trim();
@@ -2351,7 +2575,10 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
         borderRadius: BorderRadius.circular(16),
         border: Border.all(color: const Color(0xFFE2E8F0)),
       ),
+      // Two parts: details on top, buttons at the bottom. In a balanced grid
+      // row the spare height goes between them, so buttons line up.
       child: Column(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Padding(
@@ -2408,31 +2635,34 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                                 style: TextStyle(color: Color(0xFF1D4ED8), fontSize: 9, fontWeight: FontWeight.bold),
                               ),
                             ),
-                          if (crop['tags'] != null && crop['tags'] is List)
-                            ...((crop['tags'] as List).take(2).map((tag) => Container(
-                              margin: const EdgeInsets.only(left: 4),
-                              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                              decoration: BoxDecoration(
-                                color: const Color(0xFFD1FAE5),
-                                borderRadius: BorderRadius.circular(4),
-                              ),
-                              child: Text(tr(tag.toString()), style: const TextStyle(color: Color(0xFF065F46), fontSize: 9, fontWeight: FontWeight.bold)),
-                            )).toList())
                         ],
                       ),
                       const SizedBox(height: 4),
-                      Row(
+                      // Seller, rating and location wrap onto a second line
+                      // on narrow cards instead of overflowing.
+                      Wrap(
+                        spacing: 6,
+                        runSpacing: 4,
+                        crossAxisAlignment: WrapCrossAlignment.center,
                         children: [
-                          const Icon(LucideIcons.user, size: 12, color: Colors.grey),
-                          const SizedBox(width: 4),
-                          Text(
-                            tr(isOwn ? trf('{0} (You)', [crop['farmer'] ?? tr('Farmer')]) : (crop['farmer'] ?? 'Farmer')),
-                            style: const TextStyle(color: Colors.grey, fontSize: 11),
+                          Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              const Icon(LucideIcons.user, size: 12, color: Colors.grey),
+                              const SizedBox(width: 4),
+                              Flexible(
+                                child: Text(
+                                  tr(isOwn ? trf('{0} (You)', [crop['farmer'] ?? tr('Farmer')]) : (crop['farmer'] ?? 'Farmer')),
+                                  style: const TextStyle(color: Colors.grey, fontSize: 11),
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ),
+                              if (crop['sellerVerified'] == true) _verifiedTick(),
+                            ],
                           ),
-                          if (crop['sellerVerified'] == true) _verifiedTick(),
-                          const SizedBox(width: 6),
                           InkWell(
                             onTap: () {
+                              if (_requireLogin("Log in to see this seller's reviews and profile.")) return;
                               openFeedbackDirectory(
                                 context,
                                 viewerEmail: widget.userEmail ?? '',
@@ -2450,6 +2680,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                                 ),
                               ),
                               child: Row(
+                                mainAxisSize: MainAxisSize.min,
                                 children: [
                                   Icon(
                                     crop['rating'] is num ? Icons.star : Icons.star_border,
@@ -2469,29 +2700,52 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                               ),
                             ),
                           ),
-                          const SizedBox(width: 12),
-                          const Icon(LucideIcons.mapPin, size: 12, color: Colors.grey),
-                          const SizedBox(width: 4),
-                          Text(tr((crop['location'] ?? '').toString().replaceAll(' Division', '').trim().isEmpty ? 'Sarawak' : (crop['location'] ?? '').toString().replaceAll(' Division', '').trim()), style: const TextStyle(color: Colors.grey, fontSize: 11)),
+                          Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              const Icon(LucideIcons.mapPin, size: 12, color: Colors.grey),
+                              const SizedBox(width: 4),
+                              Text(tr((crop['location'] ?? '').toString().replaceAll(' Division', '').trim().isEmpty ? 'Sarawak' : (crop['location'] ?? '').toString().replaceAll(' Division', '').trim()), style: const TextStyle(color: Colors.grey, fontSize: 11)),
+                            ],
+                          ),
                         ],
                       ),
                       const SizedBox(height: 6),
-                      Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2.5),
-                        decoration: BoxDecoration(
-                          color: const Color(0xFFF1F5F9),
-                          borderRadius: BorderRadius.circular(6),
-                        ),
-                        child: Text(
-                          tr(crop['category'] ?? 'Produce'),
-                          style: const TextStyle(fontSize: 9, fontWeight: FontWeight.bold, color: Color(0xFF475569)),
-                        ),
+                      // Category and tags wrap onto more lines when the card is narrow.
+                      Wrap(
+                        spacing: 4,
+                        runSpacing: 4,
+                        children: [
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2.5),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFFF1F5F9),
+                              borderRadius: BorderRadius.circular(6),
+                            ),
+                            child: Text(
+                              tr(crop['category'] ?? 'Produce'),
+                              style: const TextStyle(fontSize: 9, fontWeight: FontWeight.bold, color: Color(0xFF475569)),
+                            ),
+                          ),
+                          if (crop['tags'] is List)
+                            for (final tag in (crop['tags'] as List).take(2))
+                              Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2.5),
+                                decoration: BoxDecoration(
+                                  color: const Color(0xFFD1FAE5),
+                                  borderRadius: BorderRadius.circular(6),
+                                ),
+                                child: Text(tr(tag.toString()), style: const TextStyle(color: Color(0xFF065F46), fontSize: 9, fontWeight: FontWeight.bold)),
+                              ),
+                        ],
                       ),
                       const SizedBox(height: 8),
-                      Row(
+                      Wrap(
+                        spacing: 12,
+                        runSpacing: 2,
+                        crossAxisAlignment: WrapCrossAlignment.center,
                         children: [
-                          Flexible(child: _buildPriceTag(crop)),
-                          const SizedBox(width: 12),
+                          _buildPriceTag(crop),
                           Text(trf('• {0}kg in reserve', [crop['stock']]), style: const TextStyle(color: Colors.grey, fontSize: 11)),
                         ],
                       ),
@@ -2525,6 +2779,10 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
               ],
             ),
           ),
+          Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
           const Divider(height: 1, color: Color(0xFFE2E8F0)),
           // Own posts are view-only: no ordering from or messaging yourself.
           if (isOwn)
@@ -2559,6 +2817,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                   flex: 3,
                   child: ElevatedButton(
                     onPressed: () {
+                      if (_requireLogin('Log in or register to order this crop.')) return;
                       _showOrderPlacementSheet(context, crop);
                     },
                     style: ElevatedButton.styleFrom(
@@ -2574,7 +2833,10 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                 Expanded(
                   flex: 1,
                   child: OutlinedButton(
-                    onPressed: () => _openListingChat(crop),
+                    onPressed: () {
+                      if (_requireLogin('Log in to message this seller.')) return;
+                      _openListingChat(crop);
+                    },
                     style: OutlinedButton.styleFrom(
                       foregroundColor: const Color(0xFF059669),
                       side: const BorderSide(color: Color(0xFFCBD5E1)),
@@ -2586,6 +2848,8 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
               ],
             ),
           )
+            ],
+          ),
         ],
       ),
     );
@@ -3441,8 +3705,37 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
 
   Widget _buildFarmerCropsList() {
     return ListView(
+      controller: _marketScroll,
       padding: const EdgeInsets.all(16.0),
       children: [
+        Text(
+          tr('GROWER METRICS'),
+          style: TextStyle(fontWeight: FontWeight.bold, fontSize: 11, color: Colors.grey, letterSpacing: 1.1),
+        ),
+        const SizedBox(height: 12),
+        Builder(builder: (context) {
+          // Real numbers from this seller's contracts: orders still in
+          // progress, and money from completed ones (after the platform fee
+          // for online payments; the full price for cash orders).
+          final active = _myContracts.where((o) => !_isOrderCompleted(o)).length;
+          final revenue = _myContracts.where(_isOrderCompleted).fold<double>(0, (sum, o) {
+            final seller = o['sellerAmount'] as double? ?? 0;
+            final price = (o['price'] as num? ?? 0).toDouble();
+            return sum + (!_isCashOrder(o) && seller > 0 ? seller : price);
+          });
+          return Row(
+            children: [
+              Expanded(
+                child: _buildStatItem('Orders', trf('{0} Active', [active]), const Color(0xFFECFDF5), const Color(0xFF059669)),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: _buildStatItem('Earnings', 'RM ${revenue.toStringAsFixed(2)}', const Color(0xFFFEF3C7), const Color(0xFFD97706)),
+              ),
+            ],
+          );
+        }),
+        const SizedBox(height: 20),
         Row(
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
@@ -3485,7 +3778,10 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
             ),
           )
         else
-          ..._myListings.map((myCrop) {
+          // Responsive, balanced grid (cards in a row share one height).
+          ResponsiveCardGrid(
+            equalHeight: true,
+            children: _myListings.map((myCrop) {
           return Container(
             margin: const EdgeInsets.only(bottom: 12),
             padding: const EdgeInsets.all(16),
@@ -3495,6 +3791,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
               border: Border.all(color: const Color(0xFFE2E8F0)),
             ),
             child: Column(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 Row(
@@ -3536,7 +3833,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                             ],
                           ),
                           const SizedBox(height: 6),
-                          Text(trf('Stock remaining: {0} kg (Drying / Storage silos)', [myCrop['stock']]), style: const TextStyle(color: Colors.grey, fontSize: 11)),
+                          Text(trf('Stock remaining: {0} kg', [myCrop['stock']]), style: const TextStyle(color: Colors.grey, fontSize: 11)),
                           const SizedBox(height: 6),
                           _buildFulfillmentChips(myCrop),
                            if (myCrop['isLimitedTime'] == true) ...[
@@ -3589,6 +3886,10 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                     ),
                   ],
                 ),
+                Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
                 const SizedBox(height: 12),
                 const Divider(color: Color(0xFFF1F5F9)),
                 const SizedBox(height: 8),
@@ -3621,27 +3922,13 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                     ),
                   ],
                 ),
+                  ],
+                ),
               ],
             ),
           );
-        }),
-        const SizedBox(height: 20),
-        Text(
-          tr('GROWER METRICS'),
-          style: TextStyle(fontWeight: FontWeight.bold, fontSize: 11, color: Colors.grey, letterSpacing: 1.1),
-        ),
-        const SizedBox(height: 12),
-        Row(
-          children: [
-            Expanded(
-              child: _buildStatItem('Orders', '12 Active', const Color(0xFFECFDF5), const Color(0xFF059669)),
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: _buildStatItem('Procured Revenue', 'RM 8,325', const Color(0xFFFEF3C7), const Color(0xFFD97706)),
-            ),
-          ],
-        )
+            }).toList(),
+          ),
       ],
     );
   }
@@ -3874,8 +4161,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                       ),
                     ),
                   )
-                : ListView.builder(
-                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                : _responsiveGridList(
                     itemCount: filteredRequests.length,
                     itemBuilder: (context, index) {
                       final req = filteredRequests[index];
@@ -3889,9 +4175,15 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                           borderRadius: BorderRadius.circular(14),
                           border: Border.all(color: const Color(0xFFE2E8F0)),
                         ),
+                        // Details on top, buttons at the bottom (lines up in balanced rows).
                         child: Column(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
                           crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
+                            Column(
+                              mainAxisSize: MainAxisSize.min,
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
                             Row(
                               mainAxisAlignment: MainAxisAlignment.spaceBetween,
                               children: [
@@ -4056,6 +4348,12 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                                   ),
                                 )).toList(),
                               ),
+                              ],
+                            ),
+                            Column(
+                              mainAxisSize: MainAxisSize.min,
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
                             const SizedBox(height: 14),
                             if (isMine)
                               Row(
@@ -4113,6 +4411,8 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                                   ),
                                 ),
                               )
+                              ],
+                            ),
                           ],
                         ),
                       );
@@ -4792,8 +5092,8 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
     final current = (crop['price'] as num?)?.toDouble() ?? 0;
     if (type != 'discount' || original == null || original <= current) return price;
     final off = ((1 - current / original) * 100).round();
-    return Row(
-      mainAxisSize: MainAxisSize.min,
+    return Wrap(
+      crossAxisAlignment: WrapCrossAlignment.center,
       children: [
         price,
         const SizedBox(width: 6),
@@ -5986,9 +6286,13 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                         ),
                       ),
                     )
-                  : _contractsSubTabNavIndex == 0
-                      ? _buildSalesContractsView()
-                      : _buildFarmerOrdersView(),
+                  : BackToTopButton(
+                      controller: _ordersScroll,
+                      resetKey: _contractsSubTabNavIndex,
+                      child: _contractsSubTabNavIndex == 0
+                          ? _buildSalesContractsView()
+                          : _buildFarmerOrdersView(),
+                    ),
         ),
       ],
     );
@@ -6003,6 +6307,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
       return RefreshIndicator(
         onRefresh: _loadOrders,
         child: ListView(
+        controller: _ordersScroll,
         physics: const AlwaysScrollableScrollPhysics(),
         padding: const EdgeInsets.all(16.0),
         children: [
@@ -6021,6 +6326,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
     return RefreshIndicator(
       onRefresh: _loadOrders,
       child: ListView(
+      controller: _ordersScroll,
       physics: const AlwaysScrollableScrollPhysics(),
       padding: const EdgeInsets.all(16.0),
       children: [
@@ -6072,7 +6378,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
               ],
             ),
           ),
-        ...active.map((ord) => _buildContractCard(ord)),
+        _cardGrid([for (final ord in active) _buildContractCard(ord)]),
       ],
     ),
     );
@@ -6145,6 +6451,8 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
               ),
             ],
           ),
+          const SizedBox(height: 10),
+          _buildContractDetails(ord),
           const SizedBox(height: 12),
           Row(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -6304,6 +6612,73 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
     );
   }
 
+  /// The contract's key terms at a glance: where it came from, the agreed
+  /// price, the agreed date, how the buyer pays, and a quick chat button.
+  Widget _buildContractDetails(Map<String, dynamic> ord) {
+    final isPickup = _isPickupOrder(ord);
+    final pricePerUnit = ord['pricePerUnit'] as double?;
+    final pending = _isCheckoutPending(ord);
+    final cash = _isCashOrder(ord);
+    final sellerAmount = ord['sellerAmount'] as double? ?? 0;
+    final paymentColor = !pending && (cash || ord['paymentStatus'] == 'paid')
+        ? const Color(0xFF047857)
+        : const Color(0xFFB45309);
+
+    Widget item(IconData icon, String label, String value, {Color? color}) => Padding(
+          padding: const EdgeInsets.symmetric(vertical: 2.5),
+          child: Row(
+            children: [
+              Icon(icon, size: 13, color: const Color(0xFF94A3B8)),
+              const SizedBox(width: 6),
+              SizedBox(width: 92, child: Text(tr(label), style: const TextStyle(fontSize: 10.5, color: Color(0xFF64748B)))),
+              Expanded(
+                child: Text(
+                  tr(value),
+                  textAlign: TextAlign.right,
+                  style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w600, color: color ?? const Color(0xFF0F172A)),
+                ),
+              ),
+            ],
+          ),
+        );
+
+    return Container(
+      padding: const EdgeInsets.fromLTRB(10, 6, 10, 6),
+      decoration: BoxDecoration(
+        color: const Color(0xFFF8FAFC),
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: const Color(0xFFE2E8F0)),
+      ),
+      child: Column(
+        children: [
+          item(LucideIcons.fileSignature, 'Source', ord['source'] == 'marketplace' ? 'Marketplace order' : 'Chat deal'),
+          if (pricePerUnit != null)
+            item(LucideIcons.tag, 'Agreed price',
+                'RM ${pricePerUnit.toStringAsFixed(2)} / ${ord['unit'] ?? 'kg'} × ${ord['quantity']}'),
+          item(isPickup ? LucideIcons.store : LucideIcons.truck, isPickup ? 'Collection date' : 'Delivery date',
+              (ord['scheduledDate'] ?? 'Not set').toString()),
+          item(cash ? LucideIcons.banknote : LucideIcons.creditCard, 'Payment', _paymentLabel(ord), color: paymentColor),
+          if (!cash && !pending && sellerAmount > 0)
+            item(LucideIcons.wallet, 'You receive', 'RM ${sellerAmount.toStringAsFixed(2)}', color: const Color(0xFF047857)),
+          item(LucideIcons.calendar, 'Created', (ord['date'] ?? '').toString()),
+          if ((ord['buyerEmail'] ?? '').toString().isNotEmpty && !_isOrderCompleted(ord))
+            Align(
+              alignment: Alignment.centerRight,
+              child: TextButton.icon(
+                style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
+                onPressed: () => _openChatWith(
+                  contactEmail: ord['buyerEmail'].toString(),
+                  contactName: (ord['buyer'] ?? '').toString(),
+                ),
+                icon: const Icon(LucideIcons.messageCircle, size: 13, color: Color(0xFF2563EB)),
+                label: Text(tr('Chat with Buyer'), style: const TextStyle(fontSize: 10.5, fontWeight: FontWeight.bold, color: Color(0xFF2563EB))),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
   Widget _buildFarmerOrdersView() {
     // Orders that finished every step (Arrived / Picked Up) move to History.
     final active = _myOrders.where((o) => !_isOrderCompleted(o)).toList();
@@ -6346,6 +6721,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
     }
 
     return ListView(
+      controller: _ordersScroll,
       padding: const EdgeInsets.all(16.0),
       children: [
         Row(
@@ -6394,7 +6770,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
               ],
             ),
           ),
-        ...active.map((ord) => _buildPurchaseOrderCard(ord)),
+        _cardGrid([for (final ord in active) _buildPurchaseOrderCard(ord)]),
       ],
     );
   }
@@ -6483,7 +6859,9 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                         ),
                       ),
                     )
-                  : ListView(
+                  : BackToTopButton.builder(
+                      builder: (historyScroll) => ListView(
+                      controller: historyScroll,
                       padding: const EdgeInsets.all(16),
                       children: [
                         Row(
@@ -6542,7 +6920,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                               ],
                             ),
                           ),
-                        ...completed.map((ord) {
+                        _cardGrid(completed.map((ord) {
                           void update(VoidCallback fn) {
                             setState(fn);
                             setPage(() {});
@@ -6551,8 +6929,9 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                           return asSeller
                               ? _buildContractCard(ord, update: update)
                               : _buildPurchaseOrderCard(ord, update: update);
-                        }),
+                        }).toList()),
                       ],
+                    ),
                     ),
             );
           },
@@ -7024,7 +7403,18 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
   }
 
   // The order can move forward: paid online, or paid in cash at the hand-over.
-  bool _canProgress(Map<String, dynamic> ord) => ord['paymentStatus'] == 'paid' || _isCashOrder(ord);
+  bool _canProgress(Map<String, dynamic> ord) =>
+      !_isCheckoutPending(ord) && (ord['paymentStatus'] == 'paid' || _isCashOrder(ord));
+
+  /// A deal order whose buyer hasn't chosen payment / delivery address yet.
+  bool _isCheckoutPending(Map<String, dynamic> ord) => ord['checkoutStatus'] == 'pending';
+
+  /// "Cash on Delivery", "Online (Stripe)", ... for the order cards.
+  String _paymentLabel(Map<String, dynamic> ord) {
+    if (_isCheckoutPending(ord)) return 'Waiting for buyer to choose';
+    if (_isCashOrder(ord)) return _isPickupOrder(ord) ? 'Cash at Pickup' : 'Cash on Delivery';
+    return ord['paymentStatus'] == 'paid' ? 'Online (Stripe) • Paid' : 'Online (Stripe) • Unpaid';
+  }
 
   /// True once the order finished its last step: the buyer confirmed
   /// receiving / picking up the goods, and for cash orders the seller also
@@ -7073,6 +7463,23 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
 
   /// Opens Stripe Checkout for an order the user is buying, then waits for the
   /// payment to be confirmed.
+  // Pays for an order by its database id (from a chat checkout card): loads
+  // the latest orders first, so a just-confirmed checkout is included.
+  Future<void> _payOrderById(String orderId) async {
+    await _loadOrders();
+    if (!mounted) return;
+    final ord = _myOrders.where((o) => o['dbId']?.toString() == orderId).firstOrNull;
+    if (ord == null) {
+      showCenterNotice(context, SnackBar(content: Text(tr('Could not find this order. Open Orders > My Order to pay.')), backgroundColor: Colors.red));
+      return;
+    }
+    if (ord['paymentStatus'] == 'paid') {
+      showCenterNotice(context, SnackBar(content: Text(tr('This order is already paid.')), backgroundColor: const Color(0xFF059669)));
+      return;
+    }
+    await _payForOrder(ord);
+  }
+
   Future<void> _payForOrder(Map<String, dynamic> ord) async {
     final dbId = ord['dbId']?.toString();
     final email = widget.userEmail?.toLowerCase().trim() ?? '';
@@ -7311,6 +7718,54 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
   /// receipt line once Stripe has confirmed it.
   Widget _buildPaymentBanner(Map<String, dynamic> ord, {required bool isSeller}) {
     final amount = (ord['price'] as num? ?? 0).toDouble();
+
+    if (_isCheckoutPending(ord)) {
+      final isDelivery = !_isPickupOrder(ord);
+      final otherEmail = ((isSeller ? ord['buyerEmail'] : ord['sellerEmail']) ?? '').toString();
+      final otherName = ((isSeller ? ord['buyer'] : ord['farmer']) ?? '').toString();
+      return Container(
+        padding: const EdgeInsets.all(10),
+        decoration: BoxDecoration(
+          color: const Color(0xFFFFFBEB),
+          borderRadius: BorderRadius.circular(8),
+          border: Border.all(color: const Color(0xFFFDE68A)),
+        ),
+        child: Row(
+          children: [
+            const Icon(LucideIcons.receipt, size: 16, color: Color(0xFFB45309)),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    tr(isSeller ? "Waiting for buyer's checkout" : 'Choose payment in chat'),
+                    style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Color(0xFF92400E)),
+                  ),
+                  Text(
+                    tr(isSeller
+                        ? (isDelivery
+                            ? 'The buyer still has to choose online / cash payment and send the delivery address in the chat.'
+                            : 'The buyer still has to choose online / cash payment in the chat.')
+                        : (isDelivery
+                            ? 'Open the chat with the seller to choose online / cash payment and your delivery address.'
+                            : 'Open the chat with the seller to choose online / cash payment.')),
+                    style: const TextStyle(fontSize: 9.5, color: Color(0xFFB45309)),
+                  ),
+                ],
+              ),
+            ),
+            if (otherEmail.isNotEmpty)
+              TextButton.icon(
+                style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
+                onPressed: () => _openChatWith(contactEmail: otherEmail, contactName: otherName),
+                icon: const Icon(LucideIcons.messageCircle, size: 13, color: Color(0xFFB45309)),
+                label: Text(tr('Chat'), style: const TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: Color(0xFFB45309))),
+              ),
+          ],
+        ),
+      );
+    }
 
     if (ord['paymentStatus'] == 'paid') {
       final method = (ord['paymentMethod'] ?? '').toString();
@@ -8933,7 +9388,14 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
             ),
           ),
         ),
-        const SizedBox(height: 24),
+        const SizedBox(height: 12),
+        _buildProfileItem(
+          LucideIcons.lifeBuoy,
+          'Help & Support',
+          'FAQ and chat with SwkHarvest Support',
+          onTap: _openSupport,
+        ),
+        const SizedBox(height: 12),
         ElevatedButton.icon(
           onPressed: _handleLogout,
           icon: const Icon(LucideIcons.logOut, size: 16, color: Colors.white),
@@ -8946,6 +9408,130 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
           ),
         ),
       ],
+    );
+  }
+
+  /// Help & Support (Profile): common questions, and a button that opens an
+  /// in-app chat with the SwkHarvest support account (an admin).
+  void _openSupport() {
+    const faqs = [
+      (
+        'How do I pay for an order?',
+        'Marketplace orders: pay online (card / FPX) at checkout. Chat deals: after the buyer accepts, choose online payment or cash on delivery / pickup in the chat.'
+      ),
+      (
+        'Is my online payment safe?',
+        'Yes. SwkHarvest holds the money and only releases it to the seller after you confirm receiving or picking up the goods.'
+      ),
+      (
+        'Why do I need to verify my account?',
+        'Verification (MyKad or SSM) keeps the marketplace safe. You need it to post listings and requests, and to make deals.'
+      ),
+      (
+        'How do I make a deal in chat?',
+        'Open a chat with the seller or buyer and send a deal proposal. When the other side accepts, the order appears in Orders.'
+      ),
+      (
+        'I have a problem with an order. What should I do?',
+        'First chat with the other side from the order card. If it is still not solved, chat with SwkHarvest Support below.'
+      ),
+    ];
+    final isAdmin = _myAccount['isAdmin'] == true;
+
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.white,
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
+      builder: (sheetContext) => SafeArea(
+        child: ConstrainedBox(
+          constraints: BoxConstraints(maxHeight: MediaQuery.of(sheetContext).size.height * 0.85),
+          child: ListView(
+            shrinkWrap: true,
+            padding: const EdgeInsets.fromLTRB(16, 16, 16, 20),
+            children: [
+              Row(
+                children: [
+                  const Icon(LucideIcons.lifeBuoy, color: Color(0xFF059669), size: 22),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(tr('Help & Support'),
+                        style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: Color(0xFF0F172A))),
+                  ),
+                  IconButton(onPressed: () => Navigator.pop(sheetContext), icon: const Icon(Icons.close, size: 20)),
+                ],
+              ),
+              const SizedBox(height: 4),
+              Text(tr('FREQUENTLY ASKED QUESTIONS'),
+                  style: const TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: Colors.grey, letterSpacing: 1.1)),
+              const SizedBox(height: 6),
+              for (final (q, a) in faqs)
+                Container(
+                  margin: const EdgeInsets.only(bottom: 8),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFF8FAFC),
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(color: const Color(0xFFE2E8F0)),
+                  ),
+                  child: Theme(
+                    data: Theme.of(sheetContext).copyWith(dividerColor: Colors.transparent),
+                    child: ExpansionTile(
+                      tilePadding: const EdgeInsets.symmetric(horizontal: 12),
+                      childrenPadding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+                      expandedAlignment: Alignment.centerLeft,
+                      title: Text(tr(q), style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFF0F172A))),
+                      children: [Text(tr(a), style: const TextStyle(fontSize: 11.5, color: Color(0xFF475569), height: 1.4))],
+                    ),
+                  ),
+                ),
+              const SizedBox(height: 8),
+              if (isAdmin)
+                Text(
+                  tr('You are the support account: users who tap "Chat with Support" will message you in Messages.'),
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(fontSize: 11, color: Colors.grey),
+                )
+              else ...[
+                Text(tr('Still need help?'),
+                    style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFF0F172A))),
+                const SizedBox(height: 8),
+                ElevatedButton.icon(
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: const Color(0xFF059669),
+                    foregroundColor: Colors.white,
+                    padding: const EdgeInsets.symmetric(vertical: 12),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                    elevation: 0,
+                  ),
+                  onPressed: () async {
+                    Navigator.pop(sheetContext);
+                    try {
+                      final support = await ApiService.getSupportContact();
+                      if (!mounted) return;
+                      if (support.email.isEmpty) throw Exception('Support is not available right now');
+                      _openChatWith(contactEmail: support.email, contactName: tr('SwkHarvest Support'));
+                    } catch (e) {
+                      if (!mounted) return;
+                      showCenterNotice(
+                        context,
+                        SnackBar(content: Text(tr(e.toString().replaceFirst('Exception: ', ''))), backgroundColor: Colors.red),
+                      );
+                    }
+                  },
+                  icon: const Icon(LucideIcons.headphones, size: 16),
+                  label: Text(tr('Chat with Support'), style: const TextStyle(fontWeight: FontWeight.bold)),
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  tr('Our team replies in Messages, usually within 1 working day.'),
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(fontSize: 10.5, color: Colors.grey),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
     );
   }
 
@@ -9154,6 +9740,88 @@ class _PaymentWaitDialogState extends State<_PaymentWaitDialog> {
           ],
         ),
       ),
+    );
+  }
+}
+
+/// Wraps a scrolling list (that uses [controller]) with a small round
+/// "Back to top" button in the bottom-right corner. The button appears after
+/// scrolling down about a screen and scrolls smoothly back up when tapped.
+/// Change [resetKey] when the list is swapped for another (e.g. a new tab) to
+/// hide the button again, since the new list starts at the top.
+/// [BackToTopButton.builder] creates (and disposes) the controller itself.
+class BackToTopButton extends StatefulWidget {
+  const BackToTopButton({super.key, required ScrollController this.controller, required Widget this.child, this.resetKey})
+      : builder = null;
+
+  const BackToTopButton.builder({super.key, required Widget Function(ScrollController controller) this.builder, this.resetKey})
+      : controller = null,
+        child = null;
+
+  final ScrollController? controller;
+  final Widget? child;
+  final Widget Function(ScrollController controller)? builder;
+  final Object? resetKey;
+
+  @override
+  State<BackToTopButton> createState() => _BackToTopButtonState();
+}
+
+class _BackToTopButtonState extends State<BackToTopButton> {
+  bool _show = false;
+  ScrollController? _own; // only for BackToTopButton.builder
+
+  ScrollController get _controller => widget.controller ?? (_own ??= ScrollController());
+
+  @override
+  void dispose() {
+    _own?.dispose();
+    super.dispose();
+  }
+
+  @override
+  void didUpdateWidget(BackToTopButton old) {
+    super.didUpdateWidget(old);
+    if (old.resetKey != widget.resetKey) _show = false;
+  }
+
+  bool _onScroll(ScrollUpdateNotification n) {
+    // Only the list itself, not horizontal strips or lists nested inside it.
+    if (n.depth == 0 && n.metrics.axis == Axis.vertical) {
+      final show = n.metrics.pixels > 600;
+      if (show != _show) setState(() => _show = show);
+    }
+    return false;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Stack(
+      children: [
+        NotificationListener<ScrollUpdateNotification>(
+          onNotification: _onScroll,
+          child: widget.child ?? widget.builder!(_controller),
+        ),
+        Positioned(
+          right: 16,
+          bottom: 16,
+          child: AnimatedScale(
+            scale: _show ? 1 : 0,
+            duration: const Duration(milliseconds: 180),
+            child: FloatingActionButton.small(
+              heroTag: null,
+              tooltip: tr('Back to top'),
+              backgroundColor: const Color(0xFF059669),
+              foregroundColor: Colors.white,
+              onPressed: () {
+                if (!_controller.hasClients) return;
+                _controller.animateTo(0, duration: const Duration(milliseconds: 400), curve: Curves.easeOutCubic);
+              },
+              child: const Icon(LucideIcons.arrowUp, size: 20),
+            ),
+          ),
+        ),
+      ],
     );
   }
 }

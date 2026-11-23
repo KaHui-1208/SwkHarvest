@@ -52,8 +52,45 @@ class SwkHarvestApp extends StatelessWidget {
           Theme.of(context).textTheme,
         ),
       ),
+      // A copyright line under every page (all screens, sheets and dialogs).
+      builder: (context, child) => CopyrightFooter(child: child ?? const SizedBox.shrink()),
       // Goes straight in when "Keep me logged in" was ticked.
       home: const StartupScreen(),
+    );
+  }
+}
+
+/// Puts a thin "© year SwkHarvest. All rights reserved." bar below [child].
+/// It hides while the keyboard is open so it never covers a text field.
+class CopyrightFooter extends StatelessWidget {
+  const CopyrightFooter({super.key, required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final media = MediaQuery.of(context);
+    if (media.viewInsets.bottom > 0) return child;
+    return Column(
+      children: [
+        // The footer takes care of the bottom safe area (gesture bar), so the
+        // page above doesn't add its own padding there.
+        Expanded(child: MediaQuery.removePadding(context: context, removeBottom: true, child: child)),
+        Material(
+          color: const Color(0xFFF1F5F9),
+          child: Padding(
+            padding: EdgeInsets.only(top: 4, bottom: 4 + media.padding.bottom),
+            child: SizedBox(
+              width: double.infinity,
+              child: Text(
+                trf('© {0} SwkHarvest. All rights reserved.', [DateTime.now().year]),
+                textAlign: TextAlign.center,
+                style: const TextStyle(fontSize: 9.5, color: Color(0xFF94A3B8)),
+              ),
+            ),
+          ),
+        ),
+      ],
     );
   }
 }

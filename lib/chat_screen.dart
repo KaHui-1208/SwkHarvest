@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 
+import 'address_book_screen.dart';
 import 'deal_proposal.dart';
 import 'location_picker_screen.dart';
 import 'services/api_service.dart';
@@ -420,6 +421,10 @@ class ChatConversationScreen extends StatefulWidget {
     this.requestId,
   });
 
+  /// Starts the Stripe payment for an order (by its database id), from the
+  /// checkout card in a chat. Set by the main screen, which owns payments.
+  static Future<void> Function(String orderId)? payOrder;
+
   @override
   State<ChatConversationScreen> createState() => _ChatConversationScreenState();
 }
@@ -578,16 +583,21 @@ class _ChatConversationScreenState extends State<ChatConversationScreen> {
     try {
       final result = await ApiService.respondToDeal(id, messageId, _me, accept: accept);
       if (!mounted) return;
+      final checkout = result.checkoutMessage;
       setState(() {
         _messages = [
           for (final m in _messages) m['id']?.toString() == messageId ? result.message : m,
+          if (checkout != null && !_messages.any((m) => m['id']?.toString() == checkout['id']?.toString())) checkout,
         ];
       });
       final order = result.order;
       if (order != null) {
+        if (checkout != null) _scrollToBottom();
         showCenterNotice(context, 
           SnackBar(
-            content: Text(trf('Order {0} created. Pay for it in Orders > My Order.', [order['orderNumber']])),
+            content: Text(checkout != null
+                ? trf('Order {0} created. Choose how to pay below.', [order['orderNumber']])
+                : trf('Order {0} created. Pay for it in Orders > My Order.', [order['orderNumber']])),
             backgroundColor: _green,
           ),
         );
@@ -602,6 +612,76 @@ class _ChatConversationScreenState extends State<ChatConversationScreen> {
     } finally {
       if (mounted) setState(() => _answeringDeals.remove(messageId));
     }
+  }
+
+  // The buyer's answer on the automatic checkout card: payment + address.
+  Future<void> _confirmCheckout(
+    Map<String, dynamic> msg, {
+    required String paymentOption,
+    required String address,
+    double? lat,
+    double? lng,
+  }) async {
+    final id = _conversationId;
+    final messageId = msg['id']?.toString();
+    if (id == null || messageId == null) return;
+    final result = await ApiService.confirmDealCheckout(
+      id,
+      messageId,
+      _me,
+      paymentOption: paymentOption,
+      deliveryAddress: address,
+      deliveryLat: lat,
+      deliveryLng: lng,
+    );
+    if (!mounted) return;
+    setState(() {
+      _messages = [
+        for (final m in _messages) m['id']?.toString() == messageId ? result.message : m,
+      ];
+    });
+    showCenterNotice(
+      context,
+      SnackBar(
+        content: Text(tr(paymentOption == 'cash'
+            ? 'Saved. The seller can now prepare your order.'
+            : 'Saved. Pay now so the seller can start preparing your order.')),
+        backgroundColor: _green,
+      ),
+    );
+  }
+
+  // A saved address from the address book, as one line for the seller.
+  Future<ChosenAddress?> _pickSavedAddress() async {
+    final a = await Navigator.push<Map<String, dynamic>>(
+      context,
+      MaterialPageRoute(builder: (_) => AddressBookScreen(email: _me, selectMode: true, defaultRecipientName: widget.currentUserName)),
+    );
+    if (a == null) return null;
+    final phone = (a['phone'] ?? '').toString();
+    final division = (a['division'] ?? '').toString();
+    return (
+      address: [
+        '${a['recipientName']}${phone.isEmpty ? '' : ' ($phone)'}',
+        a['address'],
+        if (division.isNotEmpty) division,
+      ].join(', '),
+      lat: (a['lat'] as num?)?.toDouble(),
+      lng: (a['lng'] as num?)?.toDouble(),
+    );
+  }
+
+  Future<ChosenAddress?> _pickAddressOnMap() async {
+    final picked = await Navigator.push<PickedLocation>(
+      context,
+      MaterialPageRoute(builder: (_) => const LocationPickerScreen()),
+    );
+    if (picked == null) return null;
+    return (
+      address: picked.label.isNotEmpty ? picked.label : '${picked.lat.toStringAsFixed(5)}, ${picked.lng.toStringAsFixed(5)}',
+      lat: picked.lat,
+      lng: picked.lng,
+    );
   }
 
   // Shows [content] as a pending bubble, sends it, then swaps in the saved
@@ -807,6 +887,38 @@ class _ChatConversationScreenState extends State<ChatConversationScreen> {
         if (isMe) ...[const SizedBox(width: 3), status],
       ],
     );
+
+    if (msg['type'] == 'checkout' && msg['checkout'] is Map) {
+      final checkout = msg['checkout'] as Map;
+      final isBuyer = checkout['buyerEmail']?.toString() == _me;
+      final orderId = checkout['order']?.toString();
+      final pay = ChatConversationScreen.payOrder;
+      return Align(
+        alignment: isMe ? Alignment.centerRight : Alignment.centerLeft,
+        child: Padding(
+          padding: const EdgeInsets.only(bottom: 6),
+          child: CheckoutCard(
+            key: ValueKey('checkout-${msg['id']}-${checkout['status']}'),
+            checkout: checkout,
+            isBuyer: isBuyer,
+            otherName: _contactName,
+            meta: meta,
+            onConfirm: isBuyer
+                ? ({required String paymentOption, required String address, double? lat, double? lng}) => _confirmCheckout(
+                      msg,
+                      paymentOption: paymentOption,
+                      address: address,
+                      lat: lat,
+                      lng: lng,
+                    )
+                : null,
+            onPickSaved: isBuyer ? _pickSavedAddress : null,
+            onPickOnMap: isBuyer ? _pickAddressOnMap : null,
+            onPay: isBuyer && orderId != null && pay != null ? () => pay(orderId) : null,
+          ),
+        ),
+      );
+    }
 
     if (msg['type'] == 'deal' && msg['deal'] is Map) {
       final messageId = msg['id']?.toString();

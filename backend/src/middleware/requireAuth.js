@@ -5,6 +5,11 @@ const { readToken } = require('../utils/authToken');
 // browser back to /payments/return).
 const PUBLIC = [{ method: 'GET', path: /^\/api\/payments\/return\/?$/ }];
 
+// Requests a guest (not logged in) may make: browsing the Marketplace. With
+// no token they go through with req.guest = true (the route hides private
+// seller details); with a token they are checked as usual.
+const GUEST_OK = [{ method: 'GET', path: /^\/api\/listings\/?$/ }];
+
 // Lookups that take ANOTHER user's email (public profile, reviews and
 // listings of whoever you are looking at). They still need a login, but the
 // email in the query is left as it is.
@@ -29,6 +34,10 @@ const requireAuth = async (req, res, next) => {
 
   const header = String(req.headers.authorization || '');
   const token = header.startsWith('Bearer ') ? header.slice(7).trim() : '';
+  if (!token && matches(GUEST_OK, req)) {
+    req.guest = true;
+    return next();
+  }
   const payload = token ? readToken(token) : null;
   if (!payload) {
     return res.status(401).json({ success: false, code: 'AUTH_REQUIRED', message: 'Please log in again' });

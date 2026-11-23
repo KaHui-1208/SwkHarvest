@@ -124,10 +124,13 @@ router.get('/', async (req, res) => {
 
     // Limited-time listings disappear from the Marketplace once they end
     // (the farmer still sees them under My Listings and can repost them).
-    return res.json({
-      success: true,
-      listings: await withSellerVerified(listings.filter((l) => !isExpired(l))),
-    });
+    let shown = await withSellerVerified(listings.filter((l) => !isExpired(l)));
+    // Guests browsing without logging in don't get the seller's email or the
+    // exact pickup point; they log in to order or contact the seller.
+    if (req.guest) {
+      shown = shown.map(({ farmerEmail, pickupAddress, pickupLat, pickupLng, ...rest }) => rest);
+    }
+    return res.json({ success: true, listings: shown });
   } catch (error) {
     console.error('Fetch marketplace listings failed:', error.message);
     return res

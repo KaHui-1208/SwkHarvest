@@ -55,6 +55,8 @@ const publicOrder = (order) => ({
   proofAt: order.proofAt,
   paymentStatus: order.paymentStatus || 'unpaid',
   paymentOption: order.paymentOption || 'online',
+  checkoutStatus: order.checkoutStatus || 'confirmed',
+  checkoutConfirmedAt: order.checkoutConfirmedAt || null,
   paidAt: order.paidAt,
   amountPaid: order.amountPaid,
   paymentMethod: order.paymentMethod || '',
@@ -102,6 +104,8 @@ const createOrderFromDeal = async ({ message, conversationId, buyerEmail, names 
       buyerPhone: phones.get(buyerEmail) || '',
       conversation: conversationId,
       dealMessage: message._id,
+      // The buyer chooses payment and delivery address in the chat next.
+      checkoutStatus: 'pending',
     });
   } catch (error) {
     // Lost a race with another request for the same deal.
@@ -472,6 +476,14 @@ router.patch('/:id/status', async (req, res) => {
 
     const isFinal = current + 1 === flow.length - 1;
     const needsPhoto = PHOTO_STEPS.includes(expected);
+
+    // A deal order waits for the buyer to choose payment and address first.
+    if (order.checkoutStatus === 'pending') {
+      return res.status(409).json({
+        success: false,
+        message: 'Waiting for the buyer to choose a payment method and delivery address in the chat',
+      });
+    }
 
     // Nothing is prepared, sent out or handed over before the buyer has paid
     // online. Cash orders are paid at the hand-over instead.

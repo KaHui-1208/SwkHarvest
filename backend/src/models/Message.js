@@ -15,9 +15,11 @@ const messageSchema = new mongoose.Schema(
     },
     // 'text' messages carry `text`; 'location' messages carry `location`;
     // 'deal' messages carry `deal` (a seller's offer the buyer can answer).
+    // 'checkout' messages are sent automatically when a deal is accepted:
+    // the buyer picks how to pay and where to deliver on it.
     type: {
       type: String,
-      enum: ['text', 'location', 'deal'],
+      enum: ['text', 'location', 'deal', 'checkout'],
       default: 'text',
     },
     text: {
@@ -44,6 +46,22 @@ const messageSchema = new mongoose.Schema(
       date: { type: Date },
       status: { type: String, enum: ['pending', 'accepted', 'rejected'] },
       respondedAt: { type: Date },
+    },
+    // No defaults, so other messages don't store an empty checkout.
+    checkout: {
+      order: { type: mongoose.Schema.Types.ObjectId, ref: 'Order' },
+      orderNumber: { type: String },
+      item: { type: String },
+      totalPrice: { type: Number },
+      method: { type: String, enum: ['delivery', 'collection'] },
+      date: { type: Date },
+      buyerEmail: { type: String, lowercase: true, trim: true },
+      status: { type: String, enum: ['pending', 'confirmed'] },
+      paymentOption: { type: String, enum: ['online', 'cash'] },
+      deliveryAddress: { type: String, trim: true },
+      deliveryLat: { type: Number },
+      deliveryLng: { type: Number },
+      confirmedAt: { type: Date },
     },
     // Set when the other participant opens the conversation (blue ticks).
     readAt: {

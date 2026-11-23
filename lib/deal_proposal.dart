@@ -465,3 +465,297 @@ class DealCard extends StatelessWidget {
     );
   }
 }
+
+/// A delivery address the buyer chose: typed, from the address book, or
+/// pinned on the map.
+typedef ChosenAddress = ({String address, double? lat, double? lng});
+
+/// Sent automatically after the buyer accepts a deal. The buyer chooses how
+/// to pay (online with Stripe, or cash on delivery / at pickup) and, for
+/// delivery deals, where to deliver. The seller sees the same card, waiting
+/// or showing what the buyer chose.
+class CheckoutCard extends StatefulWidget {
+  final Map checkout;
+
+  /// True for the buyer (the one who fills it in).
+  final bool isBuyer;
+  final String otherName;
+  final Widget meta;
+
+  /// Saves the choice. Throws to show an error and keep the form open.
+  final Future<void> Function({required String paymentOption, required String address, double? lat, double? lng})? onConfirm;
+
+  /// Opens the address book / the map to pick the delivery address.
+  final Future<ChosenAddress?> Function()? onPickSaved;
+  final Future<ChosenAddress?> Function()? onPickOnMap;
+
+  /// Starts the Stripe payment (online orders that are not paid yet).
+  final VoidCallback? onPay;
+
+  const CheckoutCard({
+    super.key,
+    required this.checkout,
+    required this.isBuyer,
+    required this.otherName,
+    required this.meta,
+    this.onConfirm,
+    this.onPickSaved,
+    this.onPickOnMap,
+    this.onPay,
+  });
+
+  @override
+  State<CheckoutCard> createState() => _CheckoutCardState();
+}
+
+class _CheckoutCardState extends State<CheckoutCard> {
+  String _payment = 'cash';
+  final _address = TextEditingController();
+  double? _lat;
+  double? _lng;
+  bool _saving = false;
+  String? _error;
+
+  @override
+  void dispose() {
+    _address.dispose();
+    super.dispose();
+  }
+
+  bool get _isDelivery => widget.checkout['method'] == 'delivery';
+
+  void _use(ChosenAddress? a) {
+    if (a == null || !mounted) return;
+    setState(() {
+      _address.text = a.address;
+      _lat = a.lat;
+      _lng = a.lng;
+      _error = null;
+    });
+  }
+
+  Future<void> _confirm() async {
+    final address = _address.text.trim();
+    if (_isDelivery && address.isEmpty) {
+      setState(() => _error = tr('Enter the delivery address'));
+      return;
+    }
+    setState(() {
+      _saving = true;
+      _error = null;
+    });
+    try {
+      await widget.onConfirm!(paymentOption: _payment, address: address, lat: _lat, lng: _lng);
+    } catch (e) {
+      if (mounted) setState(() => _error = tr(e.toString()));
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  Widget _option(String value, IconData icon, String title, String subtitle) {
+    final selected = _payment == value;
+    return InkWell(
+      onTap: _saving ? null : () => setState(() => _payment = value),
+      borderRadius: BorderRadius.circular(8),
+      child: Container(
+        margin: const EdgeInsets.only(bottom: 6),
+        padding: const EdgeInsets.all(8),
+        decoration: BoxDecoration(
+          color: selected ? const Color(0xFFECFDF5) : Colors.white,
+          borderRadius: BorderRadius.circular(8),
+          border: Border.all(color: selected ? _green : const Color(0xFFE2E8F0), width: selected ? 1.5 : 1),
+        ),
+        child: Row(
+          children: [
+            Icon(selected ? Icons.radio_button_checked : Icons.radio_button_off, size: 16, color: selected ? _green : _muted),
+            const SizedBox(width: 6),
+            Icon(icon, size: 15, color: _slate),
+            const SizedBox(width: 6),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(tr(title), style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: _slate)),
+                  Text(tr(subtitle), style: const TextStyle(fontSize: 10, color: _muted)),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = widget.checkout;
+    final confirmed = c['status'] == 'confirmed';
+    final total = c['totalPrice'] as num? ?? 0;
+    final date = DateTime.tryParse(c['date']?.toString() ?? '')?.toLocal();
+    final cashLabel = _isDelivery ? 'Cash on Delivery' : 'Cash at Pickup';
+
+    Widget line(IconData icon, String text, {Color color = _slate, bool bold = false}) => Padding(
+          padding: const EdgeInsets.symmetric(vertical: 2),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Icon(icon, size: 13, color: _muted),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text(text, style: TextStyle(fontSize: 11.5, color: color, fontWeight: bold ? FontWeight.bold : FontWeight.w500)),
+              ),
+            ],
+          ),
+        );
+
+    final children = <Widget>[
+      Row(
+        children: [
+          const Icon(LucideIcons.receipt, size: 16, color: _green),
+          const SizedBox(width: 6),
+          Expanded(
+            child: Text(tr('Order Checkout'), style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w800, color: _slate)),
+          ),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+            decoration: BoxDecoration(
+              color: confirmed ? const Color(0xFFD1FAE5) : const Color(0xFFFEF3C7),
+              borderRadius: BorderRadius.circular(6),
+            ),
+            child: Text(
+              tr(confirmed ? 'Confirmed' : 'Action needed'),
+              style: TextStyle(fontSize: 10, fontWeight: FontWeight.w800, color: confirmed ? _green : const Color(0xFFB45309)),
+            ),
+          ),
+        ],
+      ),
+      const Divider(height: 16),
+      Text(
+        trf('Automatic message • Order {0}', [c['orderNumber'] ?? '']),
+        style: const TextStyle(fontSize: 10, color: _muted, fontStyle: FontStyle.italic),
+      ),
+      const SizedBox(height: 4),
+      line(LucideIcons.package, tr((c['item'] ?? '').toString())),
+      line(_isDelivery ? LucideIcons.truck : LucideIcons.store,
+          '${tr(_isDelivery ? 'Delivery' : 'Self-collection')}${date == null ? '' : ' • ${_dealDate(date)}'}'),
+      line(LucideIcons.wallet, 'RM ${_money(total)}', color: _green, bold: true),
+      const SizedBox(height: 8),
+    ];
+
+    if (confirmed) {
+      final cash = c['paymentOption'] == 'cash';
+      final address = (c['deliveryAddress'] ?? '').toString();
+      children.addAll([
+        line(cash ? LucideIcons.banknote : LucideIcons.creditCard, tr(cash ? cashLabel : 'Online payment (Stripe)'), bold: true),
+        if (_isDelivery && address.isNotEmpty) line(LucideIcons.mapPin, trf('Deliver to: {0}', [address])),
+        const SizedBox(height: 6),
+        Text(
+          tr(widget.isBuyer
+              ? (cash
+                  ? trf('Pay RM {0} in cash to the seller {1}.', [_money(total), _isDelivery ? 'on delivery' : 'at pickup'])
+                  : 'Pay now so the seller can start preparing your order. You can also pay later in Orders > My Order.')
+              : (cash
+                  ? 'You can start preparing this order in My Contract.'
+                  : 'You can start preparing once the buyer has paid online.')),
+          style: const TextStyle(fontSize: 10.5, color: _muted),
+        ),
+        if (widget.isBuyer && !cash && widget.onPay != null) ...[
+          const SizedBox(height: 8),
+          ElevatedButton.icon(
+            onPressed: widget.onPay,
+            style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF635BFF), foregroundColor: Colors.white, elevation: 0),
+            icon: const Icon(LucideIcons.lock, size: 13),
+            label: Text(tr('Pay Now'), style: const TextStyle(fontWeight: FontWeight.bold)),
+          ),
+        ],
+      ]);
+    } else if (!widget.isBuyer || widget.onConfirm == null) {
+      children.add(Text(
+        trf('Waiting for {0} to choose a payment method{1}.', [widget.otherName, _isDelivery ? tr(' and delivery address') : '']),
+        style: const TextStyle(fontSize: 11, color: _muted, fontStyle: FontStyle.italic),
+      ));
+    } else {
+      children.addAll([
+        Text(tr('1. How will you pay?'), style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: _slate)),
+        const SizedBox(height: 6),
+        _option('cash', LucideIcons.banknote, cashLabel, _isDelivery ? 'Pay the seller when the order arrives' : 'Pay the seller when you collect'),
+        if (total >= 2) _option('online', LucideIcons.creditCard, 'Online payment', 'Card / FPX with Stripe, held until you confirm'),
+        if (_isDelivery) ...[
+          const SizedBox(height: 6),
+          Text(tr('2. Where should it be delivered?'), style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: _slate)),
+          const SizedBox(height: 6),
+          TextField(
+            controller: _address,
+            enabled: !_saving,
+            minLines: 2,
+            maxLines: 3,
+            style: const TextStyle(fontSize: 12),
+            onChanged: (_) {
+              // Typing by hand drops the pin from the map / address book.
+              _lat = null;
+              _lng = null;
+            },
+            decoration: InputDecoration(
+              hintText: tr('Name, phone, full address'),
+              hintStyle: const TextStyle(fontSize: 11),
+              isDense: true,
+              contentPadding: const EdgeInsets.all(8),
+              border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
+            ),
+          ),
+          if (_lat != null)
+            Padding(
+              padding: const EdgeInsets.only(top: 4),
+              child: Row(children: [
+                const Icon(LucideIcons.mapPin, size: 12, color: _green),
+                const SizedBox(width: 4),
+                Text(tr('Map pin attached'), style: const TextStyle(fontSize: 10, color: _green, fontWeight: FontWeight.w600)),
+              ]),
+            ),
+          Row(
+            children: [
+              if (widget.onPickSaved != null)
+                TextButton.icon(
+                  onPressed: _saving ? null : () async => _use(await widget.onPickSaved!()),
+                  icon: const Icon(LucideIcons.bookOpen, size: 13),
+                  label: Text(tr('Saved'), style: const TextStyle(fontSize: 11)),
+                ),
+              if (widget.onPickOnMap != null)
+                TextButton.icon(
+                  onPressed: _saving ? null : () async => _use(await widget.onPickOnMap!()),
+                  icon: const Icon(LucideIcons.map, size: 13),
+                  label: Text(tr('Pin on map'), style: const TextStyle(fontSize: 11)),
+                ),
+            ],
+          ),
+        ],
+        if (_error != null)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 6),
+            child: Text(_error!, style: const TextStyle(fontSize: 11, color: Color(0xFFDC2626))),
+          ),
+        ElevatedButton(
+          onPressed: _saving ? null : _confirm,
+          style: ElevatedButton.styleFrom(backgroundColor: _green, foregroundColor: Colors.white, elevation: 0),
+          child: _saving
+              ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+              : Text(tr('Confirm'), style: const TextStyle(fontWeight: FontWeight.bold)),
+        ),
+      ]);
+    }
+
+    children.addAll([const SizedBox(height: 4), Align(alignment: Alignment.bottomRight, child: widget.meta)]);
+
+    return Container(
+      width: 270,
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: confirmed ? const Color(0xFFA7F3D0) : const Color(0xFFFDE68A)),
+      ),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: children),
+    );
+  }
+}

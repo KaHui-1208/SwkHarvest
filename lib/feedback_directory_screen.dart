@@ -4,6 +4,7 @@ import 'package:lucide_icons/lucide_icons.dart';
 import 'services/api_service.dart';
 import 'user_profile_screen.dart';
 import 'l10n/app_lang.dart';
+import 'widgets/responsive_grid.dart';
 
 const _green = Color(0xFF059669);
 const _ink = Color(0xFF0F172A);
@@ -179,10 +180,11 @@ class _FeedbackDirectoryScreenState extends State<FeedbackDirectoryScreen> {
           if (visible.isEmpty)
             _buildEmptyState()
           else
-            ...visible.map((r) => Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 16),
-                  child: _buildReviewTile(r),
-                )),
+            // Responsive grid: 1 review per row on phones, 2-3 on tablets.
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              child: ResponsiveCardGrid(children: [for (final r in visible) _buildReviewTile(r)]),
+            ),
         ],
       ),
     );

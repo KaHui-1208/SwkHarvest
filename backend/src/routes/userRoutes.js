@@ -381,6 +381,21 @@ router.delete('/push-token', async (req, res) => {
   }
 });
 
+// GET /api/users/support
+// The account that answers "Chat with Support" in Profile: the first admin.
+router.get('/support', async (req, res) => {
+  try {
+    const admin = await User.findOne({ isAdmin: true }).sort({ createdAt: 1 }).select('email name');
+    if (!admin) {
+      return res.status(404).json({ success: false, message: 'Support is not available right now' });
+    }
+    return res.json({ success: true, support: { email: admin.email, name: admin.name || 'SwkHarvest Support' } });
+  } catch (error) {
+    console.error('Fetch support contact failed:', error.message);
+    return res.status(500).json({ success: false, message: 'Failed to load support, please try again' });
+  }
+});
+
 // GET /api/users/profile?email=someone@example.com
 router.get('/profile', async (req, res) => {
   try {
