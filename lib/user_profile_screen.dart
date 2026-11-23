@@ -5,6 +5,7 @@ import 'package:lucide_icons/lucide_icons.dart';
 
 import 'feedback_directory_screen.dart';
 import 'services/api_service.dart';
+import 'l10n/app_lang.dart';
 
 const _green = Color(0xFF059669);
 
@@ -83,7 +84,7 @@ class UserAvatar extends StatelessWidget {
           backgroundImage: photo,
           child: photo == null
               ? Text(
-                  initialsOf(name),
+                  tr(initialsOf(name)),
                   style: TextStyle(fontWeight: FontWeight.bold, color: Colors.white, fontSize: radius * 0.6),
                 )
               : null,
@@ -173,7 +174,7 @@ class _UserProfileScreenState extends State<UserProfileScreen> {
         backgroundColor: Colors.white,
         foregroundColor: const Color(0xFF0F172A),
         elevation: 0.5,
-        title: const Text('Profile', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 17)),
+        title: Text(tr('Profile'), style: TextStyle(fontWeight: FontWeight.bold, fontSize: 17)),
       ),
       body: _buildBody(),
     );
@@ -190,9 +191,9 @@ class _UserProfileScreenState extends State<UserProfileScreen> {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Text(_error!, textAlign: TextAlign.center, style: const TextStyle(color: Color(0xFF475569))),
+              Text(tr(_error!), textAlign: TextAlign.center, style: const TextStyle(color: Color(0xFF475569))),
               const SizedBox(height: 12),
-              OutlinedButton(onPressed: _load, child: const Text('Retry')),
+              OutlinedButton(onPressed: _load, child: Text(tr('Retry'))),
             ],
           ),
         ),
@@ -222,7 +223,7 @@ class _UserProfileScreenState extends State<UserProfileScreen> {
               backgroundColor: photo == null ? avatarColorFor(widget.email) : const Color(0xFFE2E8F0),
               backgroundImage: photo,
               child: photo == null
-                  ? Text(initialsOf(name), style: const TextStyle(fontSize: 34, fontWeight: FontWeight.bold, color: Colors.white))
+                  ? Text(tr(initialsOf(name)), style: const TextStyle(fontSize: 34, fontWeight: FontWeight.bold, color: Colors.white))
                   : null,
             ),
           ),
@@ -233,7 +234,7 @@ class _UserProfileScreenState extends State<UserProfileScreen> {
           children: [
             Flexible(
               child: Text(
-                name,
+                tr(name),
                 textAlign: TextAlign.center,
                 style: const TextStyle(fontSize: 21, fontWeight: FontWeight.bold, color: Color(0xFF0F172A)),
               ),
@@ -245,7 +246,7 @@ class _UserProfileScreenState extends State<UserProfileScreen> {
           ],
         ),
         const SizedBox(height: 4),
-        Text(widget.email, textAlign: TextAlign.center, style: const TextStyle(color: Colors.grey, fontSize: 12.5)),
+        Text(tr(widget.email), textAlign: TextAlign.center, style: const TextStyle(color: Colors.grey, fontSize: 12.5)),
         const SizedBox(height: 12),
         Wrap(
           alignment: WrapAlignment.center,
@@ -279,12 +280,12 @@ class _UserProfileScreenState extends State<UserProfileScreen> {
               children: [
                 const Icon(Icons.star, size: 18, color: Colors.amber),
                 const SizedBox(width: 12),
-                const Text('Rating', style: TextStyle(color: Color(0xFF64748B), fontSize: 13)),
+                Text(tr('Rating'), style: TextStyle(color: Color(0xFF64748B), fontSize: 13)),
                 const Spacer(),
                 Text(
-                  rating == null
+                  tr(rating == null
                       ? 'No reviews yet'
-                      : '${rating.toStringAsFixed(1)} ★ ($ratingCount review${ratingCount == 1 ? '' : 's'})',
+                      : trf('{0} ★ ({1} review{2})', [rating.toStringAsFixed(1), ratingCount, ratingCount == 1 ? '' : 's'])),
                   style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13, color: Color(0xFF0F172A)),
                 ),
                 const SizedBox(width: 4),
@@ -296,14 +297,14 @@ class _UserProfileScreenState extends State<UserProfileScreen> {
         const Divider(color: Color(0xFFE2E8F0)),
         const SizedBox(height: 12),
         Text(
-          'Listings (${_listings.length})',
+          trf('Listings ({0})', [_listings.length]),
           style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14, color: Color(0xFF0F172A)),
         ),
         const SizedBox(height: 8),
         if (_listings.isEmpty)
-          const Padding(
+          Padding(
             padding: EdgeInsets.symmetric(vertical: 12),
-            child: Text('No listings posted.', style: TextStyle(color: Colors.grey, fontSize: 12)),
+            child: Text(tr('No listings posted.'), style: TextStyle(color: Colors.grey, fontSize: 12)),
           )
         else
           ..._listings.map(_listingTile),
@@ -323,7 +324,7 @@ class _UserProfileScreenState extends State<UserProfileScreen> {
           children: [
             Icon(icon, size: 13, color: _green),
             const SizedBox(width: 5),
-            Text(label, style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.bold, color: Color(0xFF047857))),
+            Text(tr(label), style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.bold, color: Color(0xFF047857))),
           ],
         ),
       );
@@ -334,11 +335,11 @@ class _UserProfileScreenState extends State<UserProfileScreen> {
           children: [
             Icon(icon, size: 18, color: const Color(0xFF64748B)),
             const SizedBox(width: 12),
-            Text(label, style: const TextStyle(color: Color(0xFF64748B), fontSize: 13)),
+            Text(tr(label), style: const TextStyle(color: Color(0xFF64748B), fontSize: 13)),
             const Spacer(),
             Flexible(
               child: Text(
-                value,
+                tr(value),
                 textAlign: TextAlign.right,
                 style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13, color: Color(0xFF0F172A)),
               ),
@@ -375,14 +376,14 @@ class _UserProfileScreenState extends State<UserProfileScreen> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  (l['name'] ?? '').toString(),
+                  tr((l['name'] ?? '').toString()),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
                 ),
                 const SizedBox(height: 2),
                 Text(
-                  '${free ? 'FREE' : 'RM ${l['price']}/kg'} • ${l['stock'] ?? 0}kg',
+                  trf('{0} • {1}kg', [free ? 'FREE' : 'RM ${l['price']}/kg', l['stock'] ?? 0]),
                   style: const TextStyle(color: Colors.grey, fontSize: 11.5),
                 ),
               ],

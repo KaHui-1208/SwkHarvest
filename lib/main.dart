@@ -1,11 +1,16 @@
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'l10n/app_lang.dart';
 import 'login_screen.dart';
 import 'services/api_service.dart';
 import 'services/session.dart';
 import 'widgets/center_notice.dart';
 
-void main() {
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  // ENG | 中文: use the language the user picked last time.
+  await AppLang.load();
+
   // A request said the login is no longer valid (expired after 30 days, or
   // the password was reset on another device): back to the login screen.
   var handlingExpiry = false;
@@ -15,7 +20,7 @@ void main() {
     await Session.end();
     appNavigatorKey.currentState?.pushAndRemoveUntil(
       MaterialPageRoute(
-        builder: (_) => const LoginScreen(notice: 'Your session has ended. Please log in again.'),
+        builder: (_) => LoginScreen(notice: tr('Your session has ended. Please log in again.')),
       ),
       (route) => false,
     );

@@ -5,6 +5,7 @@ import 'location_picker_screen.dart';
 import 'sarawak_divisions.dart';
 import 'services/api_service.dart';
 import 'widgets/center_notice.dart';
+import 'l10n/app_lang.dart';
 
 const _green = Color(0xFF059669);
 const _ink = Color(0xFF0F172A);
@@ -95,7 +96,7 @@ class _AddressBookScreenState extends State<AddressBookScreen> {
         _addresses = saved;
         _isSaving = false;
       });
-      showCenterNotice(context, SnackBar(content: Text(doneMessage), backgroundColor: _green));
+      showCenterNotice(context, SnackBar(content: Text(tr(doneMessage)), backgroundColor: _green));
       return true;
     } catch (e) {
       if (!mounted) return false;
@@ -103,7 +104,7 @@ class _AddressBookScreenState extends State<AddressBookScreen> {
       showCenterNotice(
         context,
         SnackBar(
-          content: Text(e is ApiException ? e.message : 'Could not save. Please try again.'),
+          content: Text(tr(e is ApiException ? e.message : 'Could not save. Please try again.')),
           backgroundColor: Colors.red,
         ),
       );
@@ -171,7 +172,7 @@ class _AddressBookScreenState extends State<AddressBookScreen> {
         foregroundColor: _ink,
         elevation: 0,
         title: Text(
-          widget.selectMode ? 'Select Delivery Address' : 'My Addresses',
+          tr(widget.selectMode ? 'Select Delivery Address' : 'My Addresses'),
           style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
         ),
         bottom: const PreferredSize(preferredSize: Size.fromHeight(1), child: Divider(color: _line, height: 1)),
@@ -186,7 +187,7 @@ class _AddressBookScreenState extends State<AddressBookScreen> {
                   onPressed: _isSaving || _addresses.length >= 10 ? null : () => _openForm(),
                   icon: const Icon(LucideIcons.plus, size: 16),
                   label: Text(
-                    _addresses.length >= 10 ? 'Up to 10 addresses' : 'Add New Address',
+                    tr(_addresses.length >= 10 ? 'Up to 10 addresses' : 'Add New Address'),
                     style: const TextStyle(fontWeight: FontWeight.bold),
                   ),
                   style: OutlinedButton.styleFrom(
@@ -208,15 +209,15 @@ class _AddressBookScreenState extends State<AddressBookScreen> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Text(_error!, style: const TextStyle(color: _muted)),
+            Text(tr(_error!), style: const TextStyle(color: _muted)),
             const SizedBox(height: 12),
-            OutlinedButton(onPressed: _load, child: const Text('Retry')),
+            OutlinedButton(onPressed: _load, child: Text(tr('Retry'))),
           ],
         ),
       );
     }
     if (_addresses.isEmpty) {
-      return const Center(
+      return Center(
         child: Padding(
           padding: EdgeInsets.all(32),
           child: Column(
@@ -224,10 +225,10 @@ class _AddressBookScreenState extends State<AddressBookScreen> {
             children: [
               Icon(LucideIcons.mapPin, size: 40, color: Color(0xFF94A3B8)),
               SizedBox(height: 12),
-              Text('No saved addresses yet', style: TextStyle(fontWeight: FontWeight.bold, color: _muted)),
+              Text(tr('No saved addresses yet'), style: TextStyle(fontWeight: FontWeight.bold, color: _muted)),
               SizedBox(height: 4),
               Text(
-                'Add your home, work or farm address so you can pick it quickly at checkout.',
+                tr('Add your home, work or farm address so you can pick it quickly at checkout.'),
                 textAlign: TextAlign.center,
                 style: TextStyle(fontSize: 12, color: Colors.grey),
               ),
@@ -303,11 +304,11 @@ class _AddressBookScreenState extends State<AddressBookScreen> {
                     ),
                     const SizedBox(height: 4),
                     Text(
-                      (a['address'] ?? '').toString(),
+                      tr((a['address'] ?? '').toString()),
                       style: const TextStyle(fontSize: 12, color: Color(0xFF334155), height: 1.35),
                     ),
                     if (division.isNotEmpty)
-                      Text(division, style: const TextStyle(fontSize: 12, color: Color(0xFF334155))),
+                      Text(tr(division), style: const TextStyle(fontSize: 12, color: Color(0xFF334155))),
                     const SizedBox(height: 6),
                     Wrap(
                       spacing: 6,
@@ -328,7 +329,7 @@ class _AddressBookScreenState extends State<AddressBookScreen> {
               TextButton(
                 onPressed: _isSaving ? null : () => _openForm(existing: a),
                 style: TextButton.styleFrom(minimumSize: const Size(40, 24), padding: const EdgeInsets.symmetric(horizontal: 6)),
-                child: const Text('Edit', style: TextStyle(fontSize: 12, color: _green, fontWeight: FontWeight.bold)),
+                child: Text(tr('Edit'), style: TextStyle(fontSize: 12, color: _green, fontWeight: FontWeight.bold)),
               ),
             ],
           ),
@@ -344,7 +345,7 @@ class _AddressBookScreenState extends State<AddressBookScreen> {
           borderRadius: BorderRadius.circular(3),
           border: Border.all(color: color),
         ),
-        child: Text(text, style: TextStyle(fontSize: 10, color: filled ? Colors.white : color, fontWeight: FontWeight.w600)),
+        child: Text(tr(text), style: TextStyle(fontSize: 10, color: filled ? Colors.white : color, fontWeight: FontWeight.w600)),
       );
 }
 
@@ -407,8 +408,8 @@ class _AddressFormScreenState extends State<AddressFormScreen> {
     final picked = await Navigator.push<PickedLocation>(
       context,
       MaterialPageRoute(
-        builder: (_) => const LocationPickerScreen(
-          title: 'Address location',
+        builder: (_) => LocationPickerScreen(
+          title: tr('Address location'),
           confirmLabel: 'Use pinned location',
           currentLocationLabel: 'Use my current location',
         ),
@@ -433,7 +434,7 @@ class _AddressFormScreenState extends State<AddressFormScreen> {
     if (missing.isNotEmpty) {
       showCenterNotice(
         context,
-        SnackBar(content: Text('Please add the ${missing.join(', ')}.'), backgroundColor: Colors.red),
+        SnackBar(content: Text(trf('Please add the {0}.', [missing.join(', ')])), backgroundColor: Colors.red),
       );
       return;
     }
@@ -453,13 +454,13 @@ class _AddressFormScreenState extends State<AddressFormScreen> {
     final ok = await showDialog<bool>(
       context: context,
       builder: (c) => AlertDialog(
-        title: const Text('Delete this address?'),
-        content: Text(_address.text.trim()),
+        title: Text(tr('Delete this address?')),
+        content: Text(tr(_address.text.trim())),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Cancel')),
+          TextButton(onPressed: () => Navigator.pop(c, false), child: Text(tr('Cancel'))),
           TextButton(
             onPressed: () => Navigator.pop(c, true),
-            child: const Text('Delete', style: TextStyle(color: Colors.red)),
+            child: Text(tr('Delete'), style: TextStyle(color: Colors.red)),
           ),
         ],
       ),
@@ -485,12 +486,12 @@ class _AddressFormScreenState extends State<AddressFormScreen> {
         backgroundColor: Colors.white,
         foregroundColor: _ink,
         elevation: 0.5,
-        title: Text(_isEdit ? 'Edit Address' : 'New Address', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
+        title: Text(tr(_isEdit ? 'Edit Address' : 'New Address'), style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
       ),
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
-          const Text('CONTACT', style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: Colors.grey, letterSpacing: 0.8)),
+          Text(tr('CONTACT'), style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: Colors.grey, letterSpacing: 0.8)),
           const SizedBox(height: 8),
           TextField(
             controller: _name,
@@ -505,14 +506,14 @@ class _AddressFormScreenState extends State<AddressFormScreen> {
             decoration: _dec('Phone Number', hint: 'e.g. +60123456789', icon: LucideIcons.phone),
           ),
           const SizedBox(height: 20),
-          const Text('ADDRESS', style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: Colors.grey, letterSpacing: 0.8)),
+          Text(tr('ADDRESS'), style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: Colors.grey, letterSpacing: 0.8)),
           const SizedBox(height: 8),
           DropdownButtonFormField<String>(
             // Re-created when the map fills the division in.
             key: ValueKey(_division),
             initialValue: _division,
             decoration: _dec('Sarawak Division', icon: LucideIcons.map),
-            items: kSarawakDivisions.map((d) => DropdownMenuItem(value: d, child: Text(d))).toList(),
+            items: kSarawakDivisions.map((d) => DropdownMenuItem(value: d, child: Text(tr(d)))).toList(),
             onChanged: (v) => setState(() => _division = v),
           ),
           const SizedBox(height: 12),
@@ -529,7 +530,7 @@ class _AddressFormScreenState extends State<AddressFormScreen> {
           OutlinedButton.icon(
             onPressed: _pickOnMap,
             icon: const Icon(LucideIcons.map, size: 15),
-            label: Text(hasPin ? 'Change Pin on Map' : 'Pin Location on Map *', style: const TextStyle(fontWeight: FontWeight.bold)),
+            label: Text(tr(hasPin ? 'Change Pin on Map' : 'Pin Location on Map *'), style: const TextStyle(fontWeight: FontWeight.bold)),
             style: OutlinedButton.styleFrom(
               foregroundColor: _green,
               side: BorderSide(color: _triedSave && !hasPin ? Colors.red : const Color(0xFF6EE7B7)),
@@ -540,7 +541,7 @@ class _AddressFormScreenState extends State<AddressFormScreen> {
             Padding(
               padding: const EdgeInsets.only(top: 4),
               child: Text(
-                'The pin is used to work out the delivery fee.',
+                tr('The pin is used to work out the delivery fee.'),
                 style: TextStyle(fontSize: 11, color: _triedSave ? Colors.red : Colors.grey),
               ),
             )
@@ -552,7 +553,7 @@ class _AddressFormScreenState extends State<AddressFormScreen> {
             ),
           ],
           const SizedBox(height: 20),
-          const Text('LABEL AS', style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: Colors.grey, letterSpacing: 0.8)),
+          Text(tr('LABEL AS'), style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: Colors.grey, letterSpacing: 0.8)),
           const SizedBox(height: 8),
           Wrap(
             spacing: 8,
@@ -560,7 +561,7 @@ class _AddressFormScreenState extends State<AddressFormScreen> {
               final sel = l == _label;
               return ChoiceChip(
                 avatar: Icon(addressLabelIcon(l), size: 14, color: sel ? Colors.white : _muted),
-                label: Text(l, style: TextStyle(fontWeight: FontWeight.bold, color: sel ? Colors.white : _ink)),
+                label: Text(tr(l), style: TextStyle(fontWeight: FontWeight.bold, color: sel ? Colors.white : _ink)),
                 selected: sel,
                 showCheckmark: false,
                 selectedColor: _green,
@@ -574,10 +575,10 @@ class _AddressFormScreenState extends State<AddressFormScreen> {
             contentPadding: EdgeInsets.zero,
             value: _isDefault,
             activeThumbColor: _green,
-            title: const Text('Set as default address', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+            title: Text(tr('Set as default address'), style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
             subtitle: widget.forceDefault
-                ? const Text('Your only address is always the default', style: TextStyle(fontSize: 11))
-                : const Text('Picked first at checkout', style: TextStyle(fontSize: 11)),
+                ? Text(tr('Your only address is always the default'), style: TextStyle(fontSize: 11))
+                : Text(tr('Picked first at checkout'), style: TextStyle(fontSize: 11)),
             onChanged: widget.forceDefault ? null : (v) => setState(() => _isDefault = v),
           ),
           if (_isEdit) ...[
@@ -585,7 +586,7 @@ class _AddressFormScreenState extends State<AddressFormScreen> {
             TextButton.icon(
               onPressed: _confirmDelete,
               icon: const Icon(LucideIcons.trash2, size: 16, color: Colors.red),
-              label: const Text('Delete Address', style: TextStyle(color: Colors.red, fontWeight: FontWeight.bold)),
+              label: Text(tr('Delete Address'), style: TextStyle(color: Colors.red, fontWeight: FontWeight.bold)),
             ),
           ],
         ],
@@ -601,7 +602,7 @@ class _AddressFormScreenState extends State<AddressFormScreen> {
               padding: const EdgeInsets.symmetric(vertical: 14),
               shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
             ),
-            child: const Text('Save', style: TextStyle(fontWeight: FontWeight.bold)),
+            child: Text(tr('Save'), style: TextStyle(fontWeight: FontWeight.bold)),
           ),
         ),
       ),

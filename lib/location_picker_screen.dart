@@ -10,6 +10,7 @@ import 'package:latlong2/latlong.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'widgets/center_notice.dart';
+import 'l10n/app_lang.dart';
 
 const _green = Color(0xFF059669);
 
@@ -171,7 +172,7 @@ class _LocationPickerScreenState extends State<LocationPickerScreen> {
     if (!mounted) return null;
     if (pos != null) setState(() => _myPosition = pos);
     if (problem != null && !silent) {
-      showCenterNotice(context, SnackBar(content: Text(problem)));
+      showCenterNotice(context, SnackBar(content: Text(tr(problem))));
     }
     return pos;
   }
@@ -212,7 +213,7 @@ class _LocationPickerScreenState extends State<LocationPickerScreen> {
       _isSearching = false;
     });
     if (results.isEmpty) {
-      showCenterNotice(context, const SnackBar(content: Text('No places found.')));
+      showCenterNotice(context, SnackBar(content: Text(tr('No places found.'))));
     }
   }
 
@@ -238,7 +239,7 @@ class _LocationPickerScreenState extends State<LocationPickerScreen> {
         backgroundColor: const Color(0xFFC4EFBD),
         surfaceTintColor: const Color(0xFFC4EFBD),
         foregroundColor: const Color(0xFF0F172A),
-        title: Text(widget.title, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 17)),
+        title: Text(tr(widget.title), style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 17)),
       ),
       body: Stack(
         children: [
@@ -283,7 +284,7 @@ class _LocationPickerScreenState extends State<LocationPickerScreen> {
                   ],
                 ),
               ],
-              const SimpleAttributionWidget(source: Text('OpenStreetMap contributors')),
+              SimpleAttributionWidget(source: Text(tr('OpenStreetMap contributors'))),
             ],
           ),
 
@@ -312,7 +313,7 @@ class _LocationPickerScreenState extends State<LocationPickerScreen> {
                     textInputAction: TextInputAction.search,
                     onSubmitted: _search,
                     decoration: InputDecoration(
-                      hintText: 'Search a place in Malaysia',
+                      hintText: tr('Search a place in Malaysia'),
                       prefixIcon: const Icon(LucideIcons.search, size: 18),
                       suffixIcon: _isSearching
                           ? const Padding(
@@ -344,7 +345,7 @@ class _LocationPickerScreenState extends State<LocationPickerScreen> {
                           dense: true,
                           leading: const Icon(LucideIcons.mapPin, size: 18, color: _green),
                           title: Text(
-                            (_results[i]['display_name'] ?? '').toString(),
+                            tr((_results[i]['display_name'] ?? '').toString()),
                             maxLines: 2,
                             overflow: TextOverflow.ellipsis,
                             style: const TextStyle(fontSize: 12.5),
@@ -417,13 +418,13 @@ class _LocationPickerScreenState extends State<LocationPickerScreen> {
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
                                   Text(
-                                    widget.currentLocationLabel,
+                                    tr(widget.currentLocationLabel),
                                     style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: Color(0xFF0F172A)),
                                   ),
                                   Text(
-                                    _myPosition != null
-                                        ? 'Accurate to ${_myPosition!.accuracy.round()} m'
-                                        : 'Uses your device GPS',
+                                    tr(_myPosition != null
+                                        ? trf('Accurate to {0} m', [_myPosition!.accuracy.round()])
+                                        : 'Uses your device GPS'),
                                     style: const TextStyle(fontSize: 12, color: Color(0xFF64748B)),
                                   ),
                                 ],
@@ -441,9 +442,9 @@ class _LocationPickerScreenState extends State<LocationPickerScreen> {
                         const SizedBox(width: 8),
                         Expanded(
                           child: Text(
-                            _isResolving
+                            tr(_isResolving
                                 ? 'Finding address...'
-                                : (_address.isNotEmpty ? _address : 'Pinned location'),
+                                : (_address.isNotEmpty ? _address : 'Pinned location')),
                             maxLines: 2,
                             overflow: TextOverflow.ellipsis,
                             style: const TextStyle(fontSize: 13, color: Color(0xFF0F172A)),
@@ -461,7 +462,7 @@ class _LocationPickerScreenState extends State<LocationPickerScreen> {
                       ),
                       onPressed: _send,
                       icon: const Icon(LucideIcons.send, size: 16),
-                      label: Text(widget.confirmLabel, style: const TextStyle(fontWeight: FontWeight.bold)),
+                      label: Text(tr(widget.confirmLabel), style: const TextStyle(fontWeight: FontWeight.bold)),
                     ),
                   ],
                 ),

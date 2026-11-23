@@ -23,6 +23,7 @@ import 'user_profile_screen.dart';
 import 'verification_screen.dart';
 import 'sarawak_divisions.dart';
 import 'widgets/center_notice.dart';
+import 'l10n/app_lang.dart';
 
 /// Listing types. Free, donation and lower price are "surplus" produce and
 /// are always posted under Limited Time.
@@ -138,9 +139,9 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
     if (t == null) return '';
     final d = DateTime.now().difference(t);
     if (d.inMinutes < 1) return 'Just now';
-    if (d.inMinutes < 60) return '${d.inMinutes} min ago';
-    if (d.inHours < 24) return '${d.inHours} hour${d.inHours == 1 ? '' : 's'} ago';
-    if (d.inDays < 7) return '${d.inDays} day${d.inDays == 1 ? '' : 's'} ago';
+    if (d.inMinutes < 60) return trf('{0} min ago', [d.inMinutes]);
+    if (d.inHours < 24) return trf('{0} hour{1} ago', [d.inHours, d.inHours == 1 ? '' : 's']);
+    if (d.inDays < 7) return trf('{0} day{1} ago', [d.inDays, d.inDays == 1 ? '' : 's']);
     const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
     return '${t.day} ${months[t.month - 1]} ${t.year}';
   }
@@ -255,24 +256,24 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
     final newName = await showDialog<String>(
       context: context,
       builder: (c) => AlertDialog(
-        title: const Text('Edit Name', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+        title: Text(tr('Edit Name'), style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
         content: TextField(
           controller: controller,
           autofocus: true,
           maxLength: 60,
           textCapitalization: TextCapitalization.words,
-          decoration: const InputDecoration(
-            labelText: 'Display name',
-            helperText: 'Shown on your listings, requests and chats',
+          decoration: InputDecoration(
+            labelText: tr('Display name'),
+            helperText: tr('Shown on your listings, requests and chats'),
             border: OutlineInputBorder(),
           ),
         ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(c), child: const Text('Cancel')),
+          TextButton(onPressed: () => Navigator.pop(c), child: Text(tr('Cancel'))),
           ElevatedButton(
             style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF059669), foregroundColor: Colors.white),
             onPressed: () => Navigator.pop(c, controller.text.trim()),
-            child: const Text('Save'),
+            child: Text(tr('Save')),
           ),
         ],
       ),
@@ -286,26 +287,26 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
     final newPhone = await showDialog<String>(
       context: context,
       builder: (c) => AlertDialog(
-        title: const Text('Phone Number', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+        title: Text(tr('Phone Number'), style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
         content: TextField(
           controller: controller,
           autofocus: true,
           keyboardType: TextInputType.phone,
-          decoration: const InputDecoration(
-            labelText: 'Malaysian phone number',
-            hintText: 'e.g. +60123456789',
-            helperText: 'Trade partners call this number about deliveries\nand pickups. You can also log in with it.',
+          decoration: InputDecoration(
+            labelText: tr('Malaysian phone number'),
+            hintText: tr('e.g. +60123456789'),
+            helperText: tr('Trade partners call this number about deliveries\nand pickups. You can also log in with it.'),
             helperMaxLines: 3,
             prefixIcon: Icon(LucideIcons.phone, size: 16),
             border: OutlineInputBorder(),
           ),
         ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(c), child: const Text('Cancel')),
+          TextButton(onPressed: () => Navigator.pop(c), child: Text(tr('Cancel'))),
           ElevatedButton(
             style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF059669), foregroundColor: Colors.white),
             onPressed: () => Navigator.pop(c, controller.text.trim()),
-            child: const Text('Save'),
+            child: Text(tr('Save')),
           ),
         ],
       ),
@@ -320,7 +321,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
     if (number.isEmpty) return;
     final ok = await launchUrl(Uri(scheme: 'tel', path: number));
     if (!ok && mounted) {
-      showCenterNotice(context, SnackBar(content: Text('Could not open the dialer. Call $phone'), backgroundColor: Colors.red));
+      showCenterNotice(context, SnackBar(content: Text(trf('Could not open the dialer. Call {0}', [phone])), backgroundColor: Colors.red));
     }
   }
 
@@ -352,17 +353,17 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  '${isSeller ? 'BUYER' : 'SELLER'}: $name',
+                  trf('{0}: {1}', [isSeller ? 'BUYER' : 'SELLER', name]),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: const TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: Color(0xFF1E3A8A)),
                 ),
                 const SizedBox(height: 2),
                 Text(
-                  phone.isEmpty ? 'No phone number - use chat' : phone,
+                  tr(phone.isEmpty ? 'No phone number - use chat' : phone),
                   style: const TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: Color(0xFF0F172A)),
                 ),
-                Text(hint, style: const TextStyle(fontSize: 9.5, color: Color(0xFF475569))),
+                Text(tr(hint), style: const TextStyle(fontSize: 9.5, color: Color(0xFF475569))),
               ],
             ),
           ),
@@ -370,7 +371,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
             ElevatedButton.icon(
               onPressed: () => _callPhone(phone),
               icon: const Icon(LucideIcons.phoneCall, size: 13),
-              label: const Text('Call', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
+              label: Text(tr('Call'), style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
               style: ElevatedButton.styleFrom(
                 backgroundColor: const Color(0xFF059669),
                 foregroundColor: Colors.white,
@@ -381,7 +382,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
             ),
           if (email.isNotEmpty)
             IconButton(
-              tooltip: 'Chat',
+              tooltip: tr('Chat'),
               visualDensity: VisualDensity.compact,
               onPressed: () => _openChatWith(contactEmail: email, contactName: name),
               icon: const Icon(LucideIcons.messageCircle, size: 18, color: Color(0xFF1D4ED8)),
@@ -396,7 +397,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
     final picked = await showDialog<String>(
       context: context,
       builder: (c) => SimpleDialog(
-        title: const Text('Home Division', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+        title: Text(tr('Home Division'), style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
         children: kSarawakDivisions
             .map((d) => SimpleDialogOption(
                   onPressed: () => Navigator.pop(c, d),
@@ -405,7 +406,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                       Icon(d == selected ? Icons.radio_button_checked : Icons.radio_button_unchecked,
                           size: 18, color: const Color(0xFF059669)),
                       const SizedBox(width: 10),
-                      Text(d),
+                      Text(tr(d)),
                     ],
                   ),
                 ))
@@ -427,12 +428,12 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
         // Listings / requests show the new name after a reload.
         _loadMarketplaceListings();
       }
-      showCenterNotice(context, SnackBar(content: Text(done), backgroundColor: const Color(0xFF059669)));
+      showCenterNotice(context, SnackBar(content: Text(tr(done)), backgroundColor: const Color(0xFF059669)));
     } catch (e) {
       if (!mounted) return;
       showCenterNotice(
         context,
-        SnackBar(content: Text(e is ApiException ? e.message : 'Could not save. Please try again.'), backgroundColor: Colors.red),
+        SnackBar(content: Text(tr(e is ApiException ? e.message : 'Could not save. Please try again.')), backgroundColor: Colors.red),
       );
     }
   }
@@ -496,12 +497,12 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
       if (!mounted) return;
       setState(() => _myProfilePhoto = img.dataUrl);
       showCenterNotice(context, 
-        const SnackBar(content: Text('Profile photo updated'), backgroundColor: Color(0xFF059669)),
+        SnackBar(content: Text(tr('Profile photo updated')), backgroundColor: Color(0xFF059669)),
       );
     } catch (e) {
       if (!mounted) return;
       showCenterNotice(context, 
-        SnackBar(content: Text(e.toString()), backgroundColor: Colors.red),
+        SnackBar(content: Text(tr(e.toString())), backgroundColor: Colors.red),
       );
     } finally {
       if (mounted) setState(() => _isUploadingPhoto = false);
@@ -640,7 +641,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
     final text = (ord['tempFeedback'] ?? '').toString().trim();
     if (text.isEmpty) {
       showCenterNotice(context, 
-        const SnackBar(content: Text('⚠️ Please write some feedback before submitting.')),
+        SnackBar(content: Text(tr('⚠️ Please write some feedback before submitting.'))),
       );
       return;
     }
@@ -648,7 +649,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
     final email = widget.userEmail?.toLowerCase().trim() ?? '';
     if (dbId == null || email.isEmpty) {
       showCenterNotice(context, 
-        const SnackBar(content: Text('This order cannot be reviewed.'), backgroundColor: Colors.red),
+        SnackBar(content: Text(tr('This order cannot be reviewed.')), backgroundColor: Colors.red),
       );
       return;
     }
@@ -671,13 +672,13 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
         ord.remove('tempFeedback');
       });
       showCenterNotice(context, 
-        const SnackBar(content: Text('⭐ Rating & feedback saved. Thank you!'), backgroundColor: Color(0xFF059669)),
+        SnackBar(content: Text(tr('⭐ Rating & feedback saved. Thank you!')), backgroundColor: Color(0xFF059669)),
       );
     } catch (e) {
       if (!mounted) return;
       refresh(() => ord.remove('reviewSubmitting'));
       showCenterNotice(context, 
-        SnackBar(content: Text(e.toString()), backgroundColor: Colors.red),
+        SnackBar(content: Text(tr(e.toString())), backgroundColor: Colors.red),
       );
     }
   }
@@ -757,9 +758,9 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
       'status': o['status'] ?? 'Preparing',
       'method': o['method'],
       'address': (o['deliveryAddress'] ?? '').toString().isNotEmpty
-          ? 'Deliver to: ${o['deliveryAddress']}'
+          ? trf('Deliver to: {0}', [o['deliveryAddress']])
           : (o['pickupLocation'] ?? '').toString().isNotEmpty
-              ? 'Self-pickup at: ${o['pickupLocation']}'
+              ? trf('Self-pickup at: {0}', [o['pickupLocation']])
               : '${isDelivery ? 'Delivery' : 'Self-collection'}${date == null ? '' : ' on ${fmt(date)}'}',
       'pickupLocation': o['pickupLocation'],
       'pickupLat': (o['pickupLat'] as num?)?.toDouble(),
@@ -853,9 +854,9 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
     if (created == null) return '';
     final diff = DateTime.now().difference(created.toLocal());
     if (diff.inMinutes < 1) return 'Just now';
-    if (diff.inHours < 1) return '${diff.inMinutes}m ago';
-    if (diff.inDays < 1) return '${diff.inHours}h ago';
-    return diff.inDays == 1 ? 'Yesterday' : '${diff.inDays} days ago';
+    if (diff.inHours < 1) return trf('{0}m ago', [diff.inMinutes]);
+    if (diff.inDays < 1) return trf('{0}h ago', [diff.inHours]);
+    return diff.inDays == 1 ? 'Yesterday' : trf('{0} days ago', [diff.inDays]);
   }
 
   /// "Expires in 5 days", "Expires in 3h" - time left before the request's
@@ -865,9 +866,9 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
     if (expires == null) return '';
     final left = expires.toLocal().difference(DateTime.now());
     if (left.isNegative) return 'Expired';
-    if (left.inHours < 1) return 'Expires in ${left.inMinutes}m';
-    if (left.inDays < 1) return 'Expires in ${left.inHours}h';
-    return left.inDays == 1 ? 'Expires in 1 day' : 'Expires in ${left.inDays} days';
+    if (left.inHours < 1) return trf('Expires in {0}m', [left.inMinutes]);
+    if (left.inDays < 1) return trf('Expires in {0}h', [left.inHours]);
+    return left.inDays == 1 ? 'Expires in 1 day' : trf('Expires in {0} days', [left.inDays]);
   }
 
   /// Splits "#a, b" into ['#a', '#b'], or falls back to category-based tags.
@@ -886,12 +887,12 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
       if (!mounted) return;
       setState(() => _buyerRequests.removeWhere((item) => item['id'] == req['id']));
       showCenterNotice(context, 
-        const SnackBar(content: Text('Sourcing request deleted.')),
+        SnackBar(content: Text(tr('Sourcing request deleted.'))),
       );
     } catch (e) {
       if (!mounted) return;
       showCenterNotice(context, 
-        SnackBar(content: Text(e.toString()), backgroundColor: Colors.red),
+        SnackBar(content: Text(tr(e.toString())), backgroundColor: Colors.red),
       );
     }
   }
@@ -961,20 +962,20 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            const Padding(
+            Padding(
               padding: EdgeInsets.fromLTRB(16, 16, 16, 4),
-              child: Text('Crop Display Image', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
+              child: Text(tr('Crop Display Image'), style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
             ),
             ListTile(
               leading: const Icon(LucideIcons.camera, color: Color(0xFF059669)),
-              title: const Text('Take Photo'),
-              subtitle: const Text('Use the camera', style: TextStyle(fontSize: 11)),
+              title: Text(tr('Take Photo')),
+              subtitle: Text(tr('Use the camera'), style: TextStyle(fontSize: 11)),
               onTap: () => Navigator.pop(c, ImageSource.camera),
             ),
             ListTile(
               leading: const Icon(LucideIcons.image, color: Color(0xFF059669)),
-              title: const Text('Choose from Gallery'),
-              subtitle: const Text('Pick a photo already on your device', style: TextStyle(fontSize: 11)),
+              title: Text(tr('Choose from Gallery')),
+              subtitle: Text(tr('Pick a photo already on your device'), style: TextStyle(fontSize: 11)),
               onTap: () => Navigator.pop(c, ImageSource.gallery),
             ),
             const SizedBox(height: 8),
@@ -1007,8 +1008,8 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
       if (bytes.lengthInBytes > 7 * 1024 * 1024) {
         if (mounted) {
           showCenterNotice(context, 
-            const SnackBar(
-              content: Text('Image is too large. Please choose one under 7 MB.'),
+            SnackBar(
+              content: Text(tr('Image is too large. Please choose one under 7 MB.')),
               backgroundColor: Colors.red,
             ),
           );
@@ -1027,7 +1028,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
       if (mounted) {
         showCenterNotice(context, 
           SnackBar(
-            content: Text('Could not open the photo picker: $e'),
+            content: Text(trf('Could not open the photo picker: {0}', [e])),
             backgroundColor: Colors.red,
           ),
         );
@@ -1060,16 +1061,16 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
       context: context,
       builder: (dialogContext) => AlertDialog(
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-        title: const Text('Delete Listing?', style: TextStyle(fontWeight: FontWeight.bold)),
-        content: Text('This will permanently remove "${crop['name']}" from your harvest listings.'),
+        title: Text(tr('Delete Listing?'), style: TextStyle(fontWeight: FontWeight.bold)),
+        content: Text(trf('This will permanently remove "{0}" from your harvest listings.', [crop['name']])),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(dialogContext, false),
-            child: const Text('Cancel', style: TextStyle(color: Color(0xFF64748B))),
+            child: Text(tr('Cancel'), style: TextStyle(color: Color(0xFF64748B))),
           ),
           TextButton(
             onPressed: () => Navigator.pop(dialogContext, true),
-            child: const Text('Delete', style: TextStyle(color: Colors.red, fontWeight: FontWeight.bold)),
+            child: Text(tr('Delete'), style: TextStyle(color: Colors.red, fontWeight: FontWeight.bold)),
           ),
         ],
       ),
@@ -1080,8 +1081,8 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
     final email = widget.userEmail;
     if (id == null || email == null || email.isEmpty) {
       showCenterNotice(context, 
-        const SnackBar(
-          content: Text('Could not identify this listing. Please refresh and try again.'),
+        SnackBar(
+          content: Text(tr('Could not identify this listing. Please refresh and try again.')),
           backgroundColor: Colors.red,
         ),
       );
@@ -1097,7 +1098,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
       _loadMarketplaceListings();
       showCenterNotice(context, 
         SnackBar(
-          content: Text('"${crop['name']}" listing deleted.'),
+          content: Text(trf('"{0}" listing deleted.', [crop['name']])),
           backgroundColor: Colors.red,
         ),
       );
@@ -1105,7 +1106,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
       if (!mounted) return;
       showCenterNotice(context, 
         SnackBar(
-          content: Text(e is ApiException ? e.message : 'Failed to delete listing. Please try again.'),
+          content: Text(tr(e is ApiException ? e.message : 'Failed to delete listing. Please try again.')),
           backgroundColor: Colors.red,
         ),
       );
@@ -1122,7 +1123,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
             const Icon(LucideIcons.sprout, color: Color(0xFF059669)),
             const SizedBox(width: 8),
             Text(
-              'SwkHarvest',
+              tr('SwkHarvest'),
               style: TextStyle(
                 fontWeight: FontWeight.w800,
                 color: const Color(0xFF0F172A),
@@ -1132,6 +1133,9 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
           ],
         ),
         actions: [
+          // ENG | 中文, beside the notification bell (requirements Part D #7).
+          const Center(child: LanguageToggle()),
+          const SizedBox(width: 4),
           Stack(
             alignment: Alignment.center,
             children: [
@@ -1143,7 +1147,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                   });
                   if (_showNotifications) _loadNotifications(); // show the latest
                 },
-                tooltip: 'Notifications',
+                tooltip: tr('Notifications'),
               ),
               if (_notifications.any((n) => n['isRead'] == false))
                 Positioned(
@@ -1160,7 +1164,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                       minHeight: 14,
                     ),
                     child: Text(
-                      _notifications.where((n) => n['isRead'] == false).length.toString(),
+                      tr(_notifications.where((n) => n['isRead'] == false).length.toString()),
                       style: const TextStyle(
                         color: Colors.white,
                         fontSize: 8,
@@ -1175,7 +1179,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
           IconButton(
             icon: const Icon(LucideIcons.logOut, size: 18, color: Colors.grey),
             onPressed: _handleLogout,
-            tooltip: 'Sign Out',
+            tooltip: tr('Sign Out'),
           )
         ],
         backgroundColor: Colors.white,
@@ -1202,22 +1206,22 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
             _stopOrdersPolling();
           }
         },
-        items: const [
+        items: [
           BottomNavigationBarItem(
             icon: Icon(LucideIcons.sprout),
-            label: 'Marketplace',
+            label: tr('Marketplace'),
           ),
           BottomNavigationBarItem(
             icon: Icon(LucideIcons.shoppingBag),
-            label: 'Orders',
+            label: tr('Orders'),
           ),
           BottomNavigationBarItem(
             icon: Icon(LucideIcons.messageSquare),
-            label: 'Messages',
+            label: tr('Messages'),
           ),
           BottomNavigationBarItem(
             icon: Icon(LucideIcons.user),
-            label: 'Profile',
+            label: tr('Profile'),
           ),
         ],
       ),
@@ -1283,7 +1287,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                       ),
                     ),
                     child: Text(
-                      'My Listings',
+                      tr('My Listings'),
                       textAlign: TextAlign.center,
                       style: TextStyle(
                         fontWeight: FontWeight.bold,
@@ -1311,7 +1315,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                       mainAxisAlignment: MainAxisAlignment.center,
                       children: [
                         Text(
-                          'Browse Crops',
+                          tr('Browse Crops'),
                           textAlign: TextAlign.center,
                           style: TextStyle(
                             fontWeight: FontWeight.bold,
@@ -1341,7 +1345,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                       mainAxisAlignment: MainAxisAlignment.center,
                       children: [
                         Text(
-                          'Requests',
+                          tr('Requests'),
                           textAlign: TextAlign.center,
                           style: TextStyle(
                             fontWeight: FontWeight.bold,
@@ -1357,7 +1361,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                             borderRadius: BorderRadius.circular(8),
                           ),
                           child: Text(
-                            '${_buyerRequests.length}',
+                            trf('{0}', [_buyerRequests.length]),
                             style: const TextStyle(fontSize: 9, fontWeight: FontWeight.bold, color: Color(0xFFB45309)),
                           ),
                         ),
@@ -1482,14 +1486,14 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
           ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: const [
+            children: [
               Text(
-                'Sarawak Agro Marketplace',
+                tr('Sarawak Agro Marketplace'),
                 style: TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.bold),
               ),
               SizedBox(height: 4),
               Text(
-                'Browse & source crops across Sarawak divisions, check market rates, and connect with fellow growers.',
+                tr('Browse & source crops across Sarawak divisions, check market rates, and connect with fellow growers.'),
                 style: TextStyle(color: Colors.white70, fontSize: 11),
               ),
             ],
@@ -1517,7 +1521,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                                 }),
                               )
                             : null,
-                        hintText: 'Search crop names, farmer, tags...',
+                        hintText: tr('Search crop names, farmer, tags...'),
                         hintStyle: const TextStyle(fontSize: 12, color: Color(0xFF94A3B8)),
                         filled: true,
                         fillColor: const Color(0xFFF8FAFC),
@@ -1558,14 +1562,14 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                           color: _selectedRatingSort != 'Default' ? const Color(0xFF92400E) : const Color(0xFF334155),
                           fontWeight: FontWeight.bold,
                         ),
-                        items: const [
+                        items: [
                           DropdownMenuItem(
                             value: 'Default',
                             child: Row(
                               children: [
                                 Icon(Icons.star_outline, size: 14, color: Color(0xFF64748B)),
                                 SizedBox(width: 4),
-                                Text('All Ratings'),
+                                Text(tr('All Ratings')),
                               ],
                             ),
                           ),
@@ -1575,7 +1579,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                               children: [
                                 Icon(Icons.star, size: 14, color: Colors.amber),
                                 SizedBox(width: 4),
-                                Text('4.9+ ★'),
+                                Text(tr('4.9+ ★')),
                               ],
                             ),
                           ),
@@ -1585,7 +1589,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                               children: [
                                 Icon(Icons.star, size: 14, color: Colors.amber),
                                 SizedBox(width: 4),
-                                Text('4.5+ ★'),
+                                Text(tr('4.5+ ★')),
                               ],
                             ),
                           ),
@@ -1595,7 +1599,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                               children: [
                                 Icon(Icons.star, size: 14, color: Colors.amber),
                                 SizedBox(width: 4),
-                                Text('4.0+ ★'),
+                                Text(tr('4.0+ ★')),
                               ],
                             ),
                           ),
@@ -1605,7 +1609,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                               children: [
                                 Icon(Icons.star_half, size: 14, color: Colors.amber),
                                 SizedBox(width: 4),
-                                Text('< 3.0 ★'),
+                                Text(tr('< 3.0 ★')),
                               ],
                             ),
                           ),
@@ -1615,7 +1619,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                               children: [
                                 Icon(Icons.star, size: 14, color: Colors.amber),
                                 SizedBox(width: 4),
-                                Text('Highest ★'),
+                                Text(tr('Highest ★')),
                               ],
                             ),
                           ),
@@ -1625,7 +1629,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                               children: [
                                 Icon(Icons.star_half, size: 14, color: Colors.amber),
                                 SizedBox(width: 4),
-                                Text('Lowest ★'),
+                                Text(tr('Lowest ★')),
                               ],
                             ),
                           ),
@@ -1650,7 +1654,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                       padding: const EdgeInsets.only(right: 6),
                       child: ChoiceChip(
                         label: Text(
-                          cat,
+                          tr(cat),
                           style: TextStyle(
                             fontSize: 11,
                             fontWeight: FontWeight.bold,
@@ -1694,7 +1698,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                             : Icon(opt[0] == 'Limited Time' ? LucideIcons.clock : LucideIcons.leaf,
                                 size: 12, color: isSelected ? Colors.white : const Color(0xFFD97706)),
                         label: Text(
-                          opt[1],
+                          tr(opt[1]),
                           style: TextStyle(
                             fontSize: 11,
                             fontWeight: FontWeight.bold,
@@ -1736,7 +1740,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                           items: divisions.map((div) {
                             return DropdownMenuItem<String>(
                               value: div,
-                              child: Text(div == 'All Locations' ? 'All Divisions' : '$div Division'),
+                              child: Text(tr(div == 'All Locations' ? 'All Divisions' : '$div Division')),
                             );
                           }).toList(),
                           onChanged: (val) {
@@ -1764,7 +1768,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                           items: allTags.map((tag) {
                             return DropdownMenuItem<String>(
                               value: tag,
-                              child: Text(tag == 'All' ? 'All Tags' : tag),
+                              child: Text(tr(tag == 'All' ? 'All Tags' : tag)),
                             );
                           }).toList(),
                           onChanged: (val) {
@@ -1783,13 +1787,13 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
                     Text(
-                      'Filtering matched ${filteredCrops.length} crops${_selectedRatingSort != "Default" ? " (Sorted by Rating)" : ""}',
+                      trf('Filtering matched {0} crops{1}', [filteredCrops.length, _selectedRatingSort != "Default" ? " (Sorted by Rating)" : ""]),
                       style: const TextStyle(fontSize: 11, color: Color(0xFF64748B), fontWeight: FontWeight.w500),
                     ),
                     TextButton.icon(
                       style: TextButton.styleFrom(padding: EdgeInsets.zero, minimumSize: const Size(50, 20)),
                       icon: const Icon(LucideIcons.x, size: 12, color: Colors.red),
-                      label: const Text('Reset', style: TextStyle(fontSize: 11, color: Colors.red, fontWeight: FontWeight.bold)),
+                      label: Text(tr('Reset'), style: TextStyle(fontSize: 11, color: Colors.red, fontWeight: FontWeight.bold)),
                       onPressed: () {
                         setState(() {
                           _searchQuery = '';
@@ -1820,20 +1824,20 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                           children: [
                             const Icon(LucideIcons.wifiOff, size: 36, color: Color(0xFF94A3B8)),
                             const SizedBox(height: 16),
-                            const Text(
-                              'Could not load the marketplace',
+                            Text(
+                              tr('Could not load the marketplace'),
                               style: TextStyle(fontSize: 14, fontWeight: FontWeight.bold, color: Color(0xFF475569)),
                             ),
                             const SizedBox(height: 6),
                             Text(
-                              _marketplaceError!,
+                              tr(_marketplaceError!),
                               style: const TextStyle(fontSize: 11, color: Color(0xFF94A3B8)),
                               textAlign: TextAlign.center,
                             ),
                             const SizedBox(height: 16),
                             OutlinedButton(
                               onPressed: _loadMarketplaceListings,
-                              child: const Text('Retry'),
+                              child: Text(tr('Retry')),
                             ),
                           ],
                         ),
@@ -1852,13 +1856,13 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                           child: const Icon(LucideIcons.sliders, size: 36, color: Color(0xFF94A3B8)),
                         ),
                         const SizedBox(height: 16),
-                        const Text(
-                          'No crops match filters',
+                        Text(
+                          tr('No crops match filters'),
                           style: TextStyle(fontSize: 14, fontWeight: FontWeight.bold, color: Color(0xFF475569)),
                         ),
                         const SizedBox(height: 6),
-                        const Text(
-                          'Try adjusting search or removing location limits.',
+                        Text(
+                          tr('Try adjusting search or removing location limits.'),
                           style: TextStyle(fontSize: 11, color: Color(0xFF94A3B8)),
                           textAlign: TextAlign.center,
                         ),
@@ -1919,14 +1923,14 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    title,
+                    tr(title),
                     style: TextStyle(
                       fontSize: 12,
                       fontWeight: FontWeight.bold,
                       color: dimmed ? const Color(0xFF94A3B8) : const Color(0xFF0F172A),
                     ),
                   ),
-                  Text(subtitle, style: const TextStyle(fontSize: 9, color: Colors.grey)),
+                  Text(tr(subtitle), style: const TextStyle(fontSize: 9, color: Colors.grey)),
                 ],
               ),
             ),
@@ -1952,7 +1956,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
             children: [
               Icon(icon, size: 11, color: const Color(0xFF1D4ED8)),
               const SizedBox(width: 4),
-              Text(label, style: const TextStyle(fontSize: 9.5, fontWeight: FontWeight.bold, color: Color(0xFF1E40AF))),
+              Text(tr(label), style: const TextStyle(fontSize: 9.5, fontWeight: FontWeight.bold, color: Color(0xFF1E40AF))),
             ],
           ),
         );
@@ -2009,12 +2013,12 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                   ? Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        const Text('Deliver to', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Color(0xFF9A3412))),
+                        Text(tr('Deliver to'), style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Color(0xFF9A3412))),
                         const SizedBox(height: 2),
                         Text(
-                          hasSavedAddresses
+                          tr(hasSavedAddresses
                               ? 'Choose one of your saved addresses, or type one below'
-                              : 'Save an address for next time, or type one below',
+                              : 'Save an address for next time, or type one below'),
                           style: const TextStyle(fontSize: 12, color: Color(0xFF334155)),
                         ),
                       ],
@@ -2024,7 +2028,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                       children: [
                         Row(
                           children: [
-                            const Text('Deliver to', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Color(0xFF9A3412))),
+                            Text(tr('Deliver to'), style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Color(0xFF9A3412))),
                             const SizedBox(width: 6),
                             Container(
                               padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
@@ -2032,20 +2036,20 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                                 borderRadius: BorderRadius.circular(3),
                                 border: Border.all(color: const Color(0xFFEA580C)),
                               ),
-                              child: Text((address['label'] ?? 'Home').toString(),
+                              child: Text(tr((address['label'] ?? 'Home').toString()),
                                   style: const TextStyle(fontSize: 9, color: Color(0xFFEA580C), fontWeight: FontWeight.bold)),
                             ),
                           ],
                         ),
                         const SizedBox(height: 4),
                         Text(
-                          '${address['recipientName']}${phone.isEmpty ? '' : '  |  $phone'}',
+                          trf('{0}{1}', [address['recipientName'], phone.isEmpty ? '' : '  |  $phone']),
                           style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.bold, color: Color(0xFF0F172A)),
                         ),
                         Text(
-                          [address['address'], address['division']]
+                          tr([address['address'], address['division']]
                               .where((v) => (v ?? '').toString().isNotEmpty)
-                              .join(', '),
+                              .join(', ')),
                           maxLines: 2,
                           overflow: TextOverflow.ellipsis,
                           style: const TextStyle(fontSize: 11.5, color: Color(0xFF475569)),
@@ -2055,7 +2059,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
             ),
             const SizedBox(width: 6),
             Text(
-              address == null ? (hasSavedAddresses ? 'Choose' : 'Add') : 'Change',
+              tr(address == null ? (hasSavedAddresses ? 'Choose' : 'Add') : 'Change'),
               style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFFEA580C)),
             ),
             const Icon(LucideIcons.chevronRight, size: 16, color: Color(0xFFEA580C)),
@@ -2090,12 +2094,12 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Text(
-            title,
+            tr(title),
             style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12, color: Color(0xFF334155)),
           ),
           const SizedBox(height: 2),
           Text(
-            helper,
+            tr(helper),
             style: const TextStyle(fontSize: 10, color: Colors.grey),
           ),
           const SizedBox(height: 8),
@@ -2143,14 +2147,14 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                     onChanged(picked.lat, picked.lng);
                   },
                   icon: const Icon(LucideIcons.map, size: 14),
-                  label: Text(hasPin ? 'Change on Map' : 'Select on Map', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
+                  label: Text(tr(hasPin ? 'Change on Map' : 'Select on Map'), style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
                 ),
               ),
               if (hasPin) ...[
                 const SizedBox(width: 8),
                 TextButton(
                   onPressed: () => onChanged(null, null),
-                  child: const Text('Remove pin', style: TextStyle(fontSize: 11, color: Colors.red)),
+                  child: Text(tr('Remove pin'), style: TextStyle(fontSize: 11, color: Colors.red)),
                 ),
               ],
             ],
@@ -2193,12 +2197,12 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(title, style: const TextStyle(fontSize: 8, fontWeight: FontWeight.bold, color: Color(0xFF1D4ED8))),
+                    Text(tr(title), style: const TextStyle(fontSize: 8, fontWeight: FontWeight.bold, color: Color(0xFF1D4ED8))),
                     const SizedBox(height: 2),
-                    Text(address, style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: Color(0xFF1E3A8A), height: 1.35)),
+                    Text(tr(address), style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: Color(0xFF1E3A8A), height: 1.35)),
                     if (note != null) ...[
                       const SizedBox(height: 4),
-                      Text(note, style: const TextStyle(fontSize: 10, color: Color(0xFF1E40AF), height: 1.35)),
+                      Text(tr(note), style: const TextStyle(fontSize: 10, color: Color(0xFF1E40AF), height: 1.35)),
                     ],
                   ],
                 ),
@@ -2217,7 +2221,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                 style: TextButton.styleFrom(padding: EdgeInsets.zero, visualDensity: VisualDensity.compact),
                 onPressed: () => openInGoogleMaps(lat, lng),
                 icon: const Icon(LucideIcons.navigation, size: 13, color: Color(0xFF1D4ED8)),
-                label: const Text('Get directions (Google Maps)',
+                label: Text(tr('Get directions (Google Maps)'),
                     style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: Color(0xFF1D4ED8))),
               ),
             ),
@@ -2244,10 +2248,10 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Padding(
+          Padding(
             padding: EdgeInsets.fromLTRB(12, 4, 12, 0),
             child: Text(
-              'How can buyers receive this produce?',
+              tr('How can buyers receive this produce?'),
               style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12, color: Color(0xFF334155)),
             ),
           ),
@@ -2258,8 +2262,8 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
             activeColor: const Color(0xFF059669),
             value: selfPickup,
             onChanged: (v) => onChanged(v ?? false, delivery),
-            title: const Text('Self-pickup', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
-            subtitle: const Text('Buyer collects from your farm', style: TextStyle(fontSize: 10)),
+            title: Text(tr('Self-pickup'), style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
+            subtitle: Text(tr('Buyer collects from your farm'), style: TextStyle(fontSize: 10)),
             secondary: const Icon(LucideIcons.store, size: 18, color: Color(0xFF64748B)),
           ),
           CheckboxListTile(
@@ -2269,15 +2273,15 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
             activeColor: const Color(0xFF059669),
             value: delivery,
             onChanged: (v) => onChanged(selfPickup, v ?? false),
-            title: const Text('Delivery by seller', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
-            subtitle: const Text('You deliver to the buyer', style: TextStyle(fontSize: 10)),
+            title: Text(tr('Delivery by seller'), style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
+            subtitle: Text(tr('You deliver to the buyer'), style: TextStyle(fontSize: 10)),
             secondary: const Icon(LucideIcons.truck, size: 18, color: Color(0xFF64748B)),
           ),
           if (noneSelected)
-            const Padding(
+            Padding(
               padding: EdgeInsets.fromLTRB(12, 0, 12, 6),
               child: Text(
-                'Select at least one option.',
+                tr('Select at least one option.'),
                 style: TextStyle(fontSize: 10, color: Colors.red, fontWeight: FontWeight.w600),
               ),
             ),
@@ -2296,7 +2300,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
     final me = widget.userEmail ?? '';
     if (me.isEmpty) {
       showCenterNotice(context, 
-        const SnackBar(content: Text('Please log in to send messages.'), backgroundColor: Colors.red),
+        SnackBar(content: Text(tr('Please log in to send messages.')), backgroundColor: Colors.red),
       );
       return;
     }
@@ -2320,7 +2324,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
     final farmerEmail = crop['farmerEmail']?.toString() ?? '';
     if (farmerEmail.isEmpty) {
       showCenterNotice(context, 
-        const SnackBar(content: Text('This seller cannot be contacted.')),
+        SnackBar(content: Text(tr('This seller cannot be contacted.'))),
       );
       return;
     }
@@ -2386,7 +2390,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                         children: [
                           Expanded(
                             child: Text(
-                              crop['name'],
+                              tr(crop['name']),
                               style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13.5, color: Color(0xFF0F172A)),
                             ),
                           ),
@@ -2399,8 +2403,8 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                                 borderRadius: BorderRadius.circular(4),
                                 border: Border.all(color: const Color(0xFF93C5FD)),
                               ),
-                              child: const Text(
-                                'YOUR POST',
+                              child: Text(
+                                tr('YOUR POST'),
                                 style: TextStyle(color: Color(0xFF1D4ED8), fontSize: 9, fontWeight: FontWeight.bold),
                               ),
                             ),
@@ -2412,7 +2416,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                                 color: const Color(0xFFD1FAE5),
                                 borderRadius: BorderRadius.circular(4),
                               ),
-                              child: Text(tag.toString(), style: const TextStyle(color: Color(0xFF065F46), fontSize: 9, fontWeight: FontWeight.bold)),
+                              child: Text(tr(tag.toString()), style: const TextStyle(color: Color(0xFF065F46), fontSize: 9, fontWeight: FontWeight.bold)),
                             )).toList())
                         ],
                       ),
@@ -2422,7 +2426,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                           const Icon(LucideIcons.user, size: 12, color: Colors.grey),
                           const SizedBox(width: 4),
                           Text(
-                            isOwn ? '${crop['farmer'] ?? 'Farmer'} (You)' : (crop['farmer'] ?? 'Farmer'),
+                            tr(isOwn ? trf('{0} (You)', [crop['farmer'] ?? tr('Farmer')]) : (crop['farmer'] ?? 'Farmer')),
                             style: const TextStyle(color: Colors.grey, fontSize: 11),
                           ),
                           if (crop['sellerVerified'] == true) _verifiedTick(),
@@ -2454,7 +2458,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                                   ),
                                   const SizedBox(width: 2),
                                   Text(
-                                    crop['rating'] is num ? '${crop['rating']} ↗' : 'No ratings yet',
+                                    tr(crop['rating'] is num ? '${crop['rating']} ↗' : 'No ratings yet'),
                                     style: TextStyle(
                                       color: crop['rating'] is num ? const Color(0xFF92400E) : const Color(0xFF64748B),
                                       fontSize: 9,
@@ -2468,7 +2472,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                           const SizedBox(width: 12),
                           const Icon(LucideIcons.mapPin, size: 12, color: Colors.grey),
                           const SizedBox(width: 4),
-                          Text((crop['location'] ?? '').toString().replaceAll(' Division', '').trim().isEmpty ? 'Sarawak' : (crop['location'] ?? '').toString().replaceAll(' Division', '').trim(), style: const TextStyle(color: Colors.grey, fontSize: 11)),
+                          Text(tr((crop['location'] ?? '').toString().replaceAll(' Division', '').trim().isEmpty ? 'Sarawak' : (crop['location'] ?? '').toString().replaceAll(' Division', '').trim()), style: const TextStyle(color: Colors.grey, fontSize: 11)),
                         ],
                       ),
                       const SizedBox(height: 6),
@@ -2479,7 +2483,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                           borderRadius: BorderRadius.circular(6),
                         ),
                         child: Text(
-                          crop['category'] ?? 'Produce',
+                          tr(crop['category'] ?? 'Produce'),
                           style: const TextStyle(fontSize: 9, fontWeight: FontWeight.bold, color: Color(0xFF475569)),
                         ),
                       ),
@@ -2488,7 +2492,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                         children: [
                           Flexible(child: _buildPriceTag(crop)),
                           const SizedBox(width: 12),
-                          Text('• ${crop['stock']}kg in reserve', style: const TextStyle(color: Colors.grey, fontSize: 11)),
+                          Text(trf('• {0}kg in reserve', [crop['stock']]), style: const TextStyle(color: Colors.grey, fontSize: 11)),
                         ],
                       ),
                       const SizedBox(height: 6),
@@ -2508,7 +2512,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                               const Icon(LucideIcons.clock, size: 12, color: Color(0xFFD97706)),
                               const SizedBox(width: 4),
                               Text(
-                                _listingEndsLabel(crop),
+                                tr(_listingEndsLabel(crop)),
                                 style: const TextStyle(color: Color(0xFFB45309), fontSize: 10, fontWeight: FontWeight.bold),
                               ),
                             ],
@@ -2530,16 +2534,16 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                 children: [
                   const Icon(LucideIcons.eye, size: 14, color: Color(0xFF64748B)),
                   const SizedBox(width: 6),
-                  const Expanded(
+                  Expanded(
                     child: Text(
-                      'This is your listing — view only',
+                      tr('This is your listing — view only'),
                       style: TextStyle(fontSize: 11, color: Color(0xFF64748B), fontWeight: FontWeight.w600),
                     ),
                   ),
                   TextButton(
                     onPressed: () => setState(() => _farmerSubsectionIndex = 0),
-                    child: const Text(
-                      'Manage in My Listings',
+                    child: Text(
+                      tr('Manage in My Listings'),
                       style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Color(0xFF059669)),
                     ),
                   ),
@@ -2563,7 +2567,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                       elevation: 0,
                       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
                     ),
-                    child: const Text('Source / Order Crop', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),
+                    child: Text(tr('Source / Order Crop'), style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),
                   ),
                 ),
                 const SizedBox(width: 8),
@@ -2618,15 +2622,14 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              const Text('Your delivery vehicle *', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12, color: Color(0xFF334155))),
-              const Text(
-                'You deliver the order yourself. The base fare covers the first 5 km, then RM 1/km. '
-                'You receive the delivery fee (minus a small SwkHarvest escrow fee on online payments).',
+              Text(tr('Your delivery vehicle *'), style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12, color: Color(0xFF334155))),
+              Text(
+                tr('You deliver the order yourself. The base fare covers the first 5 km, then RM 1/km. ' 'You receive the delivery fee (minus a small SwkHarvest escrow fee on online payments).'),
                 style: TextStyle(fontSize: 10, color: Colors.grey),
               ),
               const SizedBox(height: 8),
               if (snap.hasError)
-                Text(snap.error.toString(), style: const TextStyle(fontSize: 10, color: Colors.red))
+                Text(tr(snap.error.toString()), style: const TextStyle(fontSize: 10, color: Colors.red))
               else if (vehicles.isEmpty)
                 const Center(child: SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)))
               else
@@ -2636,7 +2639,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                   children: [
                     for (final v in vehicles)
                       ChoiceChip(
-                        label: Text('${v['label']} · RM ${(v['baseFare'] as num).toStringAsFixed(0)}', style: const TextStyle(fontSize: 11)),
+                        label: Text(trf('{0} · RM {1}', [v['label'], (v['baseFare'] as num).toStringAsFixed(0)]), style: const TextStyle(fontSize: 11)),
                         selected: selected == v['id'],
                         selectedColor: const Color(0xFFA7F3D0),
                         onSelected: (_) => onChanged(v['id'] as String),
@@ -2662,7 +2665,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
   }) {
     const label = TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: Color(0xFF64748B), letterSpacing: 0.5);
     if (optionsError != null) {
-      return Text(optionsError, style: const TextStyle(fontSize: 11, color: Colors.red));
+      return Text(tr(optionsError), style: const TextStyle(fontSize: 11, color: Colors.red));
     }
     if (vehicles.isEmpty) {
       return const Padding(
@@ -2673,7 +2676,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        const Text('SELLER DELIVERS WITH', style: label),
+        Text(tr('SELLER DELIVERS WITH'), style: label),
         const SizedBox(height: 4),
         Builder(builder: (_) {
           final v = vehicles.cast<Map<String, dynamic>?>().firstWhere((x) => x!['id'] == vehicle, orElse: () => null);
@@ -2683,9 +2686,9 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
               const SizedBox(width: 6),
               Expanded(
                 child: Text(
-                  v == null
+                  tr(v == null
                       ? 'The seller has not set a delivery vehicle yet, so delivery cannot be priced.'
-                      : '${v['label']} · base fare RM ${(v['baseFare'] as num).toStringAsFixed(2)} for the first 5 km, then RM 1/km',
+                      : trf('{0} · base fare RM {1} for the first 5 km, then RM 1/km', [v['label'], (v['baseFare'] as num).toStringAsFixed(2)])),
                   style: TextStyle(fontSize: 11, color: v == null ? Colors.red : const Color(0xFF334155)),
                 ),
               ),
@@ -2694,7 +2697,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
         }),
         if (extraServices.isNotEmpty) ...[
           const SizedBox(height: 10),
-          const Text('ADDITIONAL SERVICES', style: label),
+          Text(tr('ADDITIONAL SERVICES'), style: label),
           const SizedBox(height: 6),
           Wrap(
             spacing: 6,
@@ -2702,7 +2705,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
             children: [
               for (final sv in extraServices)
                 FilterChip(
-                  label: Text('${sv['label']} · +RM ${(sv['price'] as num).toStringAsFixed(0)}', style: const TextStyle(fontSize: 11)),
+                  label: Text(trf('{0} · +RM {1}', [sv['label'], (sv['price'] as num).toStringAsFixed(0)]), style: const TextStyle(fontSize: 11)),
                   selected: services.contains(sv['id']),
                   selectedColor: const Color(0xFFA7F3D0),
                   onSelected: enabled ? (on) => onService(sv['id'] as String, on) : null,
@@ -2722,10 +2725,9 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
     final extraKm = (fare['extraKm'] as num?)?.toInt() ?? 0;
     final estimated = fare['distanceSource'] == 'estimate';
     final rows = <List<String>>[
-      ['${fare['vehicleLabel'] ?? 'Vehicle'} base fare (first 5 km)', rm(fare['baseFare'])],
+      [trf('{0} base fare (first 5 km)', [fare['vehicleLabel'] ?? tr('Vehicle')]), rm(fare['baseFare'])],
       [
-        'Distance ${km.toStringAsFixed(1)} km${estimated ? ' (est.)' : ''}'
-            '${extraKm > 0 ? ' · $extraKm km × RM 1' : ' · within 5 km'}',
+        trf('Distance {0} km{1}' '{2}', [km.toStringAsFixed(1), estimated ? tr(' (est.)') : '', extraKm > 0 ? trf(' · {0} km × RM 1', [extraKm]) : tr(' · within 5 km')]),
         rm(fare['mileageFee']),
       ],
       for (final sv in (fare['services'] as List? ?? []))
@@ -2739,8 +2741,8 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
           for (final r in rows)
             Row(
               children: [
-                Expanded(child: Text('• ${r[0]}', style: style)),
-                Text(r[1], style: style),
+                Expanded(child: Text(trf('• {0}', [r[0]]), style: style)),
+                Text(tr(r[1]), style: style),
               ],
             ),
         ],
@@ -2937,8 +2939,8 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                     Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
-                        const Text(
-                          'SECURE SOURCING CHECKOUT',
+                        Text(
+                          tr('SECURE SOURCING CHECKOUT'),
                           style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: Color(0xFF0F172A), letterSpacing: 0.5),
                         ),
                         IconButton(
@@ -2979,11 +2981,11 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
                                 Text(
-                                  crop['name'],
+                                  tr(crop['name']),
                                   style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: Color(0xFF0F172A)),
                                 ),
                                 Text(
-                                  'Supplier: ${crop['farmer']} • RM ${crop['price']}/kg',
+                                  trf('Supplier: {0} • RM {1}/kg', [crop['farmer'], crop['price']]),
                                   style: const TextStyle(fontSize: 10, color: Colors.grey),
                                 ),
                               ],
@@ -3003,13 +3005,13 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                             keyboardType: const TextInputType.numberWithOptions(decimal: true),
                             onChanged: (val) => setSheetState(() {}),
                             decoration: InputDecoration(
-                              labelText: 'Sourcing Quantity (kg)',
+                              labelText: tr('Sourcing Quantity (kg)'),
                               border: const OutlineInputBorder(),
                               isDense: true,
                               errorText: stockLeft <= 0
                                   ? 'Out of stock'
                                   : qty > stockLeft
-                                      ? 'Only ${fmtKg(stockLeft)} kg left'
+                                      ? trf('Only {0} kg left', [fmtKg(stockLeft)])
                                       : null,
                             ),
                           ),
@@ -3042,10 +3044,10 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
-                                const Text('STOCK LEFT', style: TextStyle(fontSize: 8, fontWeight: FontWeight.bold, color: Color(0xFF64748B))),
+                                Text(tr('STOCK LEFT'), style: TextStyle(fontSize: 8, fontWeight: FontWeight.bold, color: Color(0xFF64748B))),
                                 const SizedBox(height: 1),
                                 Text(
-                                  '${fmtKg(stockLeft)} kg',
+                                  trf('{0} kg', [fmtKg(stockLeft)]),
                                   style: TextStyle(
                                     fontSize: 13,
                                     fontWeight: FontWeight.w800,
@@ -3057,7 +3059,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                                   ),
                                 ),
                                 if (stockLeft > 0)
-                                  const Text('Tap to order all', style: TextStyle(fontSize: 8, color: Colors.grey)),
+                                  Text(tr('Tap to order all'), style: TextStyle(fontSize: 8, color: Colors.grey)),
                               ],
                             ),
                           ),
@@ -3066,8 +3068,8 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                     ),
                     const SizedBox(height: 12),
 
-                    const Text(
-                      'HOW DO YOU WANT TO RECEIVE IT?',
+                    Text(
+                      tr('HOW DO YOU WANT TO RECEIVE IT?'),
                       style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: Color(0xFF64748B), letterSpacing: 0.5),
                     ),
                     const SizedBox(height: 6),
@@ -3076,7 +3078,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                         Expanded(
                           child: _buildCheckoutMethodOption(
                             icon: LucideIcons.truck,
-                            title: 'Delivery',
+                            title: tr('Delivery'),
                             subtitle: canDeliver ? 'Seller delivers to you' : 'Not offered by seller',
                             selected: method == 'delivery',
                             enabled: canDeliver && !isPlacing,
@@ -3090,7 +3092,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                         Expanded(
                           child: _buildCheckoutMethodOption(
                             icon: LucideIcons.store,
-                            title: 'Self-pickup',
+                            title: tr('Self-pickup'),
                             subtitle: canPickup ? 'Collect from the farm' : 'Not offered by seller',
                             selected: method == 'collection',
                             enabled: canPickup && !isPlacing,
@@ -3128,7 +3130,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                           });
                           if (pinMoved) refreshQuote();
                         },
-                        title: 'Delivery address *',
+                        title: tr('Delivery address *'),
                         helper: 'Select it on the map: the delivery fee is based on the road distance from the farm.',
                         fieldLabel: 'Delivery Address / Storage Terminal',
                         hint: 'e.g. Kuching Port Cold Warehouse, Block 12',
@@ -3165,8 +3167,8 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                       enabled: !isPlacing,
                       onChanged: (_) => setSheetState(() {}),
                       decoration: InputDecoration(
-                        labelText: 'Your contact number *',
-                        hintText: 'e.g. +60123456789',
+                        labelText: tr('Your contact number *'),
+                        hintText: tr('e.g. +60123456789'),
                         helperText: method == 'delivery'
                             ? 'The seller calls this number when they arrive.'
                             : 'The seller calls this number when your order is ready to collect.',
@@ -3185,13 +3187,13 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                           borderRadius: BorderRadius.circular(8),
                           border: Border.all(color: const Color(0xFF10B981)),
                         ),
-                        child: const Row(
+                        child: Row(
                           children: [
                             Icon(LucideIcons.leaf, size: 16, color: Color(0xFF047857)),
                             SizedBox(width: 8),
                             Expanded(
                               child: Text(
-                                'Nothing to pay - this surplus produce is free. Just collect it at the pickup point.',
+                                tr('Nothing to pay - this surplus produce is free. Just collect it at the pickup point.'),
                                 style: TextStyle(fontSize: 11, color: Color(0xFF047857), fontWeight: FontWeight.w600),
                               ),
                             ),
@@ -3199,8 +3201,8 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                         ),
                       )
                     else ...[
-                    const Text(
-                      'HOW DO YOU WANT TO PAY?',
+                    Text(
+                      tr('HOW DO YOU WANT TO PAY?'),
                       style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: Color(0xFF64748B), letterSpacing: 0.5),
                     ),
                     const SizedBox(height: 6),
@@ -3209,8 +3211,8 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                         Expanded(
                           child: _buildCheckoutMethodOption(
                             icon: LucideIcons.creditCard,
-                            title: 'Pay Online',
-                            subtitle: 'Card / FPX via Stripe, now',
+                            title: tr('Pay Online'),
+                            subtitle: tr('Card / FPX via Stripe, now'),
                             selected: paymentOption == 'online',
                             enabled: !isPlacing,
                             onTap: () => setSheetState(() => paymentOption = 'online'),
@@ -3220,7 +3222,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                         Expanded(
                           child: _buildCheckoutMethodOption(
                             icon: LucideIcons.banknote,
-                            title: 'Cash',
+                            title: tr('Cash'),
                             subtitle: method == 'delivery' ? 'Pay the seller on delivery' : 'Pay the seller at pickup',
                             selected: paymentOption == 'cash',
                             enabled: !isPlacing,
@@ -3232,8 +3234,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                     if (paymentOption == 'cash') ...[
                       const SizedBox(height: 6),
                       Text(
-                        'Prepare RM ${totalPrice.toStringAsFixed(2)} in cash. When you get the produce, you confirm '
-                        'you received it and paid, then the seller confirms they collected the cash.',
+                        trf('Prepare RM {0} in cash. When you get the produce, you confirm ' 'you received it and paid, then the seller confirms they collected the cash.', [totalPrice.toStringAsFixed(2)]),
                         style: const TextStyle(fontSize: 10, color: Color(0xFF64748B)),
                       ),
                     ],
@@ -3251,44 +3252,44 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                           Row(
                             mainAxisAlignment: MainAxisAlignment.spaceBetween,
                             children: [
-                              const Text('Subtotal:', style: TextStyle(fontSize: 11, color: Color(0xFF065F46))),
-                              Text('RM ${rawPrice.toStringAsFixed(2)}', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Color(0xFF065F46))),
+                              Text(tr('Subtotal:'), style: TextStyle(fontSize: 11, color: Color(0xFF065F46))),
+                              Text(trf('RM {0}', [rawPrice.toStringAsFixed(2)]), style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Color(0xFF065F46))),
                             ],
                           ),
                           const SizedBox(height: 4),
                           Row(
                             mainAxisAlignment: MainAxisAlignment.spaceBetween,
                             children: [
-                              const Text('Logistics & Escrow Fee:', style: TextStyle(fontSize: 11, color: Color(0xFF065F46))),
+                              Text(tr('Logistics & Escrow Fee:'), style: TextStyle(fontSize: 11, color: Color(0xFF065F46))),
                               Text(
-                                !isDelivery
+                                tr(!isDelivery
                                     ? 'RM 0.00'
                                     : quoting
                                         ? 'Calculating...'
                                         : quote == null
                                             ? '—'
-                                            : 'RM ${serviceFee.toStringAsFixed(2)}',
+                                            : 'RM ${serviceFee.toStringAsFixed(2)}'),
                                 style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Color(0xFF065F46)),
                               ),
                             ],
                           ),
                           if (!isDelivery)
-                            const Align(
+                            Align(
                               alignment: Alignment.centerLeft,
-                              child: Text('No fee for self-pickup', style: TextStyle(fontSize: 9, color: Color(0xFF047857))),
+                              child: Text(tr('No fee for self-pickup'), style: TextStyle(fontSize: 9, color: Color(0xFF047857))),
                             )
                           else if (quoteError != null)
                             Align(
                               alignment: Alignment.centerLeft,
-                              child: Text(quoteError!, style: const TextStyle(fontSize: 10, color: Colors.red)),
+                              child: Text(tr(quoteError!), style: const TextStyle(fontSize: 10, color: Colors.red)),
                             )
                           else if (quote == null && !quoting)
                             Align(
                               alignment: Alignment.centerLeft,
                               child: Text(
-                                vehicle == null
+                                tr(vehicle == null
                                     ? 'The seller has not set a delivery vehicle yet'
-                                    : 'Select your delivery location on the map to see the fee',
+                                    : 'Select your delivery location on the map to see the fee'),
                                 style: const TextStyle(fontSize: 9, color: Color(0xFF047857)),
                               ),
                             )
@@ -3298,8 +3299,8 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                           Row(
                             mainAxisAlignment: MainAxisAlignment.spaceBetween,
                             children: [
-                              const Text('Total Contract Amount:', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFF065F46))),
-                              Text('RM ${totalPrice.toStringAsFixed(2)}', style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w800, color: Color(0xFF047857))),
+                              Text(tr('Total Contract Amount:'), style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFF065F46))),
+                              Text(trf('RM {0}', [totalPrice.toStringAsFixed(2)]), style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w800, color: Color(0xFF047857))),
                             ],
                           ),
                         ],
@@ -3321,17 +3322,17 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                         if (qty <= 0) return;
                         if (qty > stockLeft) {
                           showCenterNotice(this.context, SnackBar(
-                            content: Text(stockLeft <= 0
-                                ? '${crop['name']} is out of stock.'
-                                : 'Only ${fmtKg(stockLeft)} kg of ${crop['name']} is left. Please lower the quantity.'),
+                            content: Text(tr(stockLeft <= 0
+                                ? trf('{0} is out of stock.', [crop['name']])
+                                : trf('Only {0} kg of {1} is left. Please lower the quantity.', [fmtKg(stockLeft), crop['name']]))),
                             backgroundColor: Colors.red,
                           ));
                           return;
                         }
                         if (method == 'delivery' && addressController.text.trim().isEmpty && deliveryLat == null) {
                           showCenterNotice(this.context, 
-                            const SnackBar(
-                              content: Text('Please type a delivery address or select it on the map.'),
+                            SnackBar(
+                              content: Text(tr('Please type a delivery address or select it on the map.')),
                               backgroundColor: Colors.red,
                             ),
                           );
@@ -3339,8 +3340,8 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                         }
                         if (contactPhoneController.text.trim().isEmpty) {
                           showCenterNotice(this.context,
-                            const SnackBar(
-                              content: Text('Please enter your contact number so the seller can call you.'),
+                            SnackBar(
+                              content: Text(tr('Please enter your contact number so the seller can call you.')),
                               backgroundColor: Colors.red,
                             ),
                           );
@@ -3349,7 +3350,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                         final email = widget.userEmail?.toLowerCase().trim() ?? '';
                         if (email.isEmpty) {
                           showCenterNotice(context, 
-                            const SnackBar(content: Text('Please log in again to place an order.'), backgroundColor: Colors.red),
+                            SnackBar(content: Text(tr('Please log in again to place an order.')), backgroundColor: Colors.red),
                           );
                           return;
                         }
@@ -3380,7 +3381,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                           if (bc.mounted) setSheetState(() => isPlacing = false);
                           if (!mounted) return;
                           showCenterNotice(this.context, 
-                            SnackBar(content: Text(e.toString()), backgroundColor: Colors.red),
+                            SnackBar(content: Text(tr(e.toString())), backgroundColor: Colors.red),
                           );
                           return;
                         }
@@ -3397,7 +3398,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                         if (nothingToPay || saved['paymentStatus'] == 'paid') {
                           showCenterNotice(this.context,
                             SnackBar(
-                              content: Text('Order #$newOrderId placed. Nothing to pay - collect it at the pickup point.'),
+                              content: Text(trf('Order #{0} placed. Nothing to pay - collect it at the pickup point.', [newOrderId])),
                               backgroundColor: const Color(0xFF059669),
                             ),
                           );
@@ -3406,8 +3407,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                         if (paymentOption == 'cash') {
                           showCenterNotice(this.context,
                             SnackBar(
-                              content: Text('Order #$newOrderId placed. Pay RM ${totalPrice.toStringAsFixed(2)} in cash '
-                                  '${method == 'delivery' ? 'on delivery' : 'at pickup'}.'),
+                              content: Text(trf('Order #{0} placed. Pay RM {1} in cash ' '{2}.', [newOrderId, totalPrice.toStringAsFixed(2), method == 'delivery' ? 'on delivery' : 'at pickup'])),
                               backgroundColor: const Color(0xFF059669),
                             ),
                           );
@@ -3415,7 +3415,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                         }
                         showCenterNotice(this.context,
                           SnackBar(
-                            content: Text('Order #$newOrderId placed. Opening Stripe to pay...'),
+                            content: Text(trf('Order #{0} placed. Opening Stripe to pay...', [newOrderId])),
                             backgroundColor: const Color(0xFF059669),
                           ),
                         );
@@ -3423,9 +3423,9 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                         _payForOrder(card);
                       },
                       child: Text(
-                        nothingToPay
+                        tr(nothingToPay
                             ? 'Confirm Free Order'
-                            : paymentOption == 'cash' ? 'Confirm Order (Pay Cash)' : 'Confirm Order & Pay with Stripe',
+                            : paymentOption == 'cash' ? 'Confirm Order (Pay Cash)' : 'Confirm Order & Pay with Stripe'),
                         style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
                       ),
                     ),
@@ -3446,14 +3446,14 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
         Row(
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
-            const Text(
-              'MY ACTIVE HARVEST LISTINGS',
+            Text(
+              tr('MY ACTIVE HARVEST LISTINGS'),
               style: TextStyle(fontWeight: FontWeight.bold, fontSize: 11, color: Colors.grey, letterSpacing: 1.1),
             ),
             ElevatedButton.icon(
               onPressed: _showAddHarvestListingSheet,
               icon: const Icon(LucideIcons.plus, size: 14, color: Colors.white),
-              label: const Text('New Listing', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Colors.white)),
+              label: Text(tr('New Listing'), style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Colors.white)),
               style: ElevatedButton.styleFrom(
                 backgroundColor: const Color(0xFF059669),
                 elevation: 0,
@@ -3472,15 +3472,15 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
           Padding(
             padding: const EdgeInsets.symmetric(vertical: 16),
             child: Text(
-              'Could not load your listings: $_myListingsError',
+              trf('Could not load your listings: {0}', [_myListingsError]),
               style: const TextStyle(color: Colors.red, fontSize: 12),
             ),
           )
         else if (_myListings.isEmpty)
-          const Padding(
+          Padding(
             padding: EdgeInsets.symmetric(vertical: 16),
             child: Text(
-              'No harvest listings yet. Tap "New Listing" to post your first produce.',
+              tr('No harvest listings yet. Tap "New Listing" to post your first produce.'),
               style: TextStyle(color: Colors.grey, fontSize: 12),
             ),
           )
@@ -3527,7 +3527,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                             children: [
                               Expanded(
                                 child: Text(
-                                  myCrop['name'],
+                                  tr(myCrop['name']),
                                   style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
                                   overflow: TextOverflow.ellipsis,
                                 ),
@@ -3536,7 +3536,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                             ],
                           ),
                           const SizedBox(height: 6),
-                          Text('Stock remaining: ${myCrop['stock']} kg (Drying / Storage silos)', style: const TextStyle(color: Colors.grey, fontSize: 11)),
+                          Text(trf('Stock remaining: {0} kg (Drying / Storage silos)', [myCrop['stock']]), style: const TextStyle(color: Colors.grey, fontSize: 11)),
                           const SizedBox(height: 6),
                           _buildFulfillmentChips(myCrop),
                            if (myCrop['isLimitedTime'] == true) ...[
@@ -3550,9 +3550,9 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                                     color: myCrop['isExpired'] == true ? const Color(0xFFFCA5A5) : const Color(0xFFFCD34D)),
                               ),
                               child: Text(
-                                myCrop['isExpired'] == true
+                                tr(myCrop['isExpired'] == true
                                     ? 'ENDED - hidden from Marketplace. Edit to repost.'
-                                    : _listingEndsLabel(myCrop),
+                                    : _listingEndsLabel(myCrop)),
                                 style: TextStyle(
                                     color: myCrop['isExpired'] == true ? const Color(0xFFB91C1C) : const Color(0xFFB45309),
                                     fontSize: 9,
@@ -3569,7 +3569,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                                   padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                                   decoration: BoxDecoration(color: const Color(0xFFE2E8F0), borderRadius: BorderRadius.circular(6)),
                                   child: Text(
-                                    tag.toString(),
+                                    tr(tag.toString()),
                                     style: const TextStyle(fontSize: 9, fontWeight: FontWeight.bold, color: Color(0xFF334155)),
                                   ),
                                 )).toList())
@@ -3578,7 +3578,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                                   padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                                   decoration: BoxDecoration(color: const Color(0xFFF1F5F9), borderRadius: BorderRadius.circular(6)),
                                   child: Text(
-                                    myCrop['isOrganic'] == true ? '🌱 Certified Organic' : 'A-Grade Produce',
+                                    tr(myCrop['isOrganic'] == true ? '🌱 Certified Organic' : 'A-Grade Produce'),
                                     style: const TextStyle(fontSize: 9, fontWeight: FontWeight.bold, color: Color(0xFF334155)),
                                   ),
                                 ),
@@ -3598,7 +3598,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                       child: OutlinedButton.icon(
                         onPressed: () => _showEditHarvestListingSheet(myCrop),
                         icon: const Icon(LucideIcons.edit2, size: 14, color: Color(0xFF0F172A)),
-                        label: const Text('Edit Listing', style: TextStyle(fontSize: 11, color: Color(0xFF0F172A), fontWeight: FontWeight.bold)),
+                        label: Text(tr('Edit Listing'), style: TextStyle(fontSize: 11, color: Color(0xFF0F172A), fontWeight: FontWeight.bold)),
                         style: OutlinedButton.styleFrom(
                           side: const BorderSide(color: Color(0xFFCBD5E1)),
                           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
@@ -3611,7 +3611,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                       child: OutlinedButton.icon(
                         onPressed: () => _confirmDeleteListing(myCrop),
                         icon: const Icon(LucideIcons.trash2, size: 14, color: Colors.red),
-                        label: const Text('Delete', style: TextStyle(fontSize: 11, color: Colors.red, fontWeight: FontWeight.bold)),
+                        label: Text(tr('Delete'), style: TextStyle(fontSize: 11, color: Colors.red, fontWeight: FontWeight.bold)),
                         style: OutlinedButton.styleFrom(
                           side: BorderSide(color: Colors.red.shade100),
                           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
@@ -3626,8 +3626,8 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
           );
         }),
         const SizedBox(height: 20),
-        const Text(
-          'GROWER METRICS',
+        Text(
+          tr('GROWER METRICS'),
           style: TextStyle(fontWeight: FontWeight.bold, fontSize: 11, color: Colors.grey, letterSpacing: 1.1),
         ),
         const SizedBox(height: 12),
@@ -3656,9 +3656,9 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(title, style: TextStyle(fontSize: 11, color: text.withValues(alpha: 0.8), fontWeight: FontWeight.bold)),
+          Text(tr(title), style: TextStyle(fontSize: 11, color: text.withValues(alpha: 0.8), fontWeight: FontWeight.bold)),
           const SizedBox(height: 4),
-          Text(value, style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: text)),
+          Text(tr(value), style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: text)),
         ],
       ),
     );
@@ -3690,12 +3690,12 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
             color: const Color(0xFFEFF6FF),
             child: Row(
-              children: const [
+              children: [
                 Icon(LucideIcons.info, size: 18, color: Color(0xFF2563EB)),
                 SizedBox(width: 8),
                 Expanded(
                   child: Text(
-                    'FARMERS LEDGER: Check active requirements posted directly by Sarawak high-volume distributors or post your own sourcing request.',
+                    tr('FARMERS LEDGER: Check active requirements posted directly by Sarawak high-volume distributors or post your own sourcing request.'),
                     style: TextStyle(fontSize: 11, color: Color(0xFF1E40AF), fontWeight: FontWeight.w500),
                   ),
                 ),
@@ -3732,7 +3732,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                                     : [],
                               ),
                               child: Text(
-                                'All (${_buyerRequests.length})',
+                                trf('All ({0})', [_buyerRequests.length]),
                                 style: TextStyle(
                                   fontSize: 11,
                                   fontWeight: FontWeight.bold,
@@ -3755,7 +3755,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                                     : [],
                               ),
                               child: Text(
-                                'Buyer Demands ($buyerDemandsCount)',
+                                trf('Buyer Demands ({0})', [buyerDemandsCount]),
                                 style: TextStyle(
                                   fontSize: 11,
                                   fontWeight: FontWeight.bold,
@@ -3778,7 +3778,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                                     : [],
                               ),
                               child: Text(
-                                'My Requests ($myRequestsCount)',
+                                trf('My Requests ({0})', [myRequestsCount]),
                                 style: TextStyle(
                                   fontSize: 11,
                                   fontWeight: FontWeight.bold,
@@ -3801,18 +3801,18 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
             child: Row(
               children: [
                 Text(
-                  _requestFilterIndex == 0
+                  tr(_requestFilterIndex == 0
                       ? 'ALL PUBLISHED REQUESTS'
                       : _requestFilterIndex == 1
                           ? 'BUYER & DISTRIBUTOR DEMANDS'
-                          : 'MY SOURCING REQUESTS',
+                          : 'MY SOURCING REQUESTS'),
                   style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 11, color: Color(0xFF64748B), letterSpacing: 0.5),
                 ),
                 const Spacer(),
                 ElevatedButton.icon(
                   onPressed: _showAddRequestSheet,
                   icon: const Icon(LucideIcons.plus, size: 12, color: Colors.white),
-                  label: const Text('Post Request', style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: Colors.white)),
+                  label: Text(tr('Post Request'), style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: Colors.white)),
                   style: ElevatedButton.styleFrom(
                     backgroundColor: const Color(0xFF0F172A),
                     minimumSize: const Size(80, 28),
@@ -3835,9 +3835,9 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                       child: Column(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          Text(_requestsError!, textAlign: TextAlign.center, style: const TextStyle(color: Colors.grey)),
+                          Text(tr(_requestsError!), textAlign: TextAlign.center, style: const TextStyle(color: Colors.grey)),
                           const SizedBox(height: 8),
-                          TextButton(onPressed: _loadRequests, child: const Text('Retry')),
+                          TextButton(onPressed: _loadRequests, child: Text(tr('Retry'))),
                         ],
                       ),
                     ),
@@ -3852,9 +3852,9 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                           Icon(LucideIcons.sliders, size: 36, color: Colors.grey[400]),
                           const SizedBox(height: 12),
                           Text(
-                            _requestFilterIndex == 2
+                            tr(_requestFilterIndex == 2
                                 ? 'No sourcing requests posted by you yet'
-                                : 'No sourcing requests found in this view',
+                                : 'No sourcing requests found in this view'),
                             style: const TextStyle(fontWeight: FontWeight.bold, color: Colors.grey),
                           ),
                           if (_requestFilterIndex == 2) ...[
@@ -3862,7 +3862,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                             ElevatedButton.icon(
                               onPressed: _showAddRequestSheet,
                               icon: const Icon(LucideIcons.plus, size: 14),
-                              label: const Text('Post First Sourcing Request', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
+                              label: Text(tr('Post First Sourcing Request'), style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
                               style: ElevatedButton.styleFrom(
                                 backgroundColor: const Color(0xFF059669),
                                 foregroundColor: Colors.white,
@@ -3904,7 +3904,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                                         borderRadius: BorderRadius.circular(6),
                                       ),
                                       child: Text(
-                                        req['category'] ?? 'Other',
+                                        tr(req['category'] ?? 'Other'),
                                         style: const TextStyle(fontSize: 9.5, fontWeight: FontWeight.w800, color: Color(0xFF1D4ED8)),
                                       ),
                                     ),
@@ -3916,13 +3916,13 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                                           color: const Color(0xFFFEE2E2),
                                           borderRadius: BorderRadius.circular(6),
                                         ),
-                                        child: const Row(
+                                        child: Row(
                                           mainAxisSize: MainAxisSize.min,
                                           children: [
                                             Icon(LucideIcons.alertTriangle, size: 10, color: Color(0xFFDC2626)),
                                             SizedBox(width: 3),
                                             Text(
-                                              'EMERGENCY',
+                                              tr('EMERGENCY'),
                                               style: TextStyle(fontSize: 9.5, fontWeight: FontWeight.w800, color: Color(0xFFDC2626)),
                                             ),
                                           ],
@@ -3932,14 +3932,14 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                                   ],
                                 ),
                                 Text(
-                                  _requestPostedLabel(req),
+                                  tr(_requestPostedLabel(req)),
                                   style: const TextStyle(fontSize: 10, color: Color(0xFF94A3B8)),
                                 ),
                               ],
                             ),
                             const SizedBox(height: 10),
                             Text(
-                              req['title'] ?? '',
+                              tr(req['title'] ?? ''),
                               style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14, color: Color(0xFF0F172A)),
                             ),
                             const SizedBox(height: 4),
@@ -3948,7 +3948,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                                 const Icon(LucideIcons.clock, size: 12, color: Color(0xFFD97706)),
                                 const SizedBox(width: 4),
                                 Text(
-                                  _requestExpiresLabel(req),
+                                  tr(_requestExpiresLabel(req)),
                                   style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: Color(0xFFD97706)),
                                 ),
                               ],
@@ -3958,7 +3958,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                               children: [
                                 const Icon(LucideIcons.user, size: 12, color: Colors.grey),
                                 const SizedBox(width: 4),
-                                Text(req['buyerName'] ?? 'Distributor', style: const TextStyle(color: Colors.grey, fontSize: 11)),
+                                Text(tr(req['buyerName'] ?? 'Distributor'), style: const TextStyle(color: Colors.grey, fontSize: 11)),
                                 if (req['buyerVerified'] == true) _verifiedTick(),
                                 // Only posters who have actually been reviewed get a rating badge.
                                 if (req['buyerRating'] case final num rating) ...[
@@ -3984,7 +3984,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                                         const Icon(Icons.star, color: Colors.amber, size: 10),
                                         const SizedBox(width: 2),
                                         Text(
-                                          '${rating.toStringAsFixed(1)} (${req['buyerRatingCount'] ?? 0}) ↗',
+                                          trf('{0} ({1}) ↗', [rating.toStringAsFixed(1), req['buyerRatingCount'] ?? 0]),
                                           style: const TextStyle(color: Color(0xFF92400E), fontSize: 9, fontWeight: FontWeight.bold),
                                         ),
                                       ],
@@ -3995,7 +3995,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                                 const SizedBox(width: 14),
                                 const Icon(LucideIcons.mapPin, size: 12, color: Colors.grey),
                                 const SizedBox(width: 4),
-                                Text(req['location'] ?? 'Sarawak', style: const TextStyle(color: Colors.grey, fontSize: 11)),
+                                Text(tr(req['location'] ?? 'Sarawak'), style: const TextStyle(color: Colors.grey, fontSize: 11)),
                               ],
                             ),
                             if (_listingImageProvider(req['imageUrl'] as String?) case final sample?) ...[
@@ -4013,7 +4013,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                                 borderRadius: BorderRadius.circular(8),
                               ),
                               child: Text(
-                                req['details'] ?? '',
+                                tr(req['details'] ?? ''),
                                 style: const TextStyle(fontSize: 11.5, height: 1.4, color: Color(0xFF475569)),
                               ),
                             ),
@@ -4023,18 +4023,18 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                                 Column(
                                   crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
-                                    const Text('QTY REQUESTED', style: TextStyle(fontSize: 8, fontWeight: FontWeight.bold, color: Color(0xFF94A3B8))),
+                                    Text(tr('QTY REQUESTED'), style: TextStyle(fontSize: 8, fontWeight: FontWeight.bold, color: Color(0xFF94A3B8))),
                                     const SizedBox(height: 2),
-                                    Text(req['quantity'] ?? 'Any', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFF1E293B))),
+                                    Text(tr(req['quantity'] ?? 'Any'), style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFF1E293B))),
                                   ],
                                 ),
                                 const SizedBox(width: 32),
                                 Column(
                                   crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
-                                    const Text('TARGET MAX PRICE', style: TextStyle(fontSize: 8, fontWeight: FontWeight.bold, color: Color(0xFF94A3B8))),
+                                    Text(tr('TARGET MAX PRICE'), style: TextStyle(fontSize: 8, fontWeight: FontWeight.bold, color: Color(0xFF94A3B8))),
                                     const SizedBox(height: 2),
-                                    Text(req['maxPrice'] == null ? 'Negotiable' : 'RM ${req['maxPrice']}/kg', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: Color(0xFF059669))),
+                                    Text(tr(req['maxPrice'] == null ? 'Negotiable' : 'RM ${req['maxPrice']}/kg'), style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: Color(0xFF059669))),
                                   ],
                                 ),
                               ],
@@ -4051,7 +4051,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                                     borderRadius: BorderRadius.circular(4),
                                   ),
                                   child: Text(
-                                    tag.toString(),
+                                    tr(tag.toString()),
                                     style: const TextStyle(fontSize: 9, color: Color(0xFF64748B), fontWeight: FontWeight.w600),
                                   ),
                                 )).toList(),
@@ -4064,7 +4064,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                                     child: OutlinedButton.icon(
                                       onPressed: () => _showEditRequestSheet(req),
                                       icon: const Icon(LucideIcons.edit, size: 14, color: Color(0xFF0F172A)),
-                                      label: const Text('Edit Request', style: TextStyle(fontSize: 11, color: Color(0xFF0F172A), fontWeight: FontWeight.bold)),
+                                      label: Text(tr('Edit Request'), style: TextStyle(fontSize: 11, color: Color(0xFF0F172A), fontWeight: FontWeight.bold)),
                                       style: OutlinedButton.styleFrom(
                                         side: const BorderSide(color: Color(0xFFCBD5E1)),
                                         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
@@ -4076,7 +4076,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                                     child: OutlinedButton.icon(
                                       onPressed: () => _deleteRequest(req),
                                       icon: const Icon(LucideIcons.trash2, size: 14, color: Colors.red),
-                                      label: const Text('Delete', style: TextStyle(fontSize: 11, color: Colors.red, fontWeight: FontWeight.bold)),
+                                      label: Text(tr('Delete'), style: TextStyle(fontSize: 11, color: Colors.red, fontWeight: FontWeight.bold)),
                                       style: OutlinedButton.styleFrom(
                                         side: BorderSide(color: Colors.red.shade100),
                                         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
@@ -4093,7 +4093,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                                     final buyerEmail = req['buyerEmail']?.toString() ?? '';
                                     if (buyerEmail.isEmpty) {
                                       showCenterNotice(context, 
-                                        const SnackBar(content: Text('This buyer does not have an account to chat with yet.')),
+                                        SnackBar(content: Text(tr('This buyer does not have an account to chat with yet.'))),
                                       );
                                       return;
                                     }
@@ -4105,7 +4105,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                                     );
                                   },
                                   icon: const Icon(LucideIcons.messageSquare, size: 14, color: Colors.white),
-                                  label: const Text('Contact Buyer & Propose', style: TextStyle(fontSize: 11, color: Colors.white, fontWeight: FontWeight.bold)),
+                                  label: Text(tr('Contact Buyer & Propose'), style: TextStyle(fontSize: 11, color: Colors.white, fontWeight: FontWeight.bold)),
                                   style: ElevatedButton.styleFrom(
                                     backgroundColor: const Color(0xFF059669),
                                     shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
@@ -4131,8 +4131,8 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        const Text(
-          'Sample Photo (optional)',
+        Text(
+          tr('Sample Photo (optional)'),
           style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12, color: Colors.grey),
         ),
         const SizedBox(height: 8),
@@ -4163,17 +4163,17 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                       ),
                     ),
                   )
-                : const Column(
+                : Column(
                     children: [
                       Icon(LucideIcons.camera, color: Color(0xFF059669), size: 24),
                       SizedBox(height: 6),
                       Text(
-                        'Add a photo of the item you need',
+                        tr('Add a photo of the item you need'),
                         textAlign: TextAlign.center,
                         style: TextStyle(fontWeight: FontWeight.bold, fontSize: 11, color: Color(0xFF334155)),
                       ),
                       Text(
-                        'Helps sellers see exactly what you want',
+                        tr('Helps sellers see exactly what you want'),
                         style: TextStyle(fontSize: 9, color: Colors.grey),
                       ),
                     ],
@@ -4236,8 +4236,8 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                     Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
-                        const Text(
-                          'POST SOURCING REQUEST',
+                        Text(
+                          tr('POST SOURCING REQUEST'),
                           style: TextStyle(fontSize: 14, fontWeight: FontWeight.w800, color: Color(0xFF0F172A)),
                         ),
                         IconButton(
@@ -4250,10 +4250,10 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                     const SizedBox(height: 8),
                     TextField(
                       controller: titleController,
-                      decoration: const InputDecoration(
-                        labelText: 'Title / Produce or Supply Required',
+                      decoration: InputDecoration(
+                        labelText: tr('Title / Produce or Supply Required'),
                         labelStyle: TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
-                        hintText: 'e.g. Need 300kg High-Yield Paddy Seedlings',
+                        hintText: tr('e.g. Need 300kg High-Yield Paddy Seedlings'),
                         border: OutlineInputBorder(),
                         contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 10),
                       ),
@@ -4264,14 +4264,14 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                         Expanded(
                           child: DropdownButtonFormField<String>(
                             initialValue: selectedCategory,
-                            decoration: const InputDecoration(
-                              labelText: 'Category',
+                            decoration: InputDecoration(
+                              labelText: tr('Category'),
                               labelStyle: TextStyle(fontSize: 11, fontWeight: FontWeight.bold),
                               border: OutlineInputBorder(),
                               contentPadding: EdgeInsets.symmetric(horizontal: 10, vertical: 8),
                             ),
                             items: ['Vegetables', 'Fruits', 'Spices', 'Grains', 'Other']
-                                .map((cat) => DropdownMenuItem(value: cat, child: Text(cat, style: const TextStyle(fontSize: 12))))
+                                .map((cat) => DropdownMenuItem(value: cat, child: Text(tr(cat), style: const TextStyle(fontSize: 12))))
                                 .toList(),
                             onChanged: (val) {
                               if (val != null) setSheetState(() => selectedCategory = val);
@@ -4282,8 +4282,8 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                         Expanded(
                           child: DropdownButtonFormField<String>(
                             initialValue: selectedLocation,
-                            decoration: const InputDecoration(
-                              labelText: 'Sarawak Division',
+                            decoration: InputDecoration(
+                              labelText: tr('Sarawak Division'),
                               labelStyle: TextStyle(fontSize: 11, fontWeight: FontWeight.bold),
                               border: OutlineInputBorder(),
                               contentPadding: EdgeInsets.symmetric(horizontal: 10, vertical: 8),
@@ -4302,7 +4302,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                               'Miri Division',
                               'Limbang Division'
                             ]
-                                .map((div) => DropdownMenuItem(value: div, child: Text(div.split(' ')[0], style: const TextStyle(fontSize: 12))))
+                                .map((div) => DropdownMenuItem(value: div, child: Text(tr(div.split(' ')[0]), style: const TextStyle(fontSize: 12))))
                                 .toList(),
                             onChanged: (val) {
                               if (val != null) setSheetState(() => selectedLocation = val);
@@ -4317,9 +4317,9 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                         Expanded(
                           child: TextField(
                             controller: quantityController,
-                            decoration: const InputDecoration(
-                              labelText: 'Quantity Required',
-                              hintText: 'e.g. 500kg',
+                            decoration: InputDecoration(
+                              labelText: tr('Quantity Required'),
+                              hintText: tr('e.g. 500kg'),
                               border: OutlineInputBorder(),
                               contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 10),
                             ),
@@ -4330,9 +4330,9 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                           child: TextField(
                             controller: maxPriceController,
                             keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                            decoration: const InputDecoration(
-                              labelText: 'Offer Target Max Price (RM/kg)',
-                              hintText: 'e.g. 15.00',
+                            decoration: InputDecoration(
+                              labelText: tr('Offer Target Max Price (RM/kg)'),
+                              hintText: tr('e.g. 15.00'),
                               border: OutlineInputBorder(),
                               contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 10),
                             ),
@@ -4344,9 +4344,9 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                     TextField(
                       controller: detailsController,
                       maxLines: 2,
-                      decoration: const InputDecoration(
-                        labelText: 'Detailed Sourcing Requirements',
-                        hintText: 'Describe organic terms, transport logs, moisture etc.',
+                      decoration: InputDecoration(
+                        labelText: tr('Detailed Sourcing Requirements'),
+                        hintText: tr('Describe organic terms, transport logs, moisture etc.'),
                         border: OutlineInputBorder(),
                         contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 10),
                       ),
@@ -4354,9 +4354,9 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                     const SizedBox(height: 12),
                     TextField(
                       controller: tagsController,
-                      decoration: const InputDecoration(
-                        labelText: 'Tags (comma separated)',
-                        hintText: 'e.g. #seedlings, #pepper, #bulk',
+                      decoration: InputDecoration(
+                        labelText: tr('Tags (comma separated)'),
+                        hintText: tr('e.g. #seedlings, #pepper, #bulk'),
                         border: OutlineInputBorder(),
                         contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 10),
                       ),
@@ -4369,9 +4369,9 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                     const SizedBox(height: 12),
                     DropdownButtonFormField<int>(
                       initialValue: selectedDurationHours,
-                      decoration: const InputDecoration(
-                        labelText: 'Post Time Limit',
-                        hintText: 'How long should this request stay live?',
+                      decoration: InputDecoration(
+                        labelText: tr('Post Time Limit'),
+                        hintText: tr('How long should this request stay live?'),
                         prefixIcon: Icon(LucideIcons.clock, size: 18),
                         border: OutlineInputBorder(),
                         contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 10),
@@ -4387,7 +4387,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                                       const SizedBox(width: 6),
                                     ],
                                     Text(
-                                      option.value,
+                                      tr(option.value),
                                       style: TextStyle(
                                         fontSize: 13,
                                         fontWeight: option.key == 1 ? FontWeight.bold : FontWeight.normal,
@@ -4403,9 +4403,9 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                     if (selectedDurationHours != null) ...[
                       const SizedBox(height: 6),
                       Text(
-                        selectedDurationHours == 1
+                        tr(selectedDurationHours == 1
                             ? 'Marked as EMERGENCY and removed from the board after 1 hour.'
-                            : 'Request will be removed from the board after ${_requestTimeLimits[selectedDurationHours]}.',
+                            : trf('Request will be removed from the board after {0}.', [_requestTimeLimits[selectedDurationHours]])),
                         style: TextStyle(
                           fontSize: 11,
                           color: selectedDurationHours == 1 ? Colors.red : const Color(0xFF64748B),
@@ -4425,13 +4425,13 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                         final title = titleController.text.trim();
                         if (title.isEmpty) {
                           showCenterNotice(context, 
-                            const SnackBar(content: Text('Please specify a title for the crop request.')),
+                            SnackBar(content: Text(tr('Please specify a title for the crop request.'))),
                           );
                           return;
                         }
                         if (selectedDurationHours == null) {
                           showCenterNotice(context, 
-                            const SnackBar(content: Text('Please choose a time limit for the request.')),
+                            SnackBar(content: Text(tr('Please choose a time limit for the request.'))),
                           );
                           return;
                         }
@@ -4456,7 +4456,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                           setSheetState(() => isPosting = false);
                           if (!mounted) return;
                           showCenterNotice(this.context, 
-                            SnackBar(content: Text(e.toString()), backgroundColor: Colors.red),
+                            SnackBar(content: Text(tr(e.toString())), backgroundColor: Colors.red),
                           );
                           return;
                         }
@@ -4468,8 +4468,8 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
 
                         if (bc.mounted) Navigator.pop(bc);
                         showCenterNotice(this.context, 
-                          const SnackBar(
-                            content: Text('Sourcing request successfully broadcasted over Sarawak harvest network!'),
+                          SnackBar(
+                            content: Text(tr('Sourcing request successfully broadcasted over Sarawak harvest network!')),
                             backgroundColor: Color(0xFF059669),
                           ),
                         );
@@ -4480,8 +4480,8 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                               width: 18,
                               child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
                             )
-                          : const Text(
-                              'PUBLISH SOURCING REQUEST',
+                          : Text(
+                              tr('PUBLISH SOURCING REQUEST'),
                               style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold),
                             ),
                     ),
@@ -4547,8 +4547,8 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                     Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
-                        const Text(
-                          'EDIT SOURCING REQUEST',
+                        Text(
+                          tr('EDIT SOURCING REQUEST'),
                           style: TextStyle(fontSize: 14, fontWeight: FontWeight.w800, color: Color(0xFF0F172A)),
                         ),
                         IconButton(
@@ -4561,8 +4561,8 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                     const SizedBox(height: 8),
                     TextField(
                       controller: titleController,
-                      decoration: const InputDecoration(
-                        labelText: 'Title / Produce Required',
+                      decoration: InputDecoration(
+                        labelText: tr('Title / Produce Required'),
                         border: OutlineInputBorder(),
                         contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 10),
                       ),
@@ -4575,13 +4575,13 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                             initialValue: ['Vegetables', 'Fruits', 'Spices', 'Grains', 'Other'].contains(selectedCategory)
                                 ? selectedCategory
                                 : 'Vegetables',
-                            decoration: const InputDecoration(
-                              labelText: 'Category',
+                            decoration: InputDecoration(
+                              labelText: tr('Category'),
                               border: OutlineInputBorder(),
                               contentPadding: EdgeInsets.symmetric(horizontal: 10, vertical: 8),
                             ),
                             items: ['Vegetables', 'Fruits', 'Spices', 'Grains', 'Other']
-                                .map((cat) => DropdownMenuItem(value: cat, child: Text(cat, style: const TextStyle(fontSize: 12))))
+                                .map((cat) => DropdownMenuItem(value: cat, child: Text(tr(cat), style: const TextStyle(fontSize: 12))))
                                 .toList(),
                             onChanged: (val) {
                               if (val != null) setSheetState(() => selectedCategory = val);
@@ -4607,8 +4607,8 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                             ].contains(selectedLocation)
                                 ? selectedLocation
                                 : 'Kuching Division',
-                            decoration: const InputDecoration(
-                              labelText: 'Sarawak Division',
+                            decoration: InputDecoration(
+                              labelText: tr('Sarawak Division'),
                               border: OutlineInputBorder(),
                               contentPadding: EdgeInsets.symmetric(horizontal: 10, vertical: 8),
                             ),
@@ -4626,7 +4626,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                               'Miri Division',
                               'Limbang Division'
                             ]
-                                .map((div) => DropdownMenuItem(value: div, child: Text(div.split(' ')[0], style: const TextStyle(fontSize: 12))))
+                                .map((div) => DropdownMenuItem(value: div, child: Text(tr(div.split(' ')[0]), style: const TextStyle(fontSize: 12))))
                                 .toList(),
                             onChanged: (val) {
                               if (val != null) setSheetState(() => selectedLocation = val);
@@ -4641,8 +4641,8 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                         Expanded(
                           child: TextField(
                             controller: quantityController,
-                            decoration: const InputDecoration(
-                              labelText: 'Quantity Required',
+                            decoration: InputDecoration(
+                              labelText: tr('Quantity Required'),
                               border: OutlineInputBorder(),
                               contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 10),
                             ),
@@ -4653,8 +4653,8 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                           child: TextField(
                             controller: maxPriceController,
                             keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                            decoration: const InputDecoration(
-                              labelText: 'Target Max Price (RM/kg)',
+                            decoration: InputDecoration(
+                              labelText: tr('Target Max Price (RM/kg)'),
                               border: OutlineInputBorder(),
                               contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 10),
                             ),
@@ -4666,8 +4666,8 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                     TextField(
                       controller: detailsController,
                       maxLines: 2,
-                      decoration: const InputDecoration(
-                        labelText: 'Detailed Requirements',
+                      decoration: InputDecoration(
+                        labelText: tr('Detailed Requirements'),
                         border: OutlineInputBorder(),
                         contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 10),
                       ),
@@ -4675,8 +4675,8 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                     const SizedBox(height: 12),
                     TextField(
                       controller: tagsController,
-                      decoration: const InputDecoration(
-                        labelText: 'Tags (comma separated)',
+                      decoration: InputDecoration(
+                        labelText: tr('Tags (comma separated)'),
                         border: OutlineInputBorder(),
                         contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 10),
                       ),
@@ -4713,7 +4713,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                         } catch (e) {
                           if (!mounted) return;
                           showCenterNotice(this.context, 
-                            SnackBar(content: Text(e.toString()), backgroundColor: Colors.red),
+                            SnackBar(content: Text(tr(e.toString())), backgroundColor: Colors.red),
                           );
                           return;
                         }
@@ -4723,14 +4723,14 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
 
                         if (bc.mounted) Navigator.pop(bc);
                         showCenterNotice(this.context, 
-                          const SnackBar(
-                            content: Text('Sourcing request updated successfully!'),
+                          SnackBar(
+                            content: Text(tr('Sourcing request updated successfully!')),
                             backgroundColor: Color(0xFF059669),
                           ),
                         );
                       },
-                      child: const Text(
-                        'UPDATE SOURCING REQUEST',
+                      child: Text(
+                        tr('UPDATE SOURCING REQUEST'),
                         style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold),
                       ),
                     ),
@@ -4748,13 +4748,13 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
   String _listingEndsLabel(Map<String, dynamic> crop) {
     final end = DateTime.tryParse(crop['expiresAt']?.toString() ?? '');
     if (end == null) {
-      return 'Limited Deal: ${crop['durationValue'] ?? 24} ${crop['durationUnit'] ?? "Hours"}';
+      return trf('Limited Deal: {0} {1}', [crop['durationValue'] ?? 24, crop['durationUnit'] ?? tr("Hours")]);
     }
     final left = end.toLocal().difference(DateTime.now());
     if (left.isNegative) return 'Limited Deal: Ended';
-    if (left.inHours < 1) return 'Limited Deal: ends in ${left.inMinutes < 1 ? 1 : left.inMinutes}m';
-    if (left.inDays < 1) return 'Limited Deal: ends in ${left.inHours}h';
-    return 'Limited Deal: ends in ${left.inDays} day${left.inDays == 1 ? '' : 's'}';
+    if (left.inHours < 1) return trf('Limited Deal: ends in {0}m', [left.inMinutes < 1 ? 1 : left.inMinutes]);
+    if (left.inDays < 1) return trf('Limited Deal: ends in {0}h', [left.inHours]);
+    return trf('Limited Deal: ends in {0} day{1}', [left.inDays, left.inDays == 1 ? '' : 's']);
   }
 
   String _rmText(num? value) {
@@ -4775,7 +4775,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
           border: Border.all(color: donation ? const Color(0xFF8B5CF6) : const Color(0xFF10B981)),
         ),
         child: Text(
-          donation ? (compact ? 'DONATION' : 'DONATION (RM 0)') : (compact ? 'FREE' : 'FREE PRODUCE'),
+          tr(donation ? (compact ? 'DONATION' : 'DONATION (RM 0)') : (compact ? 'FREE' : 'FREE PRODUCE')),
           style: TextStyle(
             fontWeight: FontWeight.w800,
             fontSize: compact ? 10 : 11,
@@ -4785,7 +4785,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
       );
     }
     final price = Text(
-      'RM ${_rmText(crop['price'] as num?)}/kg',
+      trf('RM {0}/kg', [_rmText(crop['price'] as num?)]),
       style: TextStyle(fontWeight: FontWeight.bold, fontSize: compact ? 14 : 16, color: const Color(0xFF059669)),
     );
     final original = (crop['originalPrice'] as num?)?.toDouble();
@@ -4798,7 +4798,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
         price,
         const SizedBox(width: 6),
         Text(
-          'RM ${_rmText(original)}',
+          trf('RM {0}', [_rmText(original)]),
           style: TextStyle(
             fontSize: compact ? 10 : 11,
             color: Colors.grey,
@@ -4809,7 +4809,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
         Container(
           padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
           decoration: BoxDecoration(color: const Color(0xFFDC2626), borderRadius: BorderRadius.circular(4)),
-          child: Text('-$off%',
+          child: Text(trf('-{0}%', [off]),
               style: const TextStyle(color: Colors.white, fontSize: 9, fontWeight: FontWeight.w800)),
         ),
       ],
@@ -4829,9 +4829,9 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
     final stockField = TextField(
       controller: stockController,
       keyboardType: TextInputType.number,
-      decoration: const InputDecoration(
-        labelText: 'Stock (kg)',
-        hintText: 'e.g. 500',
+      decoration: InputDecoration(
+        labelText: tr('Stock (kg)'),
+        hintText: tr('e.g. 500'),
         border: OutlineInputBorder(),
         isDense: true,
       ),
@@ -4840,7 +4840,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        const Text('Listing Type *',
+        Text(tr('Listing Type *'),
             style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFF334155))),
         const SizedBox(height: 6),
         Wrap(
@@ -4849,7 +4849,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
           children: kListingTypeLabels.entries.map((e) {
             final selected = e.key == listingType;
             return ChoiceChip(
-              label: Text(e.value,
+              label: Text(tr(e.value),
                   style: TextStyle(
                     fontSize: 12,
                     fontWeight: FontWeight.bold,
@@ -4865,7 +4865,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
         ),
         const SizedBox(height: 6),
         Text(
-          kListingTypeHints[listingType] ?? '',
+          tr(kListingTypeHints[listingType] ?? ''),
           style: TextStyle(
             fontSize: 11,
             color: listingType == 'standard' ? const Color(0xFF64748B) : const Color(0xFF047857),
@@ -4879,9 +4879,9 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                 child: TextField(
                   controller: originalPriceController,
                   keyboardType: TextInputType.number,
-                  decoration: const InputDecoration(
-                    labelText: 'Usual Price (RM/kg)',
-                    hintText: 'e.g. 10.00',
+                  decoration: InputDecoration(
+                    labelText: tr('Usual Price (RM/kg)'),
+                    hintText: tr('e.g. 10.00'),
                     border: OutlineInputBorder(),
                     isDense: true,
                     prefixText: 'RM ',
@@ -4893,9 +4893,9 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                 child: TextField(
                   controller: priceController,
                   keyboardType: TextInputType.number,
-                  decoration: const InputDecoration(
-                    labelText: 'Lower Price (RM/kg)',
-                    hintText: 'e.g. 6.00',
+                  decoration: InputDecoration(
+                    labelText: tr('Lower Price (RM/kg)'),
+                    hintText: tr('e.g. 6.00'),
                     border: OutlineInputBorder(),
                     isDense: true,
                     prefixText: 'RM ',
@@ -4916,7 +4916,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                   enabled: !zeroPrice,
                   decoration: InputDecoration(
                     labelText: zeroPrice
-                        ? 'Price (${listingType == 'donation' ? 'DONATION' : 'FREE'})'
+                        ? trf('Price ({0})', [listingType == 'donation' ? tr('DONATION') : tr('FREE')])
                         : 'Price (RM/kg)',
                     hintText: zeroPrice ? '0.00' : 'e.g. 18.50',
                     border: const OutlineInputBorder(),
@@ -4993,8 +4993,8 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                     Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
-                        const Text(
-                          'Edit Harvest Produce',
+                        Text(
+                          tr('Edit Harvest Produce'),
                           style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: Color(0xFF0F172A)),
                         ),
                         IconButton(
@@ -5007,8 +5007,8 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                     const SizedBox(height: 8),
                     TextField(
                       controller: nameController,
-                      decoration: const InputDecoration(
-                        labelText: 'Produce/Crop Name',
+                      decoration: InputDecoration(
+                        labelText: tr('Produce/Crop Name'),
                         border: OutlineInputBorder(),
                         isDense: true,
                       ),
@@ -5016,13 +5016,13 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                     const SizedBox(height: 12),
                     DropdownButtonFormField<String>(
                       initialValue: selectedCategory,
-                      decoration: const InputDecoration(
-                        labelText: 'Category',
+                      decoration: InputDecoration(
+                        labelText: tr('Category'),
                         border: OutlineInputBorder(),
                         isDense: true,
                       ),
                       items: categoryOptions
-                          .map((cat) => DropdownMenuItem(value: cat, child: Text(cat)))
+                          .map((cat) => DropdownMenuItem(value: cat, child: Text(tr(cat))))
                           .toList(),
                       onChanged: (val) {
                         if (val != null) setStateState(() => selectedCategory = val);
@@ -5031,14 +5031,14 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                     const SizedBox(height: 12),
                     DropdownButtonFormField<String>(
                       initialValue: selectedDivision,
-                      decoration: const InputDecoration(
-                        labelText: 'Farm Location (Sarawak Division) *',
-                        helperText: 'Buyers filter the Marketplace by this division',
+                      decoration: InputDecoration(
+                        labelText: tr('Farm Location (Sarawak Division) *'),
+                        helperText: tr('Buyers filter the Marketplace by this division'),
                         border: OutlineInputBorder(),
                         isDense: true,
                       ),
                       items: kSarawakDivisions
-                          .map((div) => DropdownMenuItem(value: div, child: Text(div)))
+                          .map((div) => DropdownMenuItem(value: div, child: Text(tr(div))))
                           .toList(),
                       onChanged: (val) {
                         if (val != null) setStateState(() => selectedDivision = val);
@@ -5085,7 +5085,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                               const SizedBox(width: 8),
                               Expanded(
                                 child: Text(
-                                  'Limited Time Sales / Post Duration',
+                                  tr('Limited Time Sales / Post Duration'),
                                   style: TextStyle(
                                     fontWeight: FontWeight.bold,
                                     fontSize: 12,
@@ -5108,10 +5108,10 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                             ],
                           ),
                           if (listingType != 'standard')
-                            const Padding(
+                            Padding(
                               padding: EdgeInsets.only(top: 2),
                               child: Text(
-                                'Required for surplus produce: the listing leaves the Marketplace when the time ends.',
+                                tr('Required for surplus produce: the listing leaves the Marketplace when the time ends.'),
                                 style: TextStyle(fontSize: 10, color: Color(0xFF92400E)),
                               ),
                             ),
@@ -5124,9 +5124,9 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                                   child: TextField(
                                     controller: durationController,
                                     keyboardType: TextInputType.number,
-                                    decoration: const InputDecoration(
-                                      labelText: 'Posting Duration',
-                                      hintText: 'e.g. 24 or 3',
+                                    decoration: InputDecoration(
+                                      labelText: tr('Posting Duration'),
+                                      hintText: tr('e.g. 24 or 3'),
                                       border: OutlineInputBorder(),
                                       isDense: true,
                                       contentPadding: EdgeInsets.symmetric(horizontal: 10, vertical: 8),
@@ -5138,15 +5138,15 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                                   flex: 2,
                                   child: DropdownButtonFormField<String>(
                                     initialValue: durationUnit,
-                                    decoration: const InputDecoration(
-                                      labelText: 'Unit',
+                                    decoration: InputDecoration(
+                                      labelText: tr('Unit'),
                                       border: OutlineInputBorder(),
                                       isDense: true,
                                       contentPadding: EdgeInsets.symmetric(horizontal: 10, vertical: 8),
                                     ),
-                                    items: const [
-                                      DropdownMenuItem(value: 'Hours', child: Text('Hours', style: TextStyle(fontSize: 12))),
-                                      DropdownMenuItem(value: 'Days', child: Text('Days', style: TextStyle(fontSize: 12))),
+                                    items: [
+                                      DropdownMenuItem(value: 'Hours', child: Text(tr('Hours'), style: TextStyle(fontSize: 12))),
+                                      DropdownMenuItem(value: 'Days', child: Text(tr('Days'), style: TextStyle(fontSize: 12))),
                                     ],
                                     onChanged: (val) {
                                       if (val != null) {
@@ -5161,7 +5161,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                             ),
                             const SizedBox(height: 6),
                             Text(
-                              'Item will highlight as a special deal for ${durationController.text.trim()} ${durationUnit}.',
+                              trf('Item will highlight as a special deal for {0} {1}.', [durationController.text.trim(), durationUnit]),
                               style: const TextStyle(fontSize: 10, color: Color(0xFFB45309), fontWeight: FontWeight.w500),
                             ),
                           ],
@@ -5189,8 +5189,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                         }),
                         title: offersSelfPickup ? 'Pickup / farm location *' : 'Farm location *',
                         helper: offersDelivery
-                            ? 'Select it on the map: deliveries start here and the fee is based on the road distance.'
-                                '${offersSelfPickup ? ' Self-pickup buyers will see this address.' : ''}'
+                            ? trf('Select it on the map: deliveries start here and the fee is based on the road distance.' '{0}', [offersSelfPickup ? tr(' Self-pickup buyers will see this address.') : ''])
                             : 'Buyers who choose self-pickup will see this address.',
                       ),
                     ],
@@ -5204,15 +5203,15 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                     const SizedBox(height: 16),
                     TextField(
                       controller: tagsController,
-                      decoration: const InputDecoration(
-                        labelText: 'Add tags (space-separated)',
+                      decoration: InputDecoration(
+                        labelText: tr('Add tags (space-separated)'),
                         border: OutlineInputBorder(),
                         isDense: true,
                       ),
                     ),
                     const SizedBox(height: 16),
-                    const Text(
-                      'Crop Display Image (Upload photo)',
+                    Text(
+                      tr('Crop Display Image (Upload photo)'),
                       style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12, color: Colors.grey),
                     ),
                     const SizedBox(height: 8),
@@ -5249,7 +5248,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                                     borderRadius: BorderRadius.circular(6),
                                   ),
                                   child: Text(
-                                    pickedFileName.isNotEmpty ? '✓ $pickedFileName selected!' : '✓ Current photo',
+                                    tr(pickedFileName.isNotEmpty ? trf('✓ {0} selected!', [pickedFileName]) : '✓ Current photo'),
                                     style: const TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.bold),
                                   ),
                                 ),
@@ -5258,8 +5257,8 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                                 children: [
                                   const Icon(LucideIcons.camera, color: Color(0xFF059669), size: 28),
                                   const SizedBox(height: 8),
-                                  const Text(
-                                    'Upload photo from phone camera or gallery',
+                                  Text(
+                                    tr('Upload photo from phone camera or gallery'),
                                     textAlign: TextAlign.center,
                                     style: TextStyle(
                                       fontWeight: FontWeight.bold,
@@ -5267,8 +5266,8 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                                       color: Color(0xFF334155),
                                     ),
                                   ),
-                                  const Text(
-                                    'Tap to take a photo or choose one from your gallery',
+                                  Text(
+                                    tr('Tap to take a photo or choose one from your gallery'),
                                     style: TextStyle(fontSize: 9, color: Colors.grey),
                                   ),
                                 ],
@@ -5289,8 +5288,8 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                         if (nameController.text.trim().isEmpty) return;
                         if (!offersSelfPickup && !offersDelivery) {
                           showCenterNotice(context, 
-                            const SnackBar(
-                              content: Text('Choose at least one option: self-pickup or delivery.'),
+                            SnackBar(
+                              content: Text(tr('Choose at least one option: self-pickup or delivery.')),
                               backgroundColor: Colors.red,
                             ),
                           );
@@ -5298,8 +5297,8 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                         }
                         if (offersDelivery && deliveryVehicle == null) {
                           showCenterNotice(context,
-                            const SnackBar(
-                              content: Text('Delivery needs your delivery vehicle. Choose the vehicle you deliver with.'),
+                            SnackBar(
+                              content: Text(tr('Delivery needs your delivery vehicle. Choose the vehicle you deliver with.')),
                               backgroundColor: Colors.red,
                             ),
                           );
@@ -5307,8 +5306,8 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                         }
                         if (offersDelivery && pickupLat == null) {
                           showCenterNotice(context,
-                            const SnackBar(
-                              content: Text('Delivery needs your farm location. Tap "Select on Map" so the delivery fee can be worked out.'),
+                            SnackBar(
+                              content: Text(tr('Delivery needs your farm location. Tap "Select on Map" so the delivery fee can be worked out.')),
                               backgroundColor: Colors.red,
                             ),
                           );
@@ -5316,8 +5315,8 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                         }
                         if (offersSelfPickup && pickupAddressController.text.trim().isEmpty && pickupLat == null) {
                           showCenterNotice(context, 
-                            const SnackBar(
-                              content: Text('Self-pickup needs a pickup address. Type it in or select the location on the map.'),
+                            SnackBar(
+                              content: Text(tr('Self-pickup needs a pickup address. Type it in or select the location on the map.')),
                               backgroundColor: Colors.red,
                             ),
                           );
@@ -5373,7 +5372,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                           Navigator.pop(bc);
                           showCenterNotice(this.context, 
                             SnackBar(
-                              content: Text('"${nameController.text}" updated successfully!'),
+                              content: Text(trf('"{0}" updated successfully!', [nameController.text])),
                               backgroundColor: const Color(0xFF059669),
                             ),
                           );
@@ -5382,7 +5381,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                           setStateState(() => isSubmitting = false);
                           showCenterNotice(this.context, 
                             SnackBar(
-                              content: Text(e is ApiException ? e.message : 'Failed to update listing. Please try again.'),
+                              content: Text(tr(e is ApiException ? e.message : 'Failed to update listing. Please try again.')),
                               backgroundColor: Colors.red,
                             ),
                           );
@@ -5394,7 +5393,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                               width: 18,
                               child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
                             )
-                          : const Text('Save Changes', style: TextStyle(fontWeight: FontWeight.bold)),
+                          : Text(tr('Save Changes'), style: TextStyle(fontWeight: FontWeight.bold)),
                     ),
                     const SizedBox(height: 20),
                   ],
@@ -5457,8 +5456,8 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                     Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
-                        const Text(
-                          'Post New Harvest Produce',
+                        Text(
+                          tr('Post New Harvest Produce'),
                           style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800, color: Color(0xFF0F172A)),
                         ),
                         IconButton(
@@ -5471,9 +5470,9 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                     const SizedBox(height: 8),
                     TextField(
                       controller: nameController,
-                      decoration: const InputDecoration(
-                        labelText: 'Produce/Crop Name',
-                        hintText: 'e.g. Traditional Organic Bario Red Rice',
+                      decoration: InputDecoration(
+                        labelText: tr('Produce/Crop Name'),
+                        hintText: tr('e.g. Traditional Organic Bario Red Rice'),
                         border: OutlineInputBorder(),
                         isDense: true,
                       ),
@@ -5481,13 +5480,13 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                     const SizedBox(height: 12),
                     DropdownButtonFormField<String>(
                       initialValue: selectedCategory,
-                      decoration: const InputDecoration(
-                        labelText: 'Category',
+                      decoration: InputDecoration(
+                        labelText: tr('Category'),
                         border: OutlineInputBorder(),
                         isDense: true,
                       ),
                       items: const ['Grains', 'Spices', 'Vegetables', 'Fruits', 'Other']
-                          .map((cat) => DropdownMenuItem(value: cat, child: Text(cat)))
+                          .map((cat) => DropdownMenuItem(value: cat, child: Text(tr(cat))))
                           .toList(),
                       onChanged: (val) {
                         if (val != null) setStateState(() => selectedCategory = val);
@@ -5496,14 +5495,14 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                     const SizedBox(height: 12),
                     DropdownButtonFormField<String>(
                       initialValue: selectedDivision,
-                      decoration: const InputDecoration(
-                        labelText: 'Farm Location (Sarawak Division) *',
-                        helperText: 'Buyers filter the Marketplace by this division',
+                      decoration: InputDecoration(
+                        labelText: tr('Farm Location (Sarawak Division) *'),
+                        helperText: tr('Buyers filter the Marketplace by this division'),
                         border: OutlineInputBorder(),
                         isDense: true,
                       ),
                       items: kSarawakDivisions
-                          .map((div) => DropdownMenuItem(value: div, child: Text(div)))
+                          .map((div) => DropdownMenuItem(value: div, child: Text(tr(div))))
                           .toList(),
                       onChanged: (val) {
                         if (val != null) setStateState(() => selectedDivision = val);
@@ -5550,7 +5549,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                               const SizedBox(width: 8),
                               Expanded(
                                 child: Text(
-                                  'Limited Time Sales / Post Duration',
+                                  tr('Limited Time Sales / Post Duration'),
                                   style: TextStyle(
                                     fontWeight: FontWeight.bold,
                                     fontSize: 12,
@@ -5573,10 +5572,10 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                             ],
                           ),
                           if (listingType != 'standard')
-                            const Padding(
+                            Padding(
                               padding: EdgeInsets.only(top: 2),
                               child: Text(
-                                'Required for surplus produce: the listing leaves the Marketplace when the time ends.',
+                                tr('Required for surplus produce: the listing leaves the Marketplace when the time ends.'),
                                 style: TextStyle(fontSize: 10, color: Color(0xFF92400E)),
                               ),
                             ),
@@ -5589,9 +5588,9 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                                   child: TextField(
                                     controller: durationController,
                                     keyboardType: TextInputType.number,
-                                    decoration: const InputDecoration(
-                                      labelText: 'Posting Duration',
-                                      hintText: 'e.g. 24 or 3',
+                                    decoration: InputDecoration(
+                                      labelText: tr('Posting Duration'),
+                                      hintText: tr('e.g. 24 or 3'),
                                       border: OutlineInputBorder(),
                                       isDense: true,
                                       contentPadding: EdgeInsets.symmetric(horizontal: 10, vertical: 8),
@@ -5603,15 +5602,15 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                                   flex: 2,
                                   child: DropdownButtonFormField<String>(
                                     initialValue: durationUnit,
-                                    decoration: const InputDecoration(
-                                      labelText: 'Unit',
+                                    decoration: InputDecoration(
+                                      labelText: tr('Unit'),
                                       border: OutlineInputBorder(),
                                       isDense: true,
                                       contentPadding: EdgeInsets.symmetric(horizontal: 10, vertical: 8),
                                     ),
-                                    items: const [
-                                      DropdownMenuItem(value: 'Hours', child: Text('Hours', style: TextStyle(fontSize: 12))),
-                                      DropdownMenuItem(value: 'Days', child: Text('Days', style: TextStyle(fontSize: 12))),
+                                    items: [
+                                      DropdownMenuItem(value: 'Hours', child: Text(tr('Hours'), style: TextStyle(fontSize: 12))),
+                                      DropdownMenuItem(value: 'Days', child: Text(tr('Days'), style: TextStyle(fontSize: 12))),
                                     ],
                                     onChanged: (val) {
                                       if (val != null) {
@@ -5626,7 +5625,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                             ),
                             const SizedBox(height: 6),
                             Text(
-                              'Item will highlight as a special deal for ${durationController.text.trim()} ${durationUnit}.',
+                              trf('Item will highlight as a special deal for {0} {1}.', [durationController.text.trim(), durationUnit]),
                               style: const TextStyle(fontSize: 10, color: Color(0xFFB45309), fontWeight: FontWeight.w500),
                             ),
                           ],
@@ -5654,8 +5653,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                         }),
                         title: offersSelfPickup ? 'Pickup / farm location *' : 'Farm location *',
                         helper: offersDelivery
-                            ? 'Select it on the map: deliveries start here and the fee is based on the road distance.'
-                                '${offersSelfPickup ? ' Self-pickup buyers will see this address.' : ''}'
+                            ? trf('Select it on the map: deliveries start here and the fee is based on the road distance.' '{0}', [offersSelfPickup ? tr(' Self-pickup buyers will see this address.') : ''])
                             : 'Buyers who choose self-pickup will see this address.',
                       ),
                     ],
@@ -5669,16 +5667,16 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                     const SizedBox(height: 16),
                     TextField(
                       controller: tagsController,
-                      decoration: const InputDecoration(
-                        labelText: 'Add tags (space-separated)',
-                        hintText: 'e.g. #organicharvest #localfood #bario',
+                      decoration: InputDecoration(
+                        labelText: tr('Add tags (space-separated)'),
+                        hintText: tr('e.g. #organicharvest #localfood #bario'),
                         border: OutlineInputBorder(),
                         isDense: true,
                       ),
                     ),
                     const SizedBox(height: 16),
-                    const Text(
-                      'Crop Display Image (Upload photo)',
+                    Text(
+                      tr('Crop Display Image (Upload photo)'),
                       style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12, color: Colors.grey),
                     ),
                     const SizedBox(height: 8),
@@ -5715,7 +5713,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                                     borderRadius: BorderRadius.circular(6),
                                   ),
                                   child: Text(
-                                    '✓ $pickedFileName selected!',
+                                    trf('✓ {0} selected!', [pickedFileName]),
                                     style: const TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.bold),
                                   ),
                                 ),
@@ -5724,8 +5722,8 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                                 children: [
                                   const Icon(LucideIcons.camera, color: Color(0xFF059669), size: 28),
                                   const SizedBox(height: 8),
-                                  const Text(
-                                    'Upload photo from phone camera or gallery',
+                                  Text(
+                                    tr('Upload photo from phone camera or gallery'),
                                     textAlign: TextAlign.center,
                                     style: TextStyle(
                                       fontWeight: FontWeight.bold,
@@ -5733,8 +5731,8 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                                       color: Color(0xFF334155),
                                     ),
                                   ),
-                                  const Text(
-                                    'Tap to take a photo or choose one from your gallery',
+                                  Text(
+                                    tr('Tap to take a photo or choose one from your gallery'),
                                     style: TextStyle(fontSize: 9, color: Colors.grey),
                                   ),
                                 ],
@@ -5755,8 +5753,8 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                         if (nameController.text.trim().isEmpty) return;
                         if (!offersSelfPickup && !offersDelivery) {
                           showCenterNotice(context, 
-                            const SnackBar(
-                              content: Text('Choose at least one option: self-pickup or delivery.'),
+                            SnackBar(
+                              content: Text(tr('Choose at least one option: self-pickup or delivery.')),
                               backgroundColor: Colors.red,
                             ),
                           );
@@ -5764,8 +5762,8 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                         }
                         if (offersDelivery && deliveryVehicle == null) {
                           showCenterNotice(context,
-                            const SnackBar(
-                              content: Text('Delivery needs your delivery vehicle. Choose the vehicle you deliver with.'),
+                            SnackBar(
+                              content: Text(tr('Delivery needs your delivery vehicle. Choose the vehicle you deliver with.')),
                               backgroundColor: Colors.red,
                             ),
                           );
@@ -5773,8 +5771,8 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                         }
                         if (offersDelivery && pickupLat == null) {
                           showCenterNotice(context,
-                            const SnackBar(
-                              content: Text('Delivery needs your farm location. Tap "Select on Map" so the delivery fee can be worked out.'),
+                            SnackBar(
+                              content: Text(tr('Delivery needs your farm location. Tap "Select on Map" so the delivery fee can be worked out.')),
                               backgroundColor: Colors.red,
                             ),
                           );
@@ -5782,8 +5780,8 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                         }
                         if (offersSelfPickup && pickupAddressController.text.trim().isEmpty && pickupLat == null) {
                           showCenterNotice(context, 
-                            const SnackBar(
-                              content: Text('Self-pickup needs a pickup address. Type it in or select the location on the map.'),
+                            SnackBar(
+                              content: Text(tr('Self-pickup needs a pickup address. Type it in or select the location on the map.')),
                               backgroundColor: Colors.red,
                             ),
                           );
@@ -5804,8 +5802,8 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
 
                         if (farmerEmail.isEmpty) {
                           showCenterNotice(context, 
-                            const SnackBar(
-                              content: Text('Could not identify your account. Please log in again.'),
+                            SnackBar(
+                              content: Text(tr('Could not identify your account. Please log in again.')),
                               backgroundColor: Colors.red,
                             ),
                           );
@@ -5848,7 +5846,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                           Navigator.pop(bc);
                           showCenterNotice(this.context, 
                             SnackBar(
-                              content: Text('${nameController.text} posted successfully!'),
+                              content: Text(trf('{0} posted successfully!', [nameController.text])),
                               backgroundColor: const Color(0xFF059669),
                             ),
                           );
@@ -5857,7 +5855,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                           setStateState(() => isSubmitting = false);
                           showCenterNotice(this.context, 
                             SnackBar(
-                              content: Text(e is ApiException ? e.message : 'Failed to post listing. Please try again.'),
+                              content: Text(tr(e is ApiException ? e.message : 'Failed to post listing. Please try again.')),
                               backgroundColor: Colors.red,
                             ),
                           );
@@ -5869,7 +5867,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                               width: 18,
                               child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
                             )
-                          : const Text('Post New Produce', style: TextStyle(fontWeight: FontWeight.bold)),
+                          : Text(tr('Post New Produce'), style: TextStyle(fontWeight: FontWeight.bold)),
                     ),
                     const SizedBox(height: 20),
                   ],
@@ -5920,7 +5918,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                           ),
                           const SizedBox(width: 6),
                           Text(
-                            'My Contract (${_myContracts.length})',
+                            trf('My Contract ({0})', [_myContracts.length]),
                             style: TextStyle(
                               fontSize: 12,
                               fontWeight: FontWeight.bold,
@@ -5954,7 +5952,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                           ),
                           const SizedBox(width: 6),
                           Text(
-                            'My Order (${_myOrders.length})',
+                            trf('My Order ({0})', [_myOrders.length]),
                             style: TextStyle(
                               fontSize: 12,
                               fontWeight: FontWeight.bold,
@@ -5981,9 +5979,9 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                         child: Column(
                           mainAxisSize: MainAxisSize.min,
                           children: [
-                            Text(_ordersError!, textAlign: TextAlign.center, style: const TextStyle(color: Colors.grey)),
+                            Text(tr(_ordersError!), textAlign: TextAlign.center, style: const TextStyle(color: Colors.grey)),
                             const SizedBox(height: 8),
-                            TextButton(onPressed: _loadOrders, child: const Text('Retry')),
+                            TextButton(onPressed: _loadOrders, child: Text(tr('Retry'))),
                           ],
                         ),
                       ),
@@ -6012,9 +6010,9 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
           const SizedBox(height: 48),
           const Icon(LucideIcons.fileCheck, size: 48, color: Color(0xFFCBD5E1)),
           const SizedBox(height: 12),
-          const Text('No Sales Contracts Active', textAlign: TextAlign.center, style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16, color: Color(0xFF0F172A))),
+          Text(tr('No Sales Contracts Active'), textAlign: TextAlign.center, style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16, color: Color(0xFF0F172A))),
           const SizedBox(height: 6),
-          const Text('When a buyer accepts a deal you proposed in chat, or orders your listing, the order appears here.', textAlign: TextAlign.center, style: TextStyle(fontSize: 12, color: Colors.grey)),
+          Text(tr('When a buyer accepts a deal you proposed in chat, or orders your listing, the order appears here.'), textAlign: TextAlign.center, style: TextStyle(fontSize: 12, color: Colors.grey)),
         ],
       ),
       );
@@ -6030,9 +6028,9 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
         const SizedBox(height: 14),
         Row(
           children: [
-            const Expanded(
+            Expanded(
               child: Text(
-                'MY SALES & SUPPLY CONTRACTS',
+                tr('MY SALES & SUPPLY CONTRACTS'),
                 style: TextStyle(fontWeight: FontWeight.bold, fontSize: 11, color: Colors.grey, letterSpacing: 1.1),
               ),
             ),
@@ -6043,7 +6041,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                 borderRadius: BorderRadius.circular(12),
               ),
               child: Text(
-                '${active.length} Active',
+                trf('{0} Active', [active.length]),
                 style: const TextStyle(fontSize: 10, color: Color(0xFF059669), fontWeight: FontWeight.bold),
               ),
             ),
@@ -6064,10 +6062,10 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
               children: [
                 const Icon(LucideIcons.checkCircle2, size: 36, color: Color(0xFF6EE7B7)),
                 const SizedBox(height: 8),
-                const Text('No active contracts', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14, color: Color(0xFF0F172A))),
+                Text(tr('No active contracts'), style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14, color: Color(0xFF0F172A))),
                 const SizedBox(height: 4),
                 Text(
-                  'All ${completed.length} of your contracts are completed. Tap History to see them.',
+                  trf('All {0} of your contracts are completed. Tap History to see them.', [completed.length]),
                   textAlign: TextAlign.center,
                   style: const TextStyle(fontSize: 11, color: Colors.grey),
                 ),
@@ -6101,7 +6099,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
               Text(
-                'CONTRACT #${ord['id']}',
+                trf('CONTRACT #{0}', [ord['id']]),
                 style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13, fontFamily: 'monospace', color: Color(0xFF0F172A)),
               ),
               Container(
@@ -6111,7 +6109,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                   borderRadius: BorderRadius.circular(6),
                 ),
                 child: Text(
-                  ord['status'],
+                  tr(ord['status']),
                   style: TextStyle(
                     color: isDelivered ? const Color(0xFF059669) : const Color(0xFFD97706),
                     fontWeight: FontWeight.bold,
@@ -6130,19 +6128,19 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      ord['cropName'],
+                      tr(ord['cropName']),
                       style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14, color: Color(0xFF0F172A)),
                     ),
                     const SizedBox(height: 2),
                     Text(
-                      'Buyer: ${ord['buyer'] ?? 'Buyer'} • ${ord['quantity']} ${ord['unit'] ?? 'kg'}',
+                      trf('Buyer: {0} • {1} {2}', [ord['buyer'] ?? 'Buyer', ord['quantity'], ord['unit'] ?? 'kg']),
                       style: const TextStyle(color: Color(0xFF2563EB), fontWeight: FontWeight.w600, fontSize: 11),
                     ),
                   ],
                 ),
               ),
               Text(
-                'RM ${ord['price'].toStringAsFixed(2)}',
+                trf('RM {0}', [ord['price'].toStringAsFixed(2)]),
                 style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14, color: Color(0xFF059669)),
               ),
             ],
@@ -6155,7 +6153,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
               const SizedBox(width: 6),
               Expanded(
                 child: Text(
-                  ord['method'] != null ? ord['address'] : 'Deliver to: ${ord['address']}',
+                  tr(ord['method'] != null ? ord['address'] : trf('Deliver to: {0}', [ord['address']])),
                   style: const TextStyle(color: Colors.grey, fontSize: 11),
                 ),
               ),
@@ -6169,8 +6167,8 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                 child: OutlinedButton.icon(
                   onPressed: () => _showInvoiceDialog(context, ord),
                   icon: const Icon(LucideIcons.fileText, size: 13, color: Color(0xFF0F172A)),
-                  label: const Text(
-                    'View Trade Invoice',
+                  label: Text(
+                    tr('View Trade Invoice'),
                     style: TextStyle(fontSize: 10, color: Color(0xFF0F172A), fontWeight: FontWeight.bold),
                     overflow: TextOverflow.ellipsis,
                   ),
@@ -6186,8 +6184,8 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                 child: OutlinedButton.icon(
                   onPressed: () => _showTransactionHistoryDialog(context, ord, isSeller: true),
                   icon: const Icon(LucideIcons.history, size: 13, color: Color(0xFF2563EB)),
-                  label: const Text(
-                    'Transaction History',
+                  label: Text(
+                    tr('Transaction History'),
                     style: TextStyle(fontSize: 10, color: Color(0xFF2563EB), fontWeight: FontWeight.bold),
                     overflow: TextOverflow.ellipsis,
                   ),
@@ -6220,13 +6218,13 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    const Text('⭐ Farm Rating for Buyer logged:', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Color(0xFF166534))),
+                    Text(tr('⭐ Farm Rating for Buyer logged:'), style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Color(0xFF166534))),
                     const SizedBox(height: 2),
                     Row(
                       children: List.generate(ord['buyerRating'], (i) => const Icon(Icons.star, color: Colors.amber, size: 14)),
                     ),
                     const SizedBox(height: 4),
-                    Text('"${ord['buyerFeedback']}"', style: const TextStyle(fontSize: 10, fontStyle: FontStyle.italic, color: Colors.grey)),
+                    Text(trf('"{0}"', [ord['buyerFeedback']]), style: const TextStyle(fontSize: 10, fontStyle: FontStyle.italic, color: Colors.grey)),
                   ],
                 ),
               )
@@ -6240,7 +6238,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    const Text('Give Rating and Feedback to Buyer', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
+                    Text(tr('Give Rating and Feedback to Buyer'), style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
                     const SizedBox(height: 8),
                     Row(
                       children: List.generate(5, (index) {
@@ -6265,8 +6263,8 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                         ord['tempFeedback'] = val;
                       },
                       style: const TextStyle(fontSize: 12),
-                      decoration: const InputDecoration(
-                        hintText: 'Type your custom feedback here...',
+                      decoration: InputDecoration(
+                        hintText: tr('Type your custom feedback here...'),
                         hintStyle: TextStyle(fontSize: 11, color: Colors.grey),
                         filled: true,
                         fillColor: Colors.white,
@@ -6293,7 +6291,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                           elevation: 0,
                         ),
                         onPressed: ord['reviewSubmitting'] == true ? null : () => _submitOrderReview(ord, refresh),
-                        child: const Text('Submit Review', style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold)),
+                        child: Text(tr('Submit Review'), style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold)),
                       ),
                     ),
                   ],
@@ -6320,9 +6318,9 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
             children: [
               const Icon(LucideIcons.shoppingBag, size: 48, color: Color(0xFFCBD5E1)),
               const SizedBox(height: 12),
-              const Text('No Purchase Orders Yet', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16, color: Color(0xFF0F172A))),
+              Text(tr('No Purchase Orders Yet'), style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16, color: Color(0xFF0F172A))),
               const SizedBox(height: 6),
-              const Text('Crops and produce you buy from other farmers in the marketplace will be listed here.', textAlign: TextAlign.center, style: TextStyle(fontSize: 12, color: Colors.grey)),
+              Text(tr('Crops and produce you buy from other farmers in the marketplace will be listed here.'), textAlign: TextAlign.center, style: TextStyle(fontSize: 12, color: Colors.grey)),
               const SizedBox(height: 16),
               ElevatedButton.icon(
                 style: ElevatedButton.styleFrom(
@@ -6339,7 +6337,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                   });
                 },
                 icon: const Icon(LucideIcons.search, size: 14),
-                label: const Text('Browse Crops Marketplace', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),
+                label: Text(tr('Browse Crops Marketplace'), style: TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),
               )
             ],
           ),
@@ -6352,9 +6350,9 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
       children: [
         Row(
           children: [
-            const Expanded(
+            Expanded(
               child: Text(
-                'MY PURCHASES FROM OTHER FARMS',
+                tr('MY PURCHASES FROM OTHER FARMS'),
                 style: TextStyle(fontWeight: FontWeight.bold, fontSize: 11, color: Colors.grey, letterSpacing: 1.1),
               ),
             ),
@@ -6365,7 +6363,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                 borderRadius: BorderRadius.circular(12),
               ),
               child: Text(
-                '${active.length} Active',
+                trf('{0} Active', [active.length]),
                 style: const TextStyle(fontSize: 10, color: Color(0xFF2563EB), fontWeight: FontWeight.bold),
               ),
             ),
@@ -6386,10 +6384,10 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
               children: [
                 const Icon(LucideIcons.checkCircle2, size: 36, color: Color(0xFF6EE7B7)),
                 const SizedBox(height: 8),
-                const Text('No active orders', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14, color: Color(0xFF0F172A))),
+                Text(tr('No active orders'), style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14, color: Color(0xFF0F172A))),
                 const SizedBox(height: 4),
                 Text(
-                  'All ${completed.length} of your orders are completed. Tap History to see them.',
+                  trf('All {0} of your orders are completed. Tap History to see them.', [completed.length]),
                   textAlign: TextAlign.center,
                   style: const TextStyle(fontSize: 11, color: Colors.grey),
                 ),
@@ -6414,7 +6412,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
       ),
       onPressed: () => _openOrderHistory(asSeller: asSeller),
       icon: const Icon(LucideIcons.history, size: 13),
-      label: Text('History ($count)', style: const TextStyle(fontSize: 10, fontWeight: FontWeight.bold)),
+      label: Text(trf('History ({0})', [count]), style: const TextStyle(fontSize: 10, fontWeight: FontWeight.bold)),
     );
   }
 
@@ -6461,7 +6459,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                 backgroundColor: const Color(0xFFC4EFBD),
                 surfaceTintColor: const Color(0xFFC4EFBD),
                 foregroundColor: const Color(0xFF0F172A),
-                title: Text(asSeller ? 'Contract History' : 'Order History',
+                title: Text(tr(asSeller ? 'Contract History' : 'Order History'),
                     style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 17)),
               ),
               body: completed.isEmpty
@@ -6473,11 +6471,11 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                           children: [
                             const Icon(LucideIcons.history, size: 48, color: Color(0xFFCBD5E1)),
                             const SizedBox(height: 12),
-                            Text(asSeller ? 'No completed contracts yet' : 'No completed orders yet',
+                            Text(tr(asSeller ? 'No completed contracts yet' : 'No completed orders yet'),
                                 style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16, color: Color(0xFF0F172A))),
                             const SizedBox(height: 6),
                             Text(
-                              '${asSeller ? 'Contracts' : 'Orders'} move here once the buyer confirms receiving or picking them up.',
+                              trf('{0} move here once the buyer confirms receiving or picking them up.', [asSeller ? 'Contracts' : 'Orders']),
                               textAlign: TextAlign.center,
                               style: const TextStyle(fontSize: 12, color: Colors.grey),
                             ),
@@ -6492,7 +6490,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                           children: [
                             Expanded(
                               child: Text(
-                                asSeller ? 'COMPLETED CONTRACTS' : 'COMPLETED ORDERS',
+                                tr(asSeller ? 'COMPLETED CONTRACTS' : 'COMPLETED ORDERS'),
                                 style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 11, color: Colors.grey, letterSpacing: 1.1),
                               ),
                             ),
@@ -6503,7 +6501,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                                 borderRadius: BorderRadius.circular(12),
                               ),
                               child: Text(
-                                '${completed.length} Completed • RM ${totalAmount.toStringAsFixed(2)} ${asSeller ? 'earned' : 'spent'}',
+                                trf('{0} Completed • RM {1} {2}', [completed.length, totalAmount.toStringAsFixed(2), asSeller ? 'earned' : 'spent']),
                                 style: const TextStyle(fontSize: 10, color: Color(0xFF059669), fontWeight: FontWeight.bold),
                               ),
                             ),
@@ -6528,14 +6526,14 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                                     crossAxisAlignment: CrossAxisAlignment.start,
                                     children: [
                                       Text(
-                                        'Order ${focused['status'] == 'Picked Up' ? 'picked up' : 'received'}: ${focused['cropName']}',
+                                        trf('Order {0}: {1}', [focused['status'] == 'Picked Up' ? 'picked up' : 'received', focused['cropName']]),
                                         style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12, color: Color(0xFF92400E)),
                                       ),
                                       const SizedBox(height: 2),
                                       Text(
-                                        asSeller
-                                            ? 'How was ${focused['buyer'] ?? 'the buyer'} as a buyer? Leave a rating and feedback below.'
-                                            : 'How was your order from ${focused['farmer'] ?? 'the seller'}? Leave a rating and feedback below.',
+                                        tr(asSeller
+                                            ? trf('How was {0} as a buyer? Leave a rating and feedback below.', [focused['buyer'] ?? tr('the buyer')])
+                                            : trf('How was your order from {0}? Leave a rating and feedback below.', [focused['farmer'] ?? tr('the seller')])),
                                         style: const TextStyle(fontSize: 10, color: Color(0xFFB45309)),
                                       ),
                                     ],
@@ -6590,7 +6588,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
               Text(
-                'ORDER #${ord['id']}',
+                trf('ORDER #{0}', [ord['id']]),
                 style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13, fontFamily: 'monospace', color: Color(0xFF0F172A)),
               ),
               Container(
@@ -6600,7 +6598,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                   borderRadius: BorderRadius.circular(6),
                 ),
                 child: Text(
-                  ord['status'],
+                  tr(ord['status']),
                   style: TextStyle(
                     color: isDelivered ? const Color(0xFF059669) : const Color(0xFFD97706),
                     fontWeight: FontWeight.bold,
@@ -6619,19 +6617,19 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      ord['cropName'],
+                      tr(ord['cropName']),
                       style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14, color: Color(0xFF0F172A)),
                     ),
                     const SizedBox(height: 2),
                     Text(
-                      'Purchased from: ${ord['farmer'] ?? 'Other Farmer'} • ${ord['quantity']} ${ord['unit'] ?? 'kg'}',
+                      trf('Purchased from: {0} • {1} {2}', [ord['farmer'] ?? 'Other Farmer', ord['quantity'], ord['unit'] ?? 'kg']),
                       style: const TextStyle(color: Color(0xFF059669), fontWeight: FontWeight.w600, fontSize: 11),
                     ),
                   ],
                 ),
               ),
               Text(
-                'RM ${ord['price'].toStringAsFixed(2)}',
+                trf('RM {0}', [ord['price'].toStringAsFixed(2)]),
                 style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14, color: Color(0xFF059669)),
               ),
             ],
@@ -6644,7 +6642,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
               const SizedBox(width: 6),
               Expanded(
                 child: Text(
-                  ord['method'] != null ? ord['address'] : 'Delivery Address: ${ord['address']}',
+                  tr(ord['method'] != null ? ord['address'] : trf('Delivery Address: {0}', [ord['address']])),
                   style: const TextStyle(color: Colors.grey, fontSize: 11),
                 ),
               ),
@@ -6658,8 +6656,8 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                 child: OutlinedButton.icon(
                   onPressed: () => _showPurchaseInvoiceDialog(context, ord),
                   icon: const Icon(LucideIcons.fileText, size: 13, color: Color(0xFF0F172A)),
-                  label: const Text(
-                    'View Purchase Invoice',
+                  label: Text(
+                    tr('View Purchase Invoice'),
                     style: TextStyle(fontSize: 10, color: Color(0xFF0F172A), fontWeight: FontWeight.bold),
                     overflow: TextOverflow.ellipsis,
                   ),
@@ -6675,8 +6673,8 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                 child: OutlinedButton.icon(
                   onPressed: () => _showTransactionHistoryDialog(context, ord, isSeller: false),
                   icon: const Icon(LucideIcons.history, size: 13, color: Color(0xFF2563EB)),
-                  label: const Text(
-                    'Transaction History',
+                  label: Text(
+                    tr('Transaction History'),
                     style: TextStyle(fontSize: 10, color: Color(0xFF2563EB), fontWeight: FontWeight.bold),
                     overflow: TextOverflow.ellipsis,
                   ),
@@ -6709,13 +6707,13 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    const Text('⭐ Rating for Seller logged:', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Color(0xFF166534))),
+                    Text(tr('⭐ Rating for Seller logged:'), style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Color(0xFF166534))),
                     const SizedBox(height: 2),
                     Row(
                       children: List.generate(ord['sellerRating'], (i) => const Icon(Icons.star, color: Colors.amber, size: 14)),
                     ),
                     const SizedBox(height: 4),
-                    Text('"${ord['sellerFeedback']}"', style: const TextStyle(fontSize: 10, fontStyle: FontStyle.italic, color: Colors.grey)),
+                    Text(trf('"{0}"', [ord['sellerFeedback']]), style: const TextStyle(fontSize: 10, fontStyle: FontStyle.italic, color: Colors.grey)),
                   ],
                 ),
               )
@@ -6729,7 +6727,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    const Text('Give Rating and Feedback to Seller', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
+                    Text(tr('Give Rating and Feedback to Seller'), style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
                     const SizedBox(height: 8),
                     Row(
                       children: List.generate(5, (index) {
@@ -6754,8 +6752,8 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                         ord['tempFeedback'] = val;
                       },
                       style: const TextStyle(fontSize: 12),
-                      decoration: const InputDecoration(
-                        hintText: 'Type your feedback about the seller here...',
+                      decoration: InputDecoration(
+                        hintText: tr('Type your feedback about the seller here...'),
                         hintStyle: TextStyle(fontSize: 11, color: Colors.grey),
                         filled: true,
                         fillColor: Colors.white,
@@ -6782,7 +6780,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                           elevation: 0,
                         ),
                         onPressed: ord['reviewSubmitting'] == true ? null : () => _submitOrderReview(ord, refresh),
-                        child: const Text('Submit Review', style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold)),
+                        child: Text(tr('Submit Review'), style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold)),
                       ),
                     ),
                   ],
@@ -6824,8 +6822,8 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                         children: [
                           const Icon(LucideIcons.sprout, color: Color(0xFF059669), size: 20),
                           const SizedBox(width: 6),
-                          const Text(
-                            'SwkHarvest',
+                          Text(
+                            tr('SwkHarvest'),
                             style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16, color: Color(0xFF059669)),
                           ),
                         ],
@@ -6838,9 +6836,9 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                   ),
                   const Divider(color: Color(0xFFE2E8F0)),
                   const SizedBox(height: 10),
-                  const Center(
+                  Center(
                     child: Text(
-                      'OFFICIAL DIGITAL TRADE INVOICE',
+                      tr('OFFICIAL DIGITAL TRADE INVOICE'),
                       style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: Color(0xFF1E293B), letterSpacing: 0.8),
                     ),
                   ),
@@ -6851,15 +6849,15 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                       Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          const Text('INVOICE NO', style: TextStyle(fontSize: 8, color: Colors.grey, fontWeight: FontWeight.bold)),
-                          Text(orderId, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 11, fontFamily: 'monospace')),
+                          Text(tr('INVOICE NO'), style: TextStyle(fontSize: 8, color: Colors.grey, fontWeight: FontWeight.bold)),
+                          Text(tr(orderId), style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 11, fontFamily: 'monospace')),
                         ],
                       ),
                       Column(
                         crossAxisAlignment: CrossAxisAlignment.end,
                         children: [
-                          const Text('DATE ISSUED', style: TextStyle(fontSize: 8, color: Colors.grey, fontWeight: FontWeight.bold)),
-                          Text(dateStr, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 11)),
+                          Text(tr('DATE ISSUED'), style: TextStyle(fontSize: 8, color: Colors.grey, fontWeight: FontWeight.bold)),
+                          Text(tr(dateStr), style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 11)),
                         ],
                       )
                     ],
@@ -6875,20 +6873,20 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        const Text('SUPPLIER (SENDER)', style: TextStyle(fontSize: 8, color: Color(0xFF059669), fontWeight: FontWeight.bold)),
+                        Text(tr('SUPPLIER (SENDER)'), style: TextStyle(fontSize: 8, color: Color(0xFF059669), fontWeight: FontWeight.bold)),
                         const SizedBox(height: 2),
-                        Text(farmerName, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 11)),
-                        const Text('Registered Highlands', style: TextStyle(fontSize: 9, color: Colors.grey)),
+                        Text(tr(farmerName), style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 11)),
+                        Text(tr('Registered Highlands'), style: TextStyle(fontSize: 9, color: Colors.grey)),
                         const Divider(height: 12),
-                        const Text('RECIPIENT (BUYER)', style: TextStyle(fontSize: 8, color: Color(0xFF1D4ED8), fontWeight: FontWeight.bold)),
+                        Text(tr('RECIPIENT (BUYER)'), style: TextStyle(fontSize: 8, color: Color(0xFF1D4ED8), fontWeight: FontWeight.bold)),
                         const SizedBox(height: 2),
-                        Text(buyerName, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 11)),
-                        Text(ord['address'] ?? 'Sarawak Agro Depot', style: const TextStyle(fontSize: 9, color: Colors.grey)),
+                        Text(tr(buyerName), style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 11)),
+                        Text(tr(ord['address'] ?? 'Sarawak Agro Depot'), style: const TextStyle(fontSize: 9, color: Colors.grey)),
                       ],
                     ),
                   ),
                   const SizedBox(height: 15),
-                  const Text('ORDERED ITEMS', style: TextStyle(fontSize: 9, fontWeight: FontWeight.bold, color: Colors.grey)),
+                  Text(tr('ORDERED ITEMS'), style: TextStyle(fontSize: 9, fontWeight: FontWeight.bold, color: Colors.grey)),
                   const SizedBox(height: 6),
                   Container(
                     decoration: BoxDecoration(
@@ -6902,11 +6900,11 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                           color: const Color(0xFFF1F5F9),
                           child: Row(
                             mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                            children: const [
-                              Expanded(child: Text('Crop Produce', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 9))),
-                              Text('Qty', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 9)),
-                              SizedBox(width: 40, child: Text('Rate', textAlign: TextAlign.right, style: TextStyle(fontWeight: FontWeight.bold, fontSize: 9))),
-                              SizedBox(width: 60, child: Text('Subtotal', textAlign: TextAlign.right, style: TextStyle(fontWeight: FontWeight.bold, fontSize: 9))),
+                            children: [
+                              Expanded(child: Text(tr('Crop Produce'), style: TextStyle(fontWeight: FontWeight.bold, fontSize: 9))),
+                              Text(tr('Qty'), style: TextStyle(fontWeight: FontWeight.bold, fontSize: 9)),
+                              SizedBox(width: 40, child: Text(tr('Rate'), textAlign: TextAlign.right, style: TextStyle(fontWeight: FontWeight.bold, fontSize: 9))),
+                              SizedBox(width: 60, child: Text(tr('Subtotal'), textAlign: TextAlign.right, style: TextStyle(fontWeight: FontWeight.bold, fontSize: 9))),
                             ],
                           ),
                         ),
@@ -6915,10 +6913,10 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                           child: Row(
                             mainAxisAlignment: MainAxisAlignment.spaceBetween,
                             children: [
-                              Expanded(child: Text(ord['cropName'] ?? '', style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w500))),
-                              Text('${qty}kg', style: const TextStyle(fontSize: 10)),
-                              SizedBox(width: 40, child: Text('RM${unitPrice.toStringAsFixed(2)}', textAlign: TextAlign.right, style: const TextStyle(fontSize: 10))),
-                              SizedBox(width: 60, child: Text('RM${itemPrice.toStringAsFixed(2)}', textAlign: TextAlign.right, style: const TextStyle(fontSize: 10, fontWeight: FontWeight.bold))),
+                              Expanded(child: Text(tr(ord['cropName'] ?? ''), style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w500))),
+                              Text(trf('{0}kg', [qty]), style: const TextStyle(fontSize: 10)),
+                              SizedBox(width: 40, child: Text(trf('RM{0}', [unitPrice.toStringAsFixed(2)]), textAlign: TextAlign.right, style: const TextStyle(fontSize: 10))),
+                              SizedBox(width: 60, child: Text(trf('RM{0}', [itemPrice.toStringAsFixed(2)]), textAlign: TextAlign.right, style: const TextStyle(fontSize: 10, fontWeight: FontWeight.bold))),
                             ],
                           ),
                         ),
@@ -6932,15 +6930,15 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                       Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          const Text('GOVERNMENT TAX', style: TextStyle(fontSize: 8, color: Colors.grey, fontWeight: FontWeight.bold)),
-                          const Text('SST 0% Exempted', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 10, color: Color(0xFF059669))),
+                          Text(tr('GOVERNMENT TAX'), style: TextStyle(fontSize: 8, color: Colors.grey, fontWeight: FontWeight.bold)),
+                          Text(tr('SST 0% Exempted'), style: TextStyle(fontWeight: FontWeight.bold, fontSize: 10, color: Color(0xFF059669))),
                         ],
                       ),
                       Column(
                         crossAxisAlignment: CrossAxisAlignment.end,
                         children: [
-                          const Text('TOTAL AMOUNT DUE', style: TextStyle(fontSize: 8, color: Colors.grey, fontWeight: FontWeight.bold)),
-                          Text('RM ${itemPrice.toStringAsFixed(2)}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14, color: Color(0xFF059669))),
+                          Text(tr('TOTAL AMOUNT DUE'), style: TextStyle(fontSize: 8, color: Colors.grey, fontWeight: FontWeight.bold)),
+                          Text(trf('RM {0}', [itemPrice.toStringAsFixed(2)]), style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14, color: Color(0xFF059669))),
                         ],
                       ),
                     ],
@@ -6954,11 +6952,11 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                     ),
                     child: Row(
                       mainAxisAlignment: MainAxisAlignment.center,
-                      children: const [
+                      children: [
                         Icon(LucideIcons.shieldCheck, size: 12, color: Color(0xFF1D4ED8)),
                         SizedBox(width: 4),
                         Text(
-                          'Verified on Sarawak Agro Digital Trust Ledger',
+                          tr('Verified on Sarawak Agro Digital Trust Ledger'),
                           style: TextStyle(fontSize: 8.5, fontWeight: FontWeight.bold, color: Color(0xFF1E40AF)),
                         ),
                       ],
@@ -6977,14 +6975,14 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                       ),
                       onPressed: () {
                         showCenterNotice(context, 
-                          const SnackBar(
-                            content: Text('📥 PDF Invoice downloaded successfully to device downloads!'),
+                          SnackBar(
+                            content: Text(tr('📥 PDF Invoice downloaded successfully to device downloads!')),
                             backgroundColor: Color(0xFF059669),
                           ),
                         );
                       },
                       icon: const Icon(LucideIcons.download, size: 12),
-                      label: const Text('Save Offline Invoice (PDF)', style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold)),
+                      label: Text(tr('Save Offline Invoice (PDF)'), style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold)),
                     ),
                   ),
                 ],
@@ -7088,7 +7086,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
     } catch (e) {
       if (!mounted) return;
       setState(() => _payingOrderIds.remove(dbId));
-      showCenterNotice(context, SnackBar(content: Text(e.toString()), backgroundColor: Colors.red));
+      showCenterNotice(context, SnackBar(content: Text(tr(e.toString())), backgroundColor: Colors.red));
       // e.g. "already paid": refresh so the card shows it.
       try {
         _applyOrderUpdate(await ApiService.verifyPayment(orderId: dbId, email: email));
@@ -7106,7 +7104,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
 
     if (!await openPage()) {
       if (!mounted) return;
-      showCenterNotice(context, const SnackBar(content: Text('Could not open the Stripe payment page.'), backgroundColor: Colors.red));
+      showCenterNotice(context, SnackBar(content: Text(tr('Could not open the Stripe payment page.')), backgroundColor: Colors.red));
       return;
     }
     if (!mounted) return;
@@ -7131,9 +7129,9 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
     showCenterNotice(
       context,
       SnackBar(
-        content: Text(paid == true
+        content: Text(tr(paid == true
             ? 'Payment received! The seller can now prepare your order.'
-            : 'Payment not completed yet. You can pay any time with Pay Now in My Order.'),
+            : 'Payment not completed yet. You can pay any time with Pay Now in My Order.')),
         backgroundColor: paid == true ? const Color(0xFF059669) : const Color(0xFFD97706),
       ),
     );
@@ -7168,7 +7166,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
   Widget _buildSellerPaymentLine(Map<String, dynamic> ord) {
     final amount = _sellerAmountOf(ord);
     final fee = (ord['platformFee'] as num? ?? ord['serviceFee'] as num? ?? 0).toDouble();
-    final feeNote = fee > 0 ? ' (after RM ${fee.toStringAsFixed(2)} SwkHarvest escrow fee)' : '';
+    final feeNote = fee > 0 ? trf(' (after RM {0} SwkHarvest escrow fee)', [fee.toStringAsFixed(2)]) : '';
     final released = _sellerPaymentState(ord) == 'released';
     final releasedAt = ord['sellerPaymentReleasedAt'] as DateTime? ?? ord['proofAt'] as DateTime?;
     final color = released ? const Color(0xFF047857) : const Color(0xFFB45309);
@@ -7179,8 +7177,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
           const SizedBox(width: 6),
           Expanded(
             child: Text(
-              'RM ${amount.toStringAsFixed(2)} collected by you in cash'
-              '${releasedAt != null ? ' • ${_fmtDateTime(releasedAt)}' : ''}',
+              trf('RM {0} collected by you in cash' '{1}', [amount.toStringAsFixed(2), releasedAt != null ? ' • ${_fmtDateTime(releasedAt)}' : '']),
               style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w600, color: Color(0xFF047857)),
             ),
           ),
@@ -7195,11 +7192,9 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
         const SizedBox(width: 6),
         Expanded(
           child: Text(
-            released
-                ? 'RM ${amount.toStringAsFixed(2)} released to you$feeNote'
-                    '${releasedAt != null ? ' • ${_fmtDateTime(releasedAt)}' : ''}'
-                : 'RM ${amount.toStringAsFixed(2)}$feeNote is held until the buyer confirms '
-                    '${_isPickupOrder(ord) ? 'the pickup' : 'receiving the order'}.',
+            tr(released
+                ? trf('RM {0} released to you{1}' '{2}', [amount.toStringAsFixed(2), feeNote, releasedAt != null ? trf(' • {0}', [_fmtDateTime(releasedAt)]) : ''])
+                : trf('RM {0}{1} is held until the buyer confirms ' '{2}.', [amount.toStringAsFixed(2), feeNote, _isPickupOrder(ord) ? tr('the pickup') : tr('receiving the order')])),
             style: TextStyle(fontSize: 10, fontWeight: FontWeight.w600, color: color),
           ),
         ),
@@ -7237,12 +7232,12 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                   children: [
                     Icon(icon, size: 11, color: color),
                     const SizedBox(width: 4),
-                    Text(label, style: const TextStyle(fontSize: 8, fontWeight: FontWeight.bold, color: Color(0xFF94A3B8))),
+                    Text(tr(label), style: const TextStyle(fontSize: 8, fontWeight: FontWeight.bold, color: Color(0xFF94A3B8))),
                   ],
                 ),
                 const SizedBox(height: 2),
-                Text('RM ${amount.toStringAsFixed(2)}', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w800, color: color)),
-                Text('$count order${count == 1 ? '' : 's'}', style: const TextStyle(fontSize: 9, color: Colors.grey)),
+                Text(trf('RM {0}', [amount.toStringAsFixed(2)]), style: TextStyle(fontSize: 14, fontWeight: FontWeight.w800, color: color)),
+                Text(trf('{0} order{1}', [count, count == 1 ? '' : 's']), style: const TextStyle(fontSize: 9, color: Colors.grey)),
               ],
             ),
           ),
@@ -7262,18 +7257,16 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
             children: [
               const Icon(LucideIcons.wallet, size: 18, color: Color(0xFF059669)),
               const SizedBox(width: 8),
-              const Expanded(
-                child: Text('My Earnings', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: Color(0xFF0F172A))),
+              Expanded(
+                child: Text(tr('My Earnings'), style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: Color(0xFF0F172A))),
               ),
               if (_ordersLoadedAt != null)
                 Text(
-                  'Updated ${_ordersLoadedAt!.hour.toString().padLeft(2, '0')}:'
-                  '${_ordersLoadedAt!.minute.toString().padLeft(2, '0')}:'
-                  '${_ordersLoadedAt!.second.toString().padLeft(2, '0')}',
+                  trf('Updated {0}:' '{1}:' '{2}', [_ordersLoadedAt!.hour.toString().padLeft(2, '0'), _ordersLoadedAt!.minute.toString().padLeft(2, '0'), _ordersLoadedAt!.second.toString().padLeft(2, '0')]),
                   style: const TextStyle(fontSize: 9, color: Colors.grey),
                 ),
               IconButton(
-                tooltip: 'Refresh',
+                tooltip: tr('Refresh'),
                 visualDensity: VisualDensity.compact,
                 icon: const Icon(LucideIcons.refreshCw, size: 15, color: Color(0xFF059669)),
                 onPressed: _loadOrders,
@@ -7281,9 +7274,8 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
             ],
           ),
           const SizedBox(height: 2),
-          const Text(
-            'Online payments are held by SwkHarvest and released to you when the buyer confirms receiving or picking up the goods. '
-            'Cash orders count once you confirm the cash was collected.',
+          Text(
+            tr('Online payments are held by SwkHarvest and released to you when the buyer confirms receiving or picking up the goods. ' 'Cash orders count once you confirm the cash was collected.'),
             style: TextStyle(fontSize: 10, color: Color(0xFF64748B)),
           ),
           const SizedBox(height: 10),
@@ -7302,7 +7294,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                 const SizedBox(width: 6),
                 Expanded(
                   child: Text(
-                    'RM ${cashDue.toStringAsFixed(2)} to collect in cash • $cashCount order${cashCount == 1 ? '' : 's'}',
+                    trf('RM {0} to collect in cash • {1} order{2}', [cashDue.toStringAsFixed(2), cashCount, cashCount == 1 ? '' : 's']),
                     style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w600, color: Color(0xFF1D4ED8)),
                   ),
                 ),
@@ -7329,9 +7321,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
           const SizedBox(width: 6),
           Expanded(
             child: Text(
-              'Paid RM ${((ord['amountPaid'] as num?) ?? amount).toStringAsFixed(2)}'
-              '${method.isNotEmpty ? ' • $method' : ''}'
-              '${paidAt != null ? ' • ${_fmtDateTime(paidAt)}' : ''}',
+              trf('Paid RM {0}' '{1}' '{2}', [((ord['amountPaid'] as num?) ?? amount).toStringAsFixed(2), method.isNotEmpty ? ' • $method' : '', paidAt != null ? ' • ${_fmtDateTime(paidAt)}' : '']),
               style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w600, color: Color(0xFF047857)),
             ),
           ),
@@ -7351,8 +7341,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                 const SizedBox(width: 6),
                 Expanded(
                   child: Text(
-                    'Your payment is held by SwkHarvest and released to the seller only after you confirm '
-                    '${_isPickupOrder(ord) ? 'the pickup' : 'receiving your order'}.',
+                    trf('Your payment is held by SwkHarvest and released to the seller only after you confirm ' '{0}.', [_isPickupOrder(ord) ? 'the pickup' : 'receiving your order']),
                     style: const TextStyle(fontSize: 10, color: Color(0xFF1D4ED8)),
                   ),
                 ),
@@ -7385,13 +7374,13 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    'Cash ${_isPickupOrder(ord) ? 'at pickup' : 'on delivery'}',
+                    trf('Cash {0}', [_isPickupOrder(ord) ? 'at pickup' : 'on delivery']),
                     style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Color(0xFF1E40AF)),
                   ),
                   Text(
-                    isSeller
-                        ? 'Collect RM ${amount.toStringAsFixed(2)} in cash from the buyer $where, then confirm it here.'
-                        : 'Pay RM ${amount.toStringAsFixed(2)} in cash to the seller $where.',
+                    tr(isSeller
+                        ? trf('Collect RM {0} in cash from the buyer {1}, then confirm it here.', [amount.toStringAsFixed(2), where])
+                        : trf('Pay RM {0} in cash to the seller {1}.', [amount.toStringAsFixed(2), where])),
                     style: const TextStyle(fontSize: 9.5, color: Color(0xFF1D4ED8)),
                   ),
                 ],
@@ -7419,13 +7408,13 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  isSeller ? 'Waiting for buyer payment' : 'Payment pending',
+                  tr(isSeller ? 'Waiting for buyer payment' : 'Payment pending'),
                   style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Color(0xFF92400E)),
                 ),
                 Text(
-                  isSeller
-                      ? 'RM ${amount.toStringAsFixed(2)} • You can start preparing once it is paid.'
-                      : 'RM ${amount.toStringAsFixed(2)} • Pay securely with Stripe to start your order.',
+                  tr(isSeller
+                      ? trf('RM {0} • You can start preparing once it is paid.', [amount.toStringAsFixed(2)])
+                      : trf('RM {0} • Pay securely with Stripe to start your order.', [amount.toStringAsFixed(2)])),
                   style: const TextStyle(fontSize: 9.5, color: Color(0xFFB45309)),
                 ),
               ],
@@ -7446,7 +7435,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
               icon: isPaying
                   ? const SizedBox(width: 12, height: 12, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
                   : const Icon(LucideIcons.lock, size: 12),
-              label: const Text('Pay Now', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
+              label: Text(tr('Pay Now'), style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
             ),
           ],
         ],
@@ -7489,21 +7478,18 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
       'Received' => (
           'Confirm you received the order?',
           cash
-              ? 'Only confirm once you have the ${ord['cropName'] ?? 'produce'} and have paid $amount in cash to the seller. '
-                  'The seller will then confirm they collected the cash. This cannot be undone.'
-              : 'Only confirm once you have the ${ord['cropName'] ?? 'produce'} and checked it. '
-                  'Your payment will then be released to the seller. This cannot be undone.',
+              ? trf('Only confirm once you have the {0} and have paid {1} in cash to the seller. ' 'The seller will then confirm they collected the cash. This cannot be undone.', [ord['cropName'] ?? tr('produce'), amount])
+              : trf('Only confirm once you have the {0} and checked it. ' 'Your payment will then be released to the seller. This cannot be undone.', [ord['cropName'] ?? tr('produce')]),
           cash ? 'Yes, received & paid' : 'Yes, I received it',
         ),
       'Picked Up' when cash => (
           'Confirm pickup and cash payment?',
-          'Only confirm once you have collected the ${ord['cropName'] ?? 'produce'} and paid $amount in cash to the seller. '
-              'Next you will take a photo as proof.',
+          trf('Only confirm once you have collected the {0} and paid {1} in cash to the seller. ' 'Next you will take a photo as proof.', [ord['cropName'] ?? tr('produce'), amount]),
           'Yes, picked up & paid',
         ),
       _ when next == _cashStep => (
           'Confirm you collected the cash?',
-          'Only confirm once the buyer has paid you $amount in cash. This completes the order and cannot be undone.',
+          trf('Only confirm once the buyer has paid you {0} in cash. This completes the order and cannot be undone.', [amount]),
           'Yes, cash collected',
         ),
       _ => null,
@@ -7512,14 +7498,14 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
       final ok = await showDialog<bool>(
         context: context,
         builder: (c) => AlertDialog(
-          title: Text(confirmText.$1),
-          content: Text(confirmText.$2),
+          title: Text(tr(confirmText.$1)),
+          content: Text(tr(confirmText.$2)),
           actions: [
-            TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Not yet')),
+            TextButton(onPressed: () => Navigator.pop(c, false), child: Text(tr('Not yet'))),
             ElevatedButton(
               style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF059669), foregroundColor: Colors.white),
               onPressed: () => Navigator.pop(c, true),
-              child: Text(confirmText.$3),
+              child: Text(tr(confirmText.$3)),
             ),
           ],
         ),
@@ -7553,15 +7539,15 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
       });
       showCenterNotice(context, 
         SnackBar(
-          content: Text(next == _cashStep
+          content: Text(tr(next == _cashStep
               ? 'Cash payment confirmed. Order completed.'
               : next == 'Received' && cash
                   ? 'Thanks! Order confirmed as received. Waiting for the seller to confirm the cash.'
               : next == 'Received'
               ? 'Thanks! Order confirmed as received. Payment released to the seller.'
               : needsPhoto
-                  ? 'Proof photo saved. Order marked as $next.'
-                  : 'Order marked as $next.'),
+                  ? trf('Proof photo saved. Order marked as {0}.', [next])
+                  : trf('Order marked as {0}.', [next]))),
           backgroundColor: const Color(0xFF059669),
         ),
       );
@@ -7580,7 +7566,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
       if (!mounted) return;
       setState(() => _updatingOrderIds.remove(dbId));
       showCenterNotice(context, 
-        SnackBar(content: Text(e.toString()), backgroundColor: Colors.red),
+        SnackBar(content: Text(tr(e.toString())), backgroundColor: Colors.red),
       );
     }
   }
@@ -7602,8 +7588,8 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
               padding: const EdgeInsets.fromLTRB(12, 8, 4, 8),
               child: Row(
                 children: [
-                  Expanded(child: Text(caption ?? 'Proof photo', style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold))),
-                  TextButton(onPressed: () => Navigator.pop(c), child: const Text('Close')),
+                  Expanded(child: Text(tr(caption ?? 'Proof photo'), style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold))),
+                  TextButton(onPressed: () => Navigator.pop(c), child: Text(tr('Close'))),
                 ],
               ),
             ),
@@ -7640,7 +7626,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
               Text(
-                isPickup ? 'SELF-PICKUP PROGRESS' : 'DELIVERY PROGRESS',
+                tr(isPickup ? 'SELF-PICKUP PROGRESS' : 'DELIVERY PROGRESS'),
                 style: const TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: Color(0xFF64748B), letterSpacing: 0.8),
               ),
               Container(
@@ -7650,7 +7636,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                   borderRadius: BorderRadius.circular(4),
                 ),
                 child: Text(
-                  proofProvider != null ? 'Photo proof attached' : 'No proof yet',
+                  tr(proofProvider != null ? 'Photo proof attached' : 'No proof yet'),
                   style: TextStyle(
                     fontSize: 8,
                     fontWeight: FontWeight.bold,
@@ -7696,7 +7682,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                       ),
                       const SizedBox(height: 4),
                       Text(
-                        flow[i],
+                        tr(flow[i]),
                         textAlign: TextAlign.center,
                         style: TextStyle(
                           fontSize: 9,
@@ -7723,11 +7709,11 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
             const SizedBox(height: 10),
             if ((ord['deliveryAddress'] ?? '').toString().isNotEmpty)
               _buildPickupPointCard(
-                title: 'DELIVER TO',
+                title: tr('DELIVER TO'),
                 address: ord['deliveryAddress'].toString(),
                 lat: ord['deliveryLat'] as double?,
                 lng: ord['deliveryLng'] as double?,
-                note: 'Buyer: ${ord['buyer'] ?? 'Buyer'}',
+                note: trf('Buyer: {0}', [ord['buyer'] ?? tr('Buyer')]),
               )
             else
               Container(
@@ -7741,9 +7727,9 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                   children: [
                     const Icon(LucideIcons.mapPin, size: 14, color: Color(0xFFB45309)),
                     const SizedBox(width: 8),
-                    const Expanded(
+                    Expanded(
                       child: Text(
-                        'No delivery address yet. Ask the buyer where to deliver.',
+                        tr('No delivery address yet. Ask the buyer where to deliver.'),
                         style: TextStyle(fontSize: 10, color: Color(0xFF92400E)),
                       ),
                     ),
@@ -7756,7 +7742,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                           initialMessage: 'Hi, where should I deliver order #${ord['id']} (${ord['cropName']})?',
                         ),
                         icon: const Icon(LucideIcons.messageCircle, size: 13, color: Color(0xFFB45309)),
-                        label: const Text('Chat', style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: Color(0xFFB45309))),
+                        label: Text(tr('Chat'), style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: Color(0xFFB45309))),
                       ),
                   ],
                 ),
@@ -7781,7 +7767,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
               onTap: () => _showProofImage(
                 context,
                 proof!,
-                caption: '${isPickup ? 'Pickup' : 'Arrival'} proof • ${ord['proofAt'] != null ? _fmtDateTime(ord['proofAt']) : ''}',
+                caption: trf('{0} proof • {1}', [isPickup ? tr('Pickup') : tr('Arrival'), ord['proofAt'] != null ? _fmtDateTime(ord['proofAt']) : '']),
               ),
               child: Row(
                 children: [
@@ -7795,11 +7781,11 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          isPickup ? 'Pickup proof photo' : 'Arrival proof photo',
+                          tr(isPickup ? 'Pickup proof photo' : 'Arrival proof photo'),
                           style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Colors.black87),
                         ),
                         Text(
-                          '${ord['proofAt'] != null ? _fmtDateTime(ord['proofAt']) : ''} • Tap to view',
+                          trf('{0} • Tap to view', [ord['proofAt'] != null ? _fmtDateTime(ord['proofAt']) : '']),
                           style: const TextStyle(fontSize: 9, color: Colors.grey),
                         ),
                       ],
@@ -7835,22 +7821,22 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                                   : (isPickup ? LucideIcons.store : LucideIcons.truck),
                           size: 12),
                   label: Text(
-                    next == _cashStep
+                    tr(next == _cashStep
                         ? 'Confirm Cash Collected'
                         : next == 'Received'
                         ? (_isCashOrder(ord) ? 'Confirm Received & Cash Paid' : 'Confirm Order Received')
                         : !isSeller
                             ? 'I Have Picked Up (Take Photo Proof)'
                             : nextNeedsPhoto
-                                ? 'Mark as $next (Take Photo Proof)'
-                                : 'Mark as $next',
+                                ? trf('Mark as {0} (Take Photo Proof)', [next])
+                                : trf('Mark as {0}', [next])),
                     style: const TextStyle(fontSize: 10, fontWeight: FontWeight.bold),
                   ),
                 ),
               )
             else
               Text(
-                isSeller
+                tr(isSeller
                     ? ord['status'] == 'Arrived'
                         ? (_isCashOrder(ord)
                             ? 'Delivered. Collect the cash, then wait for the buyer to confirm they received the order and paid.'
@@ -7862,24 +7848,23 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                         ? 'Your order is on the way. The seller will take a photo as proof when it arrives.'
                         : ord['status'] == 'Ready to Deliver'
                             ? 'Your order is packed and will be sent out soon.'
-                            : 'The seller is preparing your order.',
+                            : 'The seller is preparing your order.'),
                 style: const TextStyle(fontSize: 10, color: Colors.grey),
               ),
             if (!isSeller && ord['status'] == 'Arrived') ...[
               const SizedBox(height: 6),
               Text(
-                _isCashOrder(ord)
-                    ? 'The seller says your order has arrived (see the photo above). Check the produce, pay the seller '
-                        'RM ${((ord['price'] as num?) ?? 0).toDouble().toStringAsFixed(2)} in cash, then confirm.'
+                tr(_isCashOrder(ord)
+                    ? trf('The seller says your order has arrived (see the photo above). Check the produce, pay the seller ' 'RM {0} in cash, then confirm.', [((ord['price'] as num?) ?? 0).toDouble().toStringAsFixed(2)])
                     : 'The seller says your order has arrived (see the photo above). Check the produce, then confirm. '
-                        'Your payment stays held until you confirm.',
+                        'Your payment stays held until you confirm.'),
                 style: const TextStyle(fontSize: 10, color: Colors.grey),
               ),
             ],
             if (!isSeller && ord['status'] == 'Ready for Pickup') ...[
               const SizedBox(height: 6),
-              const Text(
-                'Your order is ready. After you collect it, take a photo of the produce to confirm the pickup.',
+              Text(
+                tr('Your order is ready. After you collect it, take a photo of the produce to confirm the pickup.'),
                 style: TextStyle(fontSize: 10, color: Colors.grey),
               ),
             ],
@@ -7959,15 +7944,15 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
     final bool isDelivered = _isOrderCompleted(ord);
 
     Widget label(String text, {Color color = Colors.grey}) =>
-        Text(text, style: TextStyle(fontSize: 8, color: color, fontWeight: FontWeight.bold));
+        Text(tr(text), style: TextStyle(fontSize: 8, color: color, fontWeight: FontWeight.bold));
 
     Widget detailRow(String title, String value) => Padding(
           padding: const EdgeInsets.symmetric(vertical: 3),
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              SizedBox(width: 90, child: Text(title, style: const TextStyle(fontSize: 9, color: Colors.grey))),
-              Expanded(child: Text(value, style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w600, color: Color(0xFF0F172A)))),
+              SizedBox(width: 90, child: Text(tr(title), style: const TextStyle(fontSize: 9, color: Colors.grey))),
+              Expanded(child: Text(tr(value), style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w600, color: Color(0xFF0F172A)))),
             ],
           ),
         );
@@ -7988,11 +7973,11 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                   Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      const Row(
+                      Row(
                         children: [
                           Icon(LucideIcons.sprout, color: Color(0xFF059669), size: 20),
                           SizedBox(width: 6),
-                          Text('SwkHarvest', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16, color: Color(0xFF059669))),
+                          Text(tr('SwkHarvest'), style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16, color: Color(0xFF059669))),
                         ],
                       ),
                       IconButton(
@@ -8003,9 +7988,9 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                   ),
                   const Divider(color: Color(0xFFE2E8F0)),
                   const SizedBox(height: 10),
-                  const Center(
+                  Center(
                     child: Text(
-                      'PURCHASE INVOICE',
+                      tr('PURCHASE INVOICE'),
                       style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: Color(0xFF1E293B), letterSpacing: 0.8),
                     ),
                   ),
@@ -8017,17 +8002,17 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           label('INVOICE NO'),
-                          Text(inv['invoiceNo'], style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 11, fontFamily: 'monospace')),
+                          Text(tr(inv['invoiceNo']), style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 11, fontFamily: 'monospace')),
                           const SizedBox(height: 6),
                           label('ORDER REF'),
-                          Text('#${inv['orderNo']}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 11, fontFamily: 'monospace')),
+                          Text(trf('#{0}', [inv['orderNo']]), style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 11, fontFamily: 'monospace')),
                         ],
                       ),
                       Column(
                         crossAxisAlignment: CrossAxisAlignment.end,
                         children: [
                           label('DATE ISSUED'),
-                          Text(inv['dateIssued'], style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 11)),
+                          Text(tr(inv['dateIssued']), style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 11)),
                           const SizedBox(height: 6),
                           label('ORDER STATUS'),
                           Container(
@@ -8038,7 +8023,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                               borderRadius: BorderRadius.circular(4),
                             ),
                             child: Text(
-                              inv['status'],
+                              tr(inv['status']),
                               style: TextStyle(
                                 fontSize: 9,
                                 fontWeight: FontWeight.bold,
@@ -8063,15 +8048,15 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                       children: [
                         label('PURCHASED FROM (SELLER)', color: const Color(0xFF059669)),
                         const SizedBox(height: 2),
-                        Text(inv['sellerName'], style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 11)),
+                        Text(tr(inv['sellerName']), style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 11)),
                         if (inv['sellerEmail'] != null)
-                          Text(inv['sellerEmail'], style: const TextStyle(fontSize: 9, color: Colors.grey)),
+                          Text(tr(inv['sellerEmail']), style: const TextStyle(fontSize: 9, color: Colors.grey)),
                         const Divider(height: 12),
                         label('BILLED TO (YOU)', color: const Color(0xFF1D4ED8)),
                         const SizedBox(height: 2),
-                        Text(inv['buyerName'], style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 11)),
+                        Text(tr(inv['buyerName']), style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 11)),
                         if (inv['buyerEmail'] != null)
-                          Text(inv['buyerEmail'], style: const TextStyle(fontSize: 9, color: Colors.grey)),
+                          Text(tr(inv['buyerEmail']), style: const TextStyle(fontSize: 9, color: Colors.grey)),
                       ],
                     ),
                   ),
@@ -8091,12 +8076,12 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                         Container(
                           padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
                           color: const Color(0xFFF1F5F9),
-                          child: const Row(
+                          child: Row(
                             children: [
-                              Expanded(child: Text('Crop Produce', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 9))),
-                              SizedBox(width: 50, child: Text('Qty', textAlign: TextAlign.right, style: TextStyle(fontWeight: FontWeight.bold, fontSize: 9))),
-                              SizedBox(width: 70, child: Text('Rate', textAlign: TextAlign.right, style: TextStyle(fontWeight: FontWeight.bold, fontSize: 9))),
-                              SizedBox(width: 70, child: Text('Subtotal', textAlign: TextAlign.right, style: TextStyle(fontWeight: FontWeight.bold, fontSize: 9))),
+                              Expanded(child: Text(tr('Crop Produce'), style: TextStyle(fontWeight: FontWeight.bold, fontSize: 9))),
+                              SizedBox(width: 50, child: Text(tr('Qty'), textAlign: TextAlign.right, style: TextStyle(fontWeight: FontWeight.bold, fontSize: 9))),
+                              SizedBox(width: 70, child: Text(tr('Rate'), textAlign: TextAlign.right, style: TextStyle(fontWeight: FontWeight.bold, fontSize: 9))),
+                              SizedBox(width: 70, child: Text(tr('Subtotal'), textAlign: TextAlign.right, style: TextStyle(fontWeight: FontWeight.bold, fontSize: 9))),
                             ],
                           ),
                         ),
@@ -8104,15 +8089,15 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                           padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
                           child: Row(
                             children: [
-                              Expanded(child: Text(inv['item'], style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w500))),
-                              SizedBox(width: 50, child: Text('${inv['qty']} ${inv['unit']}', textAlign: TextAlign.right, style: const TextStyle(fontSize: 10))),
+                              Expanded(child: Text(tr(inv['item']), style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w500))),
+                              SizedBox(width: 50, child: Text(trf('{0} {1}', [inv['qty'], inv['unit']]), textAlign: TextAlign.right, style: const TextStyle(fontSize: 10))),
                               SizedBox(
                                 width: 70,
-                                child: Text('RM${rate.toStringAsFixed(2)}/${inv['unit']}', textAlign: TextAlign.right, style: const TextStyle(fontSize: 10)),
+                                child: Text(trf('RM{0}/{1}', [rate.toStringAsFixed(2), inv['unit']]), textAlign: TextAlign.right, style: const TextStyle(fontSize: 10)),
                               ),
                               SizedBox(
                                 width: 70,
-                                child: Text('RM${subtotal.toStringAsFixed(2)}', textAlign: TextAlign.right, style: const TextStyle(fontSize: 10, fontWeight: FontWeight.bold)),
+                                child: Text(trf('RM{0}', [subtotal.toStringAsFixed(2)]), textAlign: TextAlign.right, style: const TextStyle(fontSize: 10, fontWeight: FontWeight.bold)),
                               ),
                             ],
                           ),
@@ -8125,8 +8110,8 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                               children: [
                                 Row(
                                   children: [
-                                    const Expanded(child: Text('Logistics & Escrow Fee', style: TextStyle(fontSize: 10))),
-                                    Text('RM${fee.toStringAsFixed(2)}', style: const TextStyle(fontSize: 10, fontWeight: FontWeight.bold)),
+                                    Expanded(child: Text(tr('Logistics & Escrow Fee'), style: TextStyle(fontSize: 10))),
+                                    Text(trf('RM{0}', [fee.toStringAsFixed(2)]), style: const TextStyle(fontSize: 10, fontWeight: FontWeight.bold)),
                                   ],
                                 ),
                                 if (inv['deliveryFare'] is Map)
@@ -8145,14 +8130,14 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           label('GOVERNMENT TAX'),
-                          const Text('SST 0% Exempted', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 10, color: Color(0xFF059669))),
+                          Text(tr('SST 0% Exempted'), style: TextStyle(fontWeight: FontWeight.bold, fontSize: 10, color: Color(0xFF059669))),
                         ],
                       ),
                       Column(
                         crossAxisAlignment: CrossAxisAlignment.end,
                         children: [
                           label('TOTAL PAYABLE'),
-                          Text('RM ${total.toStringAsFixed(2)}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14, color: Color(0xFF059669))),
+                          Text(trf('RM {0}', [total.toStringAsFixed(2)]), style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14, color: Color(0xFF059669))),
                         ],
                       ),
                     ],
@@ -8174,12 +8159,12 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                         } catch (e) {
                           if (!dialogContext.mounted) return;
                           showCenterNotice(dialogContext, 
-                            SnackBar(content: Text('Could not create the PDF invoice: $e'), backgroundColor: Colors.red),
+                            SnackBar(content: Text(trf('Could not create the PDF invoice: {0}', [e])), backgroundColor: Colors.red),
                           );
                         }
                       },
                       icon: const Icon(LucideIcons.download, size: 12),
-                      label: const Text('Save Invoice (PDF)', style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold)),
+                      label: Text(tr('Save Invoice (PDF)'), style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold)),
                     ),
                   ),
                 ],
@@ -8377,8 +8362,8 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                                 child: const Icon(LucideIcons.history, color: Color(0xFF2563EB), size: 18),
                               ),
                               const SizedBox(width: 8),
-                              const Text(
-                                'Transaction & Payment Tracking',
+                              Text(
+                                tr('Transaction & Payment Tracking'),
                                 style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14, color: Color(0xFF0F172A)),
                               ),
                             ],
@@ -8405,8 +8390,8 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                             Row(
                               mainAxisAlignment: MainAxisAlignment.spaceBetween,
                               children: [
-                                Text('ORDER #${orderId}', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 11, fontFamily: 'monospace', color: Color(0xFF64748B))),
-                                Text('RM ${itemPrice.toStringAsFixed(2)}', style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13, color: Color(0xFF059669))),
+                                Text(trf('ORDER #{0}', [orderId]), style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 11, fontFamily: 'monospace', color: Color(0xFF64748B))),
+                                Text(trf('RM {0}', [itemPrice.toStringAsFixed(2)]), style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13, color: Color(0xFF059669))),
                               ],
                             ),
                             const SizedBox(height: 4),
@@ -8414,7 +8399,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                               mainAxisAlignment: MainAxisAlignment.spaceBetween,
                               children: [
                                 Expanded(
-                                  child: Text('${ord['cropName']} (${qty}kg)', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12, color: Color(0xFF0F172A))),
+                                  child: Text(trf('{0} ({1}kg)', [ord['cropName'], qty]), style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12, color: Color(0xFF0F172A))),
                                 ),
                                 Container(
                                   padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
@@ -8423,11 +8408,11 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                                     borderRadius: BorderRadius.circular(4),
                                   ),
                                   child: Text(
-                                    !isPaid
-                                        ? (isCash ? 'CASH ${isPickup ? 'AT PICKUP' : 'ON DELIVERY'}' : 'AWAITING PAYMENT')
+                                    tr(!isPaid
+                                        ? (isCash ? trf('CASH {0}', [isPickup ? tr('AT PICKUP') : tr('ON DELIVERY')]) : 'AWAITING PAYMENT')
                                         : isDelivered
                                             ? 'COMPLETED'
-                                            : 'PAID',
+                                            : 'PAID'),
                                     style: TextStyle(
                                       fontSize: 8,
                                       fontWeight: FontWeight.bold,
@@ -8467,13 +8452,13 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                                   Row(
                                     children: [
                                       Text(
-                                        isCash
-                                            ? (isPaid ? 'PAYMENT: PAID IN CASH' : 'PAYMENT: CASH ${isPickup ? 'AT PICKUP' : 'ON DELIVERY'}')
+                                        tr(isCash
+                                            ? (isPaid ? 'PAYMENT: PAID IN CASH' : trf('PAYMENT: CASH {0}', [isPickup ? tr('AT PICKUP') : tr('ON DELIVERY')]))
                                             : !isPaid
                                             ? 'PAYMENT: AWAITING BUYER PAYMENT'
                                             : isDelivered
                                                 ? 'PAYMENT: RELEASED TO SELLER'
-                                                : 'PAYMENT: HELD UNTIL ${isPickup ? 'PICKUP' : 'DELIVERY'}',
+                                                : trf('PAYMENT: HELD UNTIL {0}', [isPickup ? tr('PICKUP') : tr('DELIVERY')])),
                                         style: TextStyle(
                                           fontWeight: FontWeight.bold,
                                           fontSize: 9,
@@ -8485,16 +8470,15 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                                   ),
                                   const SizedBox(height: 4),
                                   Text(
-                                    isCash
+                                    tr(isCash
                                         ? (isPaid
-                                            ? 'Order completed! The buyer paid RM ${itemPrice.toStringAsFixed(2)} in cash and both sides confirmed.'
-                                            : 'The buyer pays RM ${itemPrice.toStringAsFixed(2)} in cash ${isPickup ? 'at pickup' : 'on delivery'}. '
-                                                'The order completes when the buyer confirms receiving the goods and the seller confirms collecting the cash.')
+                                            ? trf('Order completed! The buyer paid RM {0} in cash and both sides confirmed.', [itemPrice.toStringAsFixed(2)])
+                                            : trf('The buyer pays RM {0} in cash {1}. ' 'The order completes when the buyer confirms receiving the goods and the seller confirms collecting the cash.', [itemPrice.toStringAsFixed(2), isPickup ? tr('at pickup') : tr('on delivery')]))
                                         : isDelivered && isPaid
-                                        ? 'Order completed! The seller\'s share of RM ${_sellerAmountOf(ord).toStringAsFixed(2)} has been released to them.'
+                                        ? trf('Order completed! The seller\'s share of RM {0} has been released to them.', [_sellerAmountOf(ord).toStringAsFixed(2)])
                                         : !isPaid
-                                            ? 'RM ${itemPrice.toStringAsFixed(2)} has not been paid yet. The buyer pays securely with Stripe; the order starts once payment is received.'
-                                            : 'Payment of RM ${itemPrice.toStringAsFixed(2)} is held by SwkHarvest. The seller receives their share only after the buyer confirms ${isPickup ? 'the pickup' : 'receiving the order'}.',
+                                            ? trf('RM {0} has not been paid yet. The buyer pays securely with Stripe; the order starts once payment is received.', [itemPrice.toStringAsFixed(2)])
+                                            : trf('Payment of RM {0} is held by SwkHarvest. The seller receives their share only after the buyer confirms {1}.', [itemPrice.toStringAsFixed(2), isPickup ? tr('the pickup') : tr('receiving the order')])),
                                     style: const TextStyle(fontSize: 10, color: Color(0xFF334155), height: 1.35),
                                   ),
                                 ],
@@ -8505,7 +8489,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                       ),
 
                       const SizedBox(height: 16),
-                      const Text('TRANSACTION LEDGER STEPS', style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: Color(0xFF64748B), letterSpacing: 0.5)),
+                      Text(tr('TRANSACTION LEDGER STEPS'), style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: Color(0xFF64748B), letterSpacing: 0.5)),
                       const SizedBox(height: 10),
 
                       // Ledger timeline step 1
@@ -8513,11 +8497,10 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                         title: isCash ? '1. Payment in Cash' : '1. Payment via Stripe',
                         subtitle: isCash
                             ? (isPaid
-                                ? 'RM ${((ord['amountPaid'] as num?) ?? itemPrice).toStringAsFixed(2)} paid in cash'
-                                : 'RM ${itemPrice.toStringAsFixed(2)} to be paid in cash ${isPickup ? 'at pickup' : 'on delivery'}')
+                                ? trf('RM {0} paid in cash', [((ord['amountPaid'] as num?) ?? itemPrice).toStringAsFixed(2)])
+                                : trf('RM {0} to be paid in cash {1}', [itemPrice.toStringAsFixed(2), isPickup ? tr('at pickup') : tr('on delivery')]))
                             : isPaid
-                            ? 'RM ${((ord['amountPaid'] as num?) ?? itemPrice).toStringAsFixed(2)} paid'
-                                '${(ord['paymentMethod'] ?? '').toString().isNotEmpty ? ' with ${ord['paymentMethod']}' : ''}'
+                            ? trf('RM {0} paid' '{1}', [((ord['amountPaid'] as num?) ?? itemPrice).toStringAsFixed(2), (ord['paymentMethod'] ?? '').toString().isNotEmpty ? trf(' with {0}', [ord['paymentMethod']]) : ''])
                             : (isSeller ? 'Waiting for the buyer to pay' : 'Pay with Stripe to start your order'),
                         time: isPaid && ord['paidAt'] != null ? _fmtDateTime(ord['paidAt']) : 'Pending',
                         statusText: isPaid ? 'PAID' : 'UNPAID',
@@ -8536,27 +8519,27 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                           final isFinalStep = i == flow.length - 1;
                           final isPhotoStep = _photoSteps.contains(flow[i]);
                           final subtitle = switch (flow[i]) {
-                            'Preparing' => isSeller ? 'Seller is preparing the produce' : 'Seller ($farmerName) is preparing your order',
+                            'Preparing' => isSeller ? 'Seller is preparing the produce' : trf('Seller ({0}) is preparing your order', [farmerName]),
                             'Ready to Deliver' => 'Produce packed and ready to be sent out',
-                            'On the Way' => 'Seller is delivering to ${ord['deliveryAddress'] ?? 'the buyer'}',
-                            'Ready for Pickup' => 'Ready for collection at ${(ord['pickupLocation'] ?? '').toString().isNotEmpty ? ord['pickupLocation'] : 'the farm'}',
-                            'Arrived' => 'Arrived at ${ord['deliveryAddress'] ?? 'the buyer'} • seller takes a photo as proof',
+                            'On the Way' => trf('Seller is delivering to {0}', [ord['deliveryAddress'] ?? tr('the buyer')]),
+                            'Ready for Pickup' => trf('Ready for collection at {0}', [(ord['pickupLocation'] ?? '').toString().isNotEmpty ? ord['pickupLocation'] : tr('the farm')]),
+                            'Arrived' => trf('Arrived at {0} • seller takes a photo as proof', [ord['deliveryAddress'] ?? tr('the buyer')]),
                             'Cash Collected' => isSeller
-                                ? 'You confirm collecting the cash from $buyerName'
-                                : 'Seller ($farmerName) confirms collecting your cash',
+                                ? trf('You confirm collecting the cash from {0}', [buyerName])
+                                : trf('Seller ({0}) confirms collecting your cash', [farmerName]),
                             'Received' when isCash => isSeller
-                                ? 'Buyer ($buyerName) confirms receiving the order and paying cash'
+                                ? trf('Buyer ({0}) confirms receiving the order and paying cash', [buyerName])
                                 : 'You confirm receiving the order and paying cash',
                             'Received' => isSeller
-                                ? 'Buyer ($buyerName) confirms receiving the order • payment released'
+                                ? trf('Buyer ({0}) confirms receiving the order • payment released', [buyerName])
                                 : 'You confirm receiving the order • payment released to the seller',
                             'Picked Up' => isSeller
-                                ? 'Buyer ($buyerName) confirms pickup${isCash ? ' and paying cash' : ''} with a photo'
-                                : 'You confirm the pickup${isCash ? ' and paying cash' : ''} with a photo',
+                                ? trf('Buyer ({0}) confirms pickup{1} with a photo', [buyerName, isCash ? tr(' and paying cash') : ''])
+                                : trf('You confirm the pickup{0} with a photo', [isCash ? tr(' and paying cash') : '']),
                             _ => '',
                           };
                           return _buildTimelineItem(
-                            title: '${i + 2}. ${flow[i]}',
+                            title: trf('{0}. {1}', [i + 2, flow[i]]),
                             subtitle: subtitle,
                             time: reachedAt != null
                                 ? _fmtDateTime(reachedAt)
@@ -8583,8 +8566,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                                     onTap: () => _showProofImage(
                                       context,
                                       proof!,
-                                      caption: '${isPickup ? 'Pickup' : 'Arrival'} proof • '
-                                          '${ord['proofAt'] != null ? _fmtDateTime(ord['proofAt']) : ''}',
+                                      caption: trf('{0} proof • ' '{1}', [isPickup ? tr('Pickup') : tr('Arrival'), ord['proofAt'] != null ? _fmtDateTime(ord['proofAt']) : '']),
                                     ),
                                     child: Padding(
                                       padding: const EdgeInsets.only(top: 6),
@@ -8595,7 +8577,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                                             child: Image(image: proofProvider, width: 56, height: 56, fit: BoxFit.cover),
                                           ),
                                           const SizedBox(width: 8),
-                                          const Text('Photo proof • tap to view',
+                                          Text(tr('Photo proof • tap to view'),
                                               style: TextStyle(fontSize: 9, color: Color(0xFF059669), fontWeight: FontWeight.bold)),
                                         ],
                                       ),
@@ -8612,11 +8594,10 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                         final share = _sellerAmountOf(ord);
                         final releasedAt = ord['sellerPaymentReleasedAt'] as DateTime? ?? ord['proofAt'] as DateTime?;
                         return _buildTimelineItem(
-                          title: '${flow.length + 2}. Payment Released to Seller',
+                          title: trf('{0}. Payment Released to Seller', [flow.length + 2]),
                           subtitle: switch (state) {
-                            'released' => 'RM ${share.toStringAsFixed(2)} released to ${isSeller ? 'you' : 'the seller'} '
-                                'after the ${isPickup ? 'pickup' : 'delivery'}',
-                            'held' => 'RM ${share.toStringAsFixed(2)} held until the buyer confirms ${isPickup ? 'the pickup' : 'receiving the order'}',
+                            'released' => trf('RM {0} released to {1} ' 'after the {2}', [share.toStringAsFixed(2), isSeller ? tr('you') : tr('the seller'), isPickup ? tr('pickup') : tr('delivery')]),
+                            'held' => trf('RM {0} held until the buyer confirms {1}', [share.toStringAsFixed(2), isPickup ? tr('the pickup') : tr('receiving the order')]),
                             _ => 'Starts after the buyer pays',
                           },
                           time: state == 'released' && releasedAt != null ? _fmtDateTime(releasedAt) : 'Pending',
@@ -8645,7 +8626,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                             elevation: 0,
                           ),
                           onPressed: () => Navigator.pop(dialogContext),
-                          child: const Text('Close History', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
+                          child: Text(tr('Close History'), style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
                         ),
                       ),
                     ],
@@ -8703,10 +8684,10 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(title, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 11, color: Color(0xFF0F172A))),
+                      Text(tr(title), style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 11, color: Color(0xFF0F172A))),
                       const SizedBox(height: 1),
-                      Text(subtitle, style: const TextStyle(fontSize: 9, color: Colors.grey)),
-                      Text(time, style: const TextStyle(fontSize: 9, color: Color(0xFF94A3B8))),
+                      Text(tr(subtitle), style: const TextStyle(fontSize: 9, color: Colors.grey)),
+                      Text(tr(time), style: const TextStyle(fontSize: 9, color: Color(0xFF94A3B8))),
                       if (extra != null) extra,
                     ],
                   ),
@@ -8719,7 +8700,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                     border: Border.all(color: statusColor.withValues(alpha: 0.3)),
                   ),
                   child: Text(
-                    statusText,
+                    tr(statusText),
                     style: TextStyle(fontSize: 8, fontWeight: FontWeight.bold, color: statusColor),
                   ),
                 ),
@@ -8787,7 +8768,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                             ? const CircularProgressIndicator(color: Colors.white)
                             : photo == null
                                 ? Text(
-                                    initialsOf(userName),
+                                    tr(initialsOf(userName)),
                                     style: const TextStyle(fontSize: 32, fontWeight: FontWeight.bold, color: Colors.white),
                                   )
                                 : null,
@@ -8821,7 +8802,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                     children: [
                       Flexible(
                         child: Text(
-                          userName,
+                          tr(userName),
                           textAlign: TextAlign.center,
                           style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 20, color: Color(0xFF0F172A)),
                         ),
@@ -8852,7 +8833,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                     ),
                     const SizedBox(width: 5),
                     Text(
-                      isBusiness ? 'Business' : 'Personal',
+                      tr(isBusiness ? 'Business' : 'Personal'),
                       style: TextStyle(
                         color: isBusiness ? const Color(0xFF1D4ED8) : const Color(0xFF059669),
                         fontWeight: FontWeight.bold,
@@ -8866,8 +8847,8 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
           ),
         ),
         const SizedBox(height: 32),
-        const Text(
-          'ACCOUNT SPECIFICATIONS',
+        Text(
+          tr('ACCOUNT SPECIFICATIONS'),
           style: TextStyle(fontWeight: FontWeight.bold, fontSize: 11, color: Colors.grey, letterSpacing: 1.1),
         ),
         const SizedBox(height: 12),
@@ -8882,7 +8863,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
         _buildProfileItem(
           isBusiness ? LucideIcons.fileCheck : LucideIcons.shieldCheck,
           isBusiness ? 'Business Registration' : 'Identity',
-          status == 'verified' ? credentials : '$credentials · Tap to verify',
+          status == 'verified' ? credentials : trf('{0} · Tap to verify', [credentials]),
           onTap: _openVerification,
         ),
         if (_myAccount['isAdmin'] == true)
@@ -8895,10 +8876,10 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
         _buildProfileItem(LucideIcons.calendar, 'Member Since', memberSince),
         _buildProfileItem(
           LucideIcons.mapPin,
-          'My Addresses${addresses.isEmpty ? '' : ' (${addresses.length})'}',
+          trf('My Addresses{0}', [addresses.isEmpty ? '' : trf(' ({0})', [addresses.length])]),
           defaultAddress == null
               ? 'Add a delivery address'
-              : 'Default: ${defaultAddress['label'] ?? 'Home'} - ${defaultAddress['address']}',
+              : trf('Default: {0} - {1}', [defaultAddress['label'] ?? tr('Home'), defaultAddress['address']]),
           onTap: _openMyAddresses,
         ),
         const SizedBox(height: 12),
@@ -8932,16 +8913,16 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        _myRating == null
+                        tr(_myRating == null
                             ? 'My Reviews & Feedback'
-                            : 'My Rating: ${_myRating!.toStringAsFixed(1)} ★  ($_myRatingCount review${_myRatingCount == 1 ? '' : 's'})',
+                            : trf('My Rating: {0} ★  ({1} review{2})', [_myRating!.toStringAsFixed(1), _myRatingCount, _myRatingCount == 1 ? '' : 's'])),
                         style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFF166534)),
                       ),
                       const SizedBox(height: 2),
                       Text(
-                        _myRating == null
+                        tr(_myRating == null
                             ? 'No reviews yet. Trade partners rate you after a completed order.'
-                            : 'See reviews you received and gave',
+                            : 'See reviews you received and gave'),
                         style: const TextStyle(fontSize: 10, color: Color(0xFF15803D)),
                       ),
                     ],
@@ -8956,7 +8937,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
         ElevatedButton.icon(
           onPressed: _handleLogout,
           icon: const Icon(LucideIcons.logOut, size: 16, color: Colors.white),
-          label: const Text('Sign Out', style: TextStyle(fontWeight: FontWeight.bold, color: Colors.white)),
+          label: Text(tr('Sign Out'), style: TextStyle(fontWeight: FontWeight.bold, color: Colors.white)),
           style: ElevatedButton.styleFrom(
             backgroundColor: Colors.red.shade600,
             padding: const EdgeInsets.symmetric(vertical: 14),
@@ -8985,12 +8966,12 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  title,
+                  tr(title),
                   style: const TextStyle(fontSize: 10, color: Colors.grey, fontWeight: FontWeight.bold),
                 ),
                 const SizedBox(height: 2),
                 Text(
-                  value,
+                  tr(value),
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
                   style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFF0F172A)),
@@ -9012,16 +8993,16 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
 
   /// Small green "Verified" mark shown after a seller's / poster's name
   /// (requirements Part D 5.6).
-  Widget _verifiedTick() => const Padding(
+  Widget _verifiedTick() => Padding(
         padding: EdgeInsets.only(left: 4),
         child: Tooltip(
-          message: 'Verified with MyKad / SSM',
+          message: tr('Verified with MyKad / SSM'),
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
               Icon(LucideIcons.badgeCheck, size: 13, color: Color(0xFF059669)),
               SizedBox(width: 2),
-              Text('Verified', style: TextStyle(color: Color(0xFF059669), fontSize: 10, fontWeight: FontWeight.bold)),
+              Text(tr('Verified'), style: TextStyle(color: Color(0xFF059669), fontSize: 10, fontWeight: FontWeight.bold)),
             ],
           ),
         ),
@@ -9127,14 +9108,13 @@ class _PaymentWaitDialogState extends State<_PaymentWaitDialog> {
             const Icon(LucideIcons.creditCard, size: 36, color: Color(0xFF635BFF)),
             const SizedBox(height: 10),
             Text(
-              _title,
+              tr(_title),
               textAlign: TextAlign.center,
               style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16, color: Color(0xFF0F172A)),
             ),
             const SizedBox(height: 6),
             Text(
-              'Pay RM ${widget.amount.toStringAsFixed(2)} for order #${widget.orderNo} on the Stripe page that just opened. '
-              'This screen updates automatically once the payment goes through.',
+              trf('Pay RM {0} for order #{1} on the Stripe page that just opened. ' 'This screen updates automatically once the payment goes through.', [widget.amount.toStringAsFixed(2), widget.orderNo]),
               textAlign: TextAlign.center,
               style: const TextStyle(fontSize: 12, color: Color(0xFF475569), height: 1.4),
             ),
@@ -9145,7 +9125,7 @@ class _PaymentWaitDialogState extends State<_PaymentWaitDialog> {
                 const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2, color: Color(0xFF635BFF))),
                 const SizedBox(width: 8),
                 Text(
-                  _notYet ? _notYetText : _waitingText,
+                  tr(_notYet ? _notYetText : _waitingText),
                   style: const TextStyle(fontSize: 11, color: Color(0xFF64748B)),
                 ),
               ],
@@ -9160,16 +9140,16 @@ class _PaymentWaitDialogState extends State<_PaymentWaitDialog> {
                 elevation: 0,
               ),
               onPressed: _checking ? null : () => _check(manual: true),
-              child: Text(_checkLabel, style: const TextStyle(fontWeight: FontWeight.bold)),
+              child: Text(tr(_checkLabel), style: const TextStyle(fontWeight: FontWeight.bold)),
             ),
             const SizedBox(height: 6),
             TextButton(
               onPressed: () => widget.onReopen(),
-              child: Text(_reopenLabel, style: const TextStyle(fontSize: 12)),
+              child: Text(tr(_reopenLabel), style: const TextStyle(fontSize: 12)),
             ),
             TextButton(
               onPressed: () => Navigator.pop(context, false),
-              child: Text(_laterLabel, style: const TextStyle(fontSize: 12, color: Colors.grey)),
+              child: Text(tr(_laterLabel), style: const TextStyle(fontSize: 12, color: Colors.grey)),
             ),
           ],
         ),

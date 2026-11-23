@@ -8,6 +8,7 @@ import 'location_picker_screen.dart';
 import 'services/api_service.dart';
 import 'user_profile_screen.dart';
 import 'widgets/center_notice.dart';
+import 'l10n/app_lang.dart';
 
 const _green = Color(0xFF059669);
 const _darkGreen = Color(0xFF075E54);
@@ -45,12 +46,12 @@ String _dayLabel(DateTime t) {
   return '${t.day} ${months[t.month - 1]} ${t.year}';
 }
 
-Widget _loginRequired() => const Scaffold(
+Widget _loginRequired() => Scaffold(
       body: Center(
         child: Padding(
           padding: EdgeInsets.all(32),
           child: Text(
-            'Log in to send and receive messages.',
+            tr('Log in to send and receive messages.'),
             textAlign: TextAlign.center,
             style: TextStyle(color: Colors.grey),
           ),
@@ -146,24 +147,24 @@ class _ChatScreenState extends State<ChatScreen> {
     final email = await showDialog<String>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('New chat'),
+        title: Text(tr('New chat')),
         content: TextField(
           controller: controller,
           autofocus: true,
           keyboardType: TextInputType.emailAddress,
-          decoration: const InputDecoration(
-            labelText: "User's email address",
+          decoration: InputDecoration(
+            labelText: tr("User's email address"),
             border: OutlineInputBorder(),
             isDense: true,
           ),
           onSubmitted: (v) => Navigator.pop(ctx, v),
         ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+          TextButton(onPressed: () => Navigator.pop(ctx), child: Text(tr('Cancel'))),
           ElevatedButton(
             style: ElevatedButton.styleFrom(backgroundColor: _green, foregroundColor: Colors.white),
             onPressed: () => Navigator.pop(ctx, controller.text),
-            child: const Text('Start chat'),
+            child: Text(tr('Start chat')),
           ),
         ],
       ),
@@ -183,7 +184,7 @@ class _ChatScreenState extends State<ChatScreen> {
     } catch (e) {
       if (!mounted) return;
       showCenterNotice(context, 
-        SnackBar(content: Text(e.toString()), backgroundColor: Colors.red),
+        SnackBar(content: Text(tr(e.toString())), backgroundColor: Colors.red),
       );
     }
   }
@@ -206,12 +207,12 @@ class _ChatScreenState extends State<ChatScreen> {
         backgroundColor: _navbarColor,
         surfaceTintColor: _navbarColor,
         elevation: 0.5,
-        title: const Row(
+        title: Row(
           children: [
             Icon(LucideIcons.messageSquare, color: _green),
             SizedBox(width: 8),
             Text(
-              'Harvest Messages',
+              tr('Harvest Messages'),
               style: TextStyle(fontWeight: FontWeight.w800, color: Color(0xFF0F172A), fontSize: 18),
             ),
           ],
@@ -220,7 +221,7 @@ class _ChatScreenState extends State<ChatScreen> {
       floatingActionButton: FloatingActionButton(
         backgroundColor: _green,
         foregroundColor: Colors.white,
-        tooltip: 'New chat',
+        tooltip: tr('New chat'),
         onPressed: _startNewChat,
         child: const Icon(LucideIcons.messageSquarePlus),
       ),
@@ -242,8 +243,8 @@ class _ChatScreenState extends State<ChatScreen> {
                     child: TextField(
                       onChanged: (v) => setState(() => _search = v),
                       style: const TextStyle(fontSize: 12),
-                      decoration: const InputDecoration(
-                        hintText: 'Search chats...',
+                      decoration: InputDecoration(
+                        hintText: tr('Search chats...'),
                         border: InputBorder.none,
                         isDense: true,
                       ),
@@ -270,9 +271,9 @@ class _ChatScreenState extends State<ChatScreen> {
           children: [
             const Icon(LucideIcons.wifiOff, size: 32, color: Colors.grey),
             const SizedBox(height: 12),
-            Text(_error!, textAlign: TextAlign.center, style: const TextStyle(color: Colors.grey, fontSize: 12)),
+            Text(tr(_error!), textAlign: TextAlign.center, style: const TextStyle(color: Colors.grey, fontSize: 12)),
             const SizedBox(height: 12),
-            OutlinedButton(onPressed: _load, child: const Text('Retry')),
+            OutlinedButton(onPressed: _load, child: Text(tr('Retry'))),
           ],
         ),
       );
@@ -282,9 +283,9 @@ class _ChatScreenState extends State<ChatScreen> {
         child: Padding(
           padding: const EdgeInsets.all(32),
           child: Text(
-            _conversations.isEmpty
+            tr(_conversations.isEmpty
                 ? 'No chats yet.\nTap the chat icon on a listing, or + to start one.'
-                : 'No chats match your search.',
+                : 'No chats match your search.'),
             textAlign: TextAlign.center,
             style: const TextStyle(color: Colors.grey, fontSize: 12),
           ),
@@ -330,14 +331,14 @@ class _ChatScreenState extends State<ChatScreen> {
                           children: [
                             Expanded(
                               child: Text(
-                                name,
+                                tr(name),
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                                 style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14.5, color: Color(0xFF0F172A)),
                               ),
                             ),
                             Text(
-                              _inboxTime(_parseTime(c['lastMessageAt'])),
+                              tr(_inboxTime(_parseTime(c['lastMessageAt']))),
                               style: TextStyle(
                                 fontSize: 10.5,
                                 color: hasUnread ? _green : Colors.grey,
@@ -351,7 +352,7 @@ class _ChatScreenState extends State<ChatScreen> {
                           children: [
                             Expanded(
                               child: Text(
-                                last.isEmpty ? 'No messages yet' : (mineLast ? 'You: $last' : last),
+                                tr(last.isEmpty ? 'No messages yet' : (mineLast ? trf('You: {0}', [last]) : last)),
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                                 style: TextStyle(
@@ -368,7 +369,7 @@ class _ChatScreenState extends State<ChatScreen> {
                                 padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
                                 decoration: BoxDecoration(color: _green, borderRadius: BorderRadius.circular(10)),
                                 child: Text(
-                                  '$unread',
+                                  trf('{0}', [unread]),
                                   style: const TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.bold),
                                 ),
                               ),
@@ -557,15 +558,15 @@ class _ChatConversationScreenState extends State<ChatConversationScreen> {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: Text(accept ? 'Accept this deal?' : 'Reject this deal?'),
-        content: Text(accept
-            ? 'You are agreeing to $_contactName\'s offer. This cannot be undone.'
-            : '$_contactName will be told you rejected the offer. This cannot be undone.'),
+        title: Text(tr(accept ? 'Accept this deal?' : 'Reject this deal?')),
+        content: Text(tr(accept
+            ? trf('You are agreeing to {0}\'s offer. This cannot be undone.', [_contactName])
+            : trf('{0} will be told you rejected the offer. This cannot be undone.', [_contactName]))),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: Text(tr('Cancel'))),
           TextButton(
             onPressed: () => Navigator.pop(ctx, true),
-            child: Text(accept ? 'Accept' : 'Reject',
+            child: Text(tr(accept ? 'Accept' : 'Reject'),
                 style: TextStyle(color: accept ? _green : Colors.red, fontWeight: FontWeight.bold)),
           ),
         ],
@@ -586,7 +587,7 @@ class _ChatConversationScreenState extends State<ChatConversationScreen> {
       if (order != null) {
         showCenterNotice(context, 
           SnackBar(
-            content: Text('Order ${order['orderNumber']} created. Pay for it in Orders > My Order.'),
+            content: Text(trf('Order {0} created. Pay for it in Orders > My Order.', [order['orderNumber']])),
             backgroundColor: _green,
           ),
         );
@@ -594,7 +595,7 @@ class _ChatConversationScreenState extends State<ChatConversationScreen> {
     } catch (e) {
       if (!mounted) return;
       showCenterNotice(context, 
-        SnackBar(content: Text(e.toString()), backgroundColor: Colors.red),
+        SnackBar(content: Text(tr(e.toString())), backgroundColor: Colors.red),
       );
       // The deal may have been answered elsewhere; show its real status.
       _refresh(silent: true);
@@ -642,7 +643,7 @@ class _ChatConversationScreenState extends State<ChatConversationScreen> {
       if (!mounted) return;
       setState(() => pending['failed'] = true);
       showCenterNotice(context, 
-        SnackBar(content: Text(e.toString()), backgroundColor: Colors.red),
+        SnackBar(content: Text(tr(e.toString())), backgroundColor: Colors.red),
       );
     }
   }
@@ -695,13 +696,13 @@ class _ChatConversationScreenState extends State<ChatConversationScreen> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        _contactName,
+                        tr(_contactName),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15, color: Color(0xFF0F172A)),
                       ),
-                      const Text(
-                        'Tap to view profile',
+                      Text(
+                        tr('Tap to view profile'),
                         style: TextStyle(fontSize: 10.5, color: Colors.grey),
                       ),
                     ],
@@ -732,9 +733,9 @@ class _ChatConversationScreenState extends State<ChatConversationScreen> {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Text(_error!, textAlign: TextAlign.center, style: const TextStyle(color: Color(0xFF475569))),
+              Text(tr(_error!), textAlign: TextAlign.center, style: const TextStyle(color: Color(0xFF475569))),
               const SizedBox(height: 12),
-              OutlinedButton(onPressed: _open, child: const Text('Retry')),
+              OutlinedButton(onPressed: _open, child: Text(tr('Retry'))),
             ],
           ),
         ),
@@ -749,7 +750,7 @@ class _ChatConversationScreenState extends State<ChatConversationScreen> {
           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
           decoration: BoxDecoration(color: const Color(0xFFF1F5F9), borderRadius: BorderRadius.circular(8)),
           child: Text(
-            'Say hello to $_contactName 👋',
+            trf('Say hello to {0} 👋', [_contactName]),
             style: const TextStyle(fontSize: 12, color: Color(0xFF54656F)),
           ),
         ),
@@ -774,7 +775,7 @@ class _ChatConversationScreenState extends State<ChatConversationScreen> {
                 margin: const EdgeInsets.symmetric(vertical: 8),
                 padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
                 decoration: BoxDecoration(color: const Color(0xFFF1F5F9), borderRadius: BorderRadius.circular(8)),
-                child: Text(_dayLabel(time), style: const TextStyle(fontSize: 11, color: Color(0xFF54656F))),
+                child: Text(tr(_dayLabel(time)), style: const TextStyle(fontSize: 11, color: Color(0xFF54656F))),
               ),
             _buildBubble(msg, time, isPending),
           ],
@@ -802,7 +803,7 @@ class _ChatConversationScreenState extends State<ChatConversationScreen> {
     final meta = Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        Text(_clock(time), style: const TextStyle(color: Color(0xFF667781), fontSize: 10)),
+        Text(tr(_clock(time)), style: const TextStyle(color: Color(0xFF667781), fontSize: 10)),
         if (isMe) ...[const SizedBox(width: 3), status],
       ],
     );
@@ -824,7 +825,7 @@ class _ChatConversationScreenState extends State<ChatConversationScreen> {
       return Align(
         alignment: isMe ? Alignment.centerRight : Alignment.centerLeft,
         child: failed
-            ? GestureDetector(onTap: () => _retry(msg), child: Tooltip(message: 'Tap to retry', child: card))
+            ? GestureDetector(onTap: () => _retry(msg), child: Tooltip(message: tr('Tap to retry'), child: card))
             : card,
       );
     }
@@ -849,7 +850,7 @@ class _ChatConversationScreenState extends State<ChatConversationScreen> {
               crossAxisAlignment: WrapCrossAlignment.end,
               spacing: 8,
               children: [
-                Text(msg['text']?.toString() ?? '', style: const TextStyle(color: Color(0xFF111B21), fontSize: 14)),
+                Text(tr(msg['text']?.toString() ?? ''), style: const TextStyle(color: Color(0xFF111B21), fontSize: 14)),
                 meta,
               ],
             ),
@@ -858,7 +859,7 @@ class _ChatConversationScreenState extends State<ChatConversationScreen> {
     return Align(
       alignment: isMe ? Alignment.centerRight : Alignment.centerLeft,
       child: failed
-          ? GestureDetector(onTap: () => _retry(msg), child: Tooltip(message: 'Tap to retry', child: bubble))
+          ? GestureDetector(onTap: () => _retry(msg), child: Tooltip(message: tr('Tap to retry'), child: bubble))
           : bubble,
     );
   }
@@ -867,7 +868,7 @@ class _ChatConversationScreenState extends State<ChatConversationScreen> {
   Widget _buildLocationContent(Map location, Widget meta) {
     final lat = (location['lat'] as num?)?.toDouble();
     final lng = (location['lng'] as num?)?.toDouble();
-    if (lat == null || lng == null) return const Text('Location unavailable');
+    if (lat == null || lng == null) return Text(tr('Location unavailable'));
     final label = (location['label'] ?? '').toString();
 
     return InkWell(
@@ -887,7 +888,7 @@ class _ChatConversationScreenState extends State<ChatConversationScreen> {
                   const SizedBox(width: 4),
                   Expanded(
                     child: Text(
-                      label.isNotEmpty ? label : '${lat.toStringAsFixed(5)}, ${lng.toStringAsFixed(5)}',
+                      tr(label.isNotEmpty ? label : '${lat.toStringAsFixed(5)}, ${lng.toStringAsFixed(5)}'),
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                       style: const TextStyle(fontSize: 12, color: Color(0xFF111B21)),
@@ -900,8 +901,8 @@ class _ChatConversationScreenState extends State<ChatConversationScreen> {
               padding: const EdgeInsets.fromLTRB(6, 2, 6, 2),
               child: Row(
                 children: [
-                  const Text(
-                    'Open in Google Maps',
+                  Text(
+                    tr('Open in Google Maps'),
                     style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.bold, color: Color(0xFF0284C7)),
                   ),
                   const Spacer(),
@@ -938,8 +939,8 @@ class _ChatConversationScreenState extends State<ChatConversationScreen> {
                   maxLines: 5,
                   textCapitalization: TextCapitalization.sentences,
                   style: const TextStyle(fontSize: 14),
-                  decoration: const InputDecoration(
-                    hintText: 'Message',
+                  decoration: InputDecoration(
+                    hintText: tr('Message'),
                     border: InputBorder.none,
                     contentPadding: EdgeInsets.symmetric(vertical: 12),
                   ),
@@ -948,12 +949,12 @@ class _ChatConversationScreenState extends State<ChatConversationScreen> {
             ),
             const SizedBox(width: 4),
             IconButton(
-              tooltip: 'Propose deal',
+              tooltip: tr('Propose deal'),
               onPressed: _conversationId == null ? null : _proposeDeal,
               icon: const Icon(LucideIcons.fileSignature, color: _darkGreen),
             ),
             IconButton(
-              tooltip: 'Send location',
+              tooltip: tr('Send location'),
               onPressed: _conversationId == null ? null : _pickAndSendLocation,
               icon: const Icon(LucideIcons.mapPin, color: _darkGreen),
             ),

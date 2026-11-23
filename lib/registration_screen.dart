@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 import 'services/api_service.dart';
+import 'l10n/app_lang.dart';
 
 class RegistrationScreen extends StatefulWidget {
   const RegistrationScreen({super.key});
@@ -142,19 +143,19 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
           children: [
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 16, 16, 4),
-              child: Text(title, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
+              child: Text(tr(title), style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
             ),
             ListTile(
               leading: const Icon(LucideIcons.camera, color: Color(0xFF059669)),
-              title: const Text('Scan with Camera'),
-              subtitle: const Text('Lay the card flat in good light, fill the frame, avoid glare',
+              title: Text(tr('Scan with Camera')),
+              subtitle: Text(tr('Lay the card flat in good light, fill the frame, avoid glare'),
                   style: TextStyle(fontSize: 11)),
               onTap: () => Navigator.pop(c, ImageSource.camera),
             ),
             ListTile(
               leading: const Icon(LucideIcons.image, color: Color(0xFF059669)),
-              title: const Text('Choose from Gallery'),
-              subtitle: const Text('Pick a photo already on your device', style: TextStyle(fontSize: 11)),
+              title: Text(tr('Choose from Gallery')),
+              subtitle: Text(tr('Pick a photo already on your device'), style: TextStyle(fontSize: 11)),
               onTap: () => Navigator.pop(c, ImageSource.gallery),
             ),
             const SizedBox(height: 8),
@@ -349,7 +350,7 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
         setState(() {
           _isScanning = false;
           _errorMessage = detected != null
-              ? 'The certificate shows "$detected", which does not match the number you entered. Please check and try again.'
+              ? trf('The certificate shows "{0}", which does not match the number you entered. Please check and try again.', [detected])
               : 'The number you entered was not found on the certificate.';
         });
       }
@@ -512,24 +513,23 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
         return AlertDialog(
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
           title: Row(
-            children: const [
+            children: [
               Icon(LucideIcons.checkCircle2, color: Colors.green),
               SizedBox(width: 8),
-              Text('Registration Successful!'),
+              Text(tr('Registration Successful!')),
             ],
           ),
           content: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text('Congratulations ${_nameController.text}!'),
+              Text(trf('Congratulations {0}!', [_nameController.text])),
               const SizedBox(height: 8),
-              Text(switch ((result['user'] as Map?)?['verificationStatus']) {
-                'verified' => 'Your ${_role == "personal" ? "Personal (MyKad verified)" : "Business (SSM verified)"} SwkHarvest account has been created.',
+              Text(tr(switch ((result['user'] as Map?)?['verificationStatus']) {
+                'verified' => trf('Your {0} SwkHarvest account has been created.', [_role == "personal" ? tr("Personal (MyKad verified)") : tr("Business (SSM verified)")]),
                 'pending' => 'Your SwkHarvest account has been created and is waiting for an admin check (Pending verification).',
-                _ => 'Your SwkHarvest account has been created, but it is not verified yet. '
-                    '${(result['user'] as Map?)?['verificationNote'] ?? ''}',
-              }),
+                _ => trf('Your SwkHarvest account has been created, but it is not verified yet. ' '{0}', [(result['user'] as Map?)?['verificationNote'] ?? '']),
+              })),
             ],
           ),
           actions: [
@@ -538,7 +538,7 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
                 Navigator.of(context).pop(); // Dismiss dialog
                 Navigator.of(context).pop(); // Return to Login
               },
-              child: const Text('Back to Sign In', style: TextStyle(color: Color(0xFF059669), fontWeight: FontWeight.bold)),
+              child: Text(tr('Back to Sign In'), style: TextStyle(color: Color(0xFF059669), fontWeight: FontWeight.bold)),
             ),
           ],
         );
@@ -551,10 +551,11 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
     return Scaffold(
       backgroundColor: const Color(0xFFF8FAFC),
       appBar: AppBar(
-        title: const Text('Create Account', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 18)),
+        title: Text(tr('Create Account'), style: TextStyle(fontWeight: FontWeight.bold, fontSize: 18)),
         centerTitle: true,
         backgroundColor: Colors.white,
         elevation: 0,
+        actions: const [Padding(padding: EdgeInsets.only(right: 12), child: Center(child: LanguageToggle()))],
       ),
       body: Center(
         child: SingleChildScrollView(
@@ -576,7 +577,7 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
                   child: Column(
                     children: [
                       Text(
-                        'Step $_step of 3: ${_step == 1 ? "Details" : _step == 2 ? "Verification" : "Credentials"}',
+                        trf('Step {0} of 3: {1}', [_step, _step == 1 ? "Details" : _step == 2 ? "Verification" : "Credentials"]),
                         style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: Color(0xFF1E293B)),
                       ),
                       const SizedBox(height: 10),
@@ -610,7 +611,7 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
                           const SizedBox(width: 8),
                           Expanded(
                             child: Text(
-                              _errorMessage,
+                              tr(_errorMessage),
                               style: const TextStyle(color: Colors.red, fontSize: 12),
                             ),
                           ),
@@ -641,11 +642,11 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
                   child: Row(
                     mainAxisAlignment: MainAxisAlignment.center,
                     children: [
-                      const Text("Already have an account?", style: TextStyle(color: Colors.grey, fontSize: 13)),
+                      Text(tr("Already have an account?"), style: TextStyle(color: Colors.grey, fontSize: 13)),
                       TextButton(
                         onPressed: () => Navigator.of(context).pop(),
-                        child: const Text(
-                          'Sign In here',
+                        child: Text(
+                          tr('Sign In here'),
                           style: TextStyle(color: Color(0xFF059669), fontWeight: FontWeight.bold),
                         ),
                       ),
@@ -685,32 +686,32 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        const Text('FULL NAME', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 11, color: Colors.grey)),
+        Text(tr('FULL NAME'), style: TextStyle(fontWeight: FontWeight.bold, fontSize: 11, color: Colors.grey)),
         const SizedBox(height: 6),
         TextFormField(
           controller: _nameController,
-          decoration: const InputDecoration(
-            hintText: 'e.g. Douglas Panyau',
+          decoration: InputDecoration(
+            hintText: tr('e.g. Douglas Panyau'),
             prefixIcon: Icon(LucideIcons.user, size: 18),
             filled: true,
             fillColor: Color(0xFFF8FAFC),
           ),
         ),
         const SizedBox(height: 16),
-        const Text('EMAIL ADDRESS', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 11, color: Colors.grey)),
+        Text(tr('EMAIL ADDRESS'), style: TextStyle(fontWeight: FontWeight.bold, fontSize: 11, color: Colors.grey)),
         const SizedBox(height: 6),
         TextFormField(
           controller: _emailController,
           keyboardType: TextInputType.emailAddress,
-          decoration: const InputDecoration(
-            hintText: 'name@example.com',
+          decoration: InputDecoration(
+            hintText: tr('name@example.com'),
             prefixIcon: Icon(LucideIcons.mail, size: 18),
             filled: true,
             fillColor: Color(0xFFF8FAFC),
           ),
         ),
         const SizedBox(height: 16),
-        const Text('PHONE NUMBER', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 11, color: Colors.grey)),
+        Text(tr('PHONE NUMBER'), style: TextStyle(fontWeight: FontWeight.bold, fontSize: 11, color: Colors.grey)),
         const SizedBox(height: 6),
         TextFormField(
           controller: _phoneController,
@@ -719,8 +720,8 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
             FilteringTextInputFormatter.digitsOnly,
             LengthLimitingTextInputFormatter(11),
           ],
-          decoration: const InputDecoration(
-            hintText: '123456789',
+          decoration: InputDecoration(
+            hintText: tr('123456789'),
             prefixIcon: Padding(
               padding: EdgeInsets.only(left: 12, right: 8),
               child: Row(
@@ -728,7 +729,7 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
                 children: [
                   Icon(LucideIcons.phone, size: 18),
                   SizedBox(width: 8),
-                  Text('+60', style: TextStyle(fontWeight: FontWeight.w600, color: Color(0xFF0F172A))),
+                  Text(tr('+60'), style: TextStyle(fontWeight: FontWeight.w600, color: Color(0xFF0F172A))),
                 ],
               ),
             ),
@@ -738,7 +739,7 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
           ),
         ),
         const SizedBox(height: 20),
-        const Text('CHOOSE YOUR ROLE / ACCOUNT TYPE', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 11, color: Colors.grey)),
+        Text(tr('CHOOSE YOUR ROLE / ACCOUNT TYPE'), style: TextStyle(fontWeight: FontWeight.bold, fontSize: 11, color: Colors.grey)),
         const SizedBox(height: 10),
         Row(
           children: [
@@ -759,9 +760,9 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
                     children: [
                       Icon(LucideIcons.userCheck, color: _role == 'personal' ? const Color(0xFF059669) : Colors.grey, size: 24),
                       const SizedBox(height: 8),
-                      const Text('Personal', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+                      Text(tr('Personal'), style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
                       const SizedBox(height: 2),
-                      const Text('Individual Farmer / Buyer', style: TextStyle(fontSize: 10, color: Colors.grey), textAlign: TextAlign.center),
+                      Text(tr('Individual Farmer / Buyer'), style: TextStyle(fontSize: 10, color: Colors.grey), textAlign: TextAlign.center),
                       const SizedBox(height: 6),
                       Container(
                         padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
@@ -769,8 +770,8 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
                           color: const Color(0xFFD1FAE5),
                           borderRadius: BorderRadius.circular(4),
                         ),
-                        child: const Text(
-                          'Verify using IC',
+                        child: Text(
+                          tr('Verify using IC'),
                           style: TextStyle(fontSize: 9, fontWeight: FontWeight.bold, color: Color(0xFF047857)),
                         ),
                       ),
@@ -797,9 +798,9 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
                     children: [
                       Icon(LucideIcons.building, color: _role == 'business' ? const Color(0xFF059669) : Colors.grey, size: 24),
                       const SizedBox(height: 8),
-                      const Text('Business', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13), textAlign: TextAlign.center),
+                      Text(tr('Business'), style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13), textAlign: TextAlign.center),
                       const SizedBox(height: 2),
-                      const Text('Company / Enterprise', style: TextStyle(fontSize: 10, color: Colors.grey), textAlign: TextAlign.center),
+                      Text(tr('Company / Enterprise'), style: TextStyle(fontSize: 10, color: Colors.grey), textAlign: TextAlign.center),
                       const SizedBox(height: 6),
                       Container(
                         padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
@@ -807,8 +808,8 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
                           color: const Color(0xFFD1FAE5),
                           borderRadius: BorderRadius.circular(4),
                         ),
-                        child: const Text(
-                          'Verify using SSM',
+                        child: Text(
+                          tr('Verify using SSM'),
                           style: TextStyle(fontSize: 9, fontWeight: FontWeight.bold, color: Color(0xFF047857)),
                         ),
                       ),
@@ -833,8 +834,8 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
             ),
             child: Row(
               mainAxisAlignment: MainAxisAlignment.center,
-              children: const [
-                Text('Next Step: Verification', style: TextStyle(fontWeight: FontWeight.bold)),
+              children: [
+                Text(tr('Next Step: Verification'), style: TextStyle(fontWeight: FontWeight.bold)),
                 SizedBox(width: 8),
                 Icon(LucideIcons.arrowRight, size: 16),
               ],
@@ -878,7 +879,7 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
                 ),
                 const SizedBox(width: 8),
                 Text(
-                  label,
+                  tr(label),
                   style: const TextStyle(
                     fontWeight: FontWeight.bold,
                     fontSize: 12,
@@ -887,7 +888,7 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
                 ),
                 const Spacer(),
                 Text(
-                  hasImage ? 'Replace' : 'Tap to scan or upload',
+                  tr(hasImage ? 'Replace' : 'Tap to scan or upload'),
                   style: const TextStyle(
                     color: Color(0xFF059669),
                     fontSize: 11,
@@ -910,7 +911,7 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
               if (fileName != null) ...[
                 const SizedBox(height: 6),
                 Text(
-                  fileName,
+                  tr(fileName),
                   style: const TextStyle(
                     fontSize: 10,
                     color: Color(0xFF047857),
@@ -935,33 +936,33 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
             const Icon(LucideIcons.shieldCheck, color: Color(0xFF059669)),
             const SizedBox(width: 8),
             Text(
-              _role == 'personal' ? 'Personal Verification (IC)' : 'Business Verification (SSM)',
+              tr(_role == 'personal' ? 'Personal Verification (IC)' : 'Business Verification (SSM)'),
               style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
             ),
           ],
         ),
         const SizedBox(height: 8),
         Text(
-          _role == 'personal'
+          tr(_role == 'personal'
               ? 'Personal account verification requires a valid 12-digit Malaysian IC (MyKAD).'
-              : 'Business account verification requires an official SSM Registration Number.',
+              : 'Business account verification requires an official SSM Registration Number.'),
           style: const TextStyle(color: Colors.grey, fontSize: 11),
         ),
         const SizedBox(height: 16),
         if (_role == 'personal') ...[
           // Upload BOTH sides of the MyKAD, then OCR-detect the IC number
-          const Text(
-            'SCAN OR UPLOAD MALAYSIAN IC (MyKAD) — FRONT & BACK *',
+          Text(
+            tr('SCAN OR UPLOAD MALAYSIAN IC (MyKAD) — FRONT & BACK *'),
             style: TextStyle(fontWeight: FontWeight.bold, fontSize: 11, color: Colors.grey),
           ),
           const SizedBox(height: 4),
-          const Text(
-            'Both sides are required. We scan the front to detect your IC number automatically.',
+          Text(
+            tr('Both sides are required. We scan the front to detect your IC number automatically.'),
             style: TextStyle(color: Colors.grey, fontSize: 10),
           ),
           const SizedBox(height: 10),
           _icUploadBox(
-            label: 'Front of MyKAD',
+            label: tr('Front of MyKAD'),
             bytes: _icFrontBytes,
             fileName: _icFrontName,
             onTap: _isVerifying || _isScanning
@@ -970,7 +971,7 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
           ),
           const SizedBox(height: 12),
           _icUploadBox(
-            label: 'Back of MyKAD',
+            label: tr('Back of MyKAD'),
             bytes: _icBackBytes,
             fileName: _icBackName,
             onTap: _isVerifying || _isScanning
@@ -978,8 +979,8 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
                 : () => _pickIcSide(isFront: false),
           ),
           const SizedBox(height: 16),
-          const Text(
-            'DETECTED IC NUMBER *',
+          Text(
+            tr('DETECTED IC NUMBER *'),
             style: TextStyle(fontWeight: FontWeight.bold, fontSize: 11, color: Colors.grey),
           ),
           const SizedBox(height: 6),
@@ -994,8 +995,8 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
                       setState(() => _isVerified = false);
                     }
                   },
-                  decoration: const InputDecoration(
-                    hintText: 'Auto-filled after scan, e.g. 910213-13-5432',
+                  decoration: InputDecoration(
+                    hintText: tr('Auto-filled after scan, e.g. 910213-13-5432'),
                     prefixIcon: Icon(LucideIcons.user, size: 18),
                     filled: true,
                     fillColor: Color(0xFFF8FAFC),
@@ -1023,7 +1024,7 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
                           ),
                         )
                       : Text(
-                          _isVerified ? 'Verified ✓' : 'Scan & Verify',
+                          tr(_isVerified ? 'Verified ✓' : 'Scan & Verify'),
                           style: TextStyle(
                             fontWeight: FontWeight.bold,
                             color: _isVerified ? Colors.green : const Color(0xFF059669),
@@ -1037,8 +1038,8 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
         if (_role == 'business') ...[
           // Business: enter the SSM number, upload the certificate, then the
           // backend OCRs the certificate and checks the number matches.
-          const Text(
-            'SSM BUSINESS REGISTRATION NUMBER *',
+          Text(
+            tr('SSM BUSINESS REGISTRATION NUMBER *'),
             style: TextStyle(fontWeight: FontWeight.bold, fontSize: 11, color: Colors.grey),
           ),
           const SizedBox(height: 6),
@@ -1050,26 +1051,26 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
               _isVerified = false;
               _scanTried = false;
             }),
-            decoration: const InputDecoration(
-              hintText: 'e.g. 202201048821 or 002567631-M',
+            decoration: InputDecoration(
+              hintText: tr('e.g. 202201048821 or 002567631-M'),
               prefixIcon: Icon(LucideIcons.hash, size: 18),
               filled: true,
               fillColor: Color(0xFFF8FAFC),
             ),
           ),
           const SizedBox(height: 16),
-          const Text(
-            'UPLOAD SSM REGISTRATION CERTIFICATE *',
+          Text(
+            tr('UPLOAD SSM REGISTRATION CERTIFICATE *'),
             style: TextStyle(fontWeight: FontWeight.bold, fontSize: 11, color: Colors.grey),
           ),
           const SizedBox(height: 4),
-          const Text(
-            'We read the number off the certificate and check it against what you typed above.',
+          Text(
+            tr('We read the number off the certificate and check it against what you typed above.'),
             style: TextStyle(color: Colors.grey, fontSize: 10),
           ),
           const SizedBox(height: 10),
           _icUploadBox(
-            label: 'SSM Certificate',
+            label: tr('SSM Certificate'),
             bytes: _bizCertBytes,
             fileName: _bizCertName,
             onTap: _isVerifying || _isScanning
@@ -1103,9 +1104,9 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
                       ),
                     )
                   : Text(
-                      _isVerified
+                      tr(_isVerified
                           ? 'Certificate Verified ✓'
-                          : 'Verify Against Certificate',
+                          : 'Verify Against Certificate'),
                       style: TextStyle(
                         fontWeight: FontWeight.bold,
                         color:
@@ -1115,15 +1116,15 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
             ),
           ),
           const SizedBox(height: 16),
-          const Text(
-            'COMPANY / ORGANIZATION NAME *',
+          Text(
+            tr('COMPANY / ORGANIZATION NAME *'),
             style: TextStyle(fontWeight: FontWeight.bold, fontSize: 11, color: Colors.grey),
           ),
           const SizedBox(height: 6),
           TextFormField(
             controller: _entityNameController,
-            decoration: const InputDecoration(
-              hintText: 'e.g. Serian Highlands Pepper Farm / Kuching Grocers',
+            decoration: InputDecoration(
+              hintText: tr('e.g. Serian Highlands Pepper Farm / Kuching Grocers'),
               prefixIcon: Icon(LucideIcons.building, size: 18),
               filled: true,
               fillColor: Color(0xFFF8FAFC),
@@ -1136,10 +1137,10 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
             padding: const EdgeInsets.all(12),
             decoration: BoxDecoration(color: const Color(0xFFF8FAFC), borderRadius: BorderRadius.circular(10)),
             child: Row(
-              children: const [
+              children: [
                 SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: Color(0xFF059669))),
                 SizedBox(width: 12),
-                Text('Connecting government secure link hub...', style: TextStyle(fontSize: 11, color: Colors.grey)),
+                Text(tr('Connecting government secure link hub...'), style: TextStyle(fontSize: 11, color: Colors.grey)),
               ],
             ),
           ),
@@ -1154,7 +1155,7 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
                 const Icon(LucideIcons.checkCircle2, color: Colors.green, size: 16),
                 const SizedBox(width: 12),
                 Text(
-                  _role == 'personal' ? 'Personal IC verification passed.' : 'Business SSM verification passed.',
+                  tr(_role == 'personal' ? 'Personal IC verification passed.' : 'Business SSM verification passed.'),
                   style: const TextStyle(fontSize: 11, color: Color(0xFF047857), fontWeight: FontWeight.bold),
                 ),
               ],
@@ -1173,13 +1174,13 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
                 const SizedBox(width: 12),
                 Expanded(
                   child: Text(
-                    _role == 'personal'
+                    tr(_role == 'personal'
                         ? 'We could not read your MyKAD. Rescan it: lay it flat in good light, fill the frame and avoid glare. '
                             'Or type the 12-digit number above and continue: your account will be "Not verified" (you can browse, chat and buy) '
                             'until you rescan it in Profile > Identity.'
                         : 'We could not read your certificate. Rescan it: lay it flat in good light, fill the frame and avoid glare. '
                             'Or continue: your account will be "Not verified" (you can browse, chat and buy) '
-                            'until you rescan it in Profile > Business Registration.',
+                            'until you rescan it in Profile > Business Registration.'),
                     style: const TextStyle(fontSize: 11, color: Color(0xFF92400E), height: 1.4),
                   ),
                 ),
@@ -1188,7 +1189,7 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
           ),
         ],
         const SizedBox(height: 16),
-        const Text('SARAWAK DISTRICT/DIVISION *', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 11, color: Colors.grey)),
+        Text(tr('SARAWAK DISTRICT/DIVISION *'), style: TextStyle(fontWeight: FontWeight.bold, fontSize: 11, color: Colors.grey)),
         const SizedBox(height: 6),
         DropdownButtonFormField<String>(
           initialValue: _selectedDivision,
@@ -1199,7 +1200,7 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
           items: _divisions.map((String div) {
             return DropdownMenuItem<String>(
               value: div,
-              child: Text('$div Division'),
+              child: Text(trf('{0} Division', [div])),
             );
           }).toList(),
           onChanged: (val) {
@@ -1214,7 +1215,7 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
                 height: 48,
                 child: OutlinedButton(
                   onPressed: () => setState(() => _step = 1),
-                  child: const Text('Back'),
+                  child: Text(tr('Back')),
                 ),
               ),
             ),
@@ -1234,7 +1235,7 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
                           height: 18,
                           child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
                         )
-                      : const Text('Continue'),
+                      : Text(tr('Continue')),
                 ),
               ),
             ),
@@ -1249,35 +1250,35 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Row(
-          children: const [
+          children: [
             Icon(LucideIcons.lock, color: Color(0xFF059669)),
             SizedBox(width: 8),
-            Text('Secure Credentials', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
+            Text(tr('Secure Credentials'), style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14)),
           ],
         ),
         const SizedBox(height: 8),
-        const Text('Set a secure password for your Sarawak SwkHarvest digital agribusiness portal access.', style: TextStyle(color: Colors.grey, fontSize: 11)),
+        Text(tr('Set a secure password for your Sarawak SwkHarvest digital agribusiness portal access.'), style: TextStyle(color: Colors.grey, fontSize: 11)),
         const SizedBox(height: 16),
-        const Text('NEW PASSWORD', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 11, color: Colors.grey)),
+        Text(tr('NEW PASSWORD'), style: TextStyle(fontWeight: FontWeight.bold, fontSize: 11, color: Colors.grey)),
         const SizedBox(height: 6),
         TextFormField(
           controller: _passwordController,
           obscureText: true,
-          decoration: const InputDecoration(
-            hintText: '••••••••',
+          decoration: InputDecoration(
+            hintText: tr('••••••••'),
             prefixIcon: Icon(LucideIcons.lock, size: 18),
             filled: true,
             fillColor: Color(0xFFF8FAFC),
           ),
         ),
         const SizedBox(height: 16),
-        const Text('RETYPE PASSWORD', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 11, color: Colors.grey)),
+        Text(tr('RETYPE PASSWORD'), style: TextStyle(fontWeight: FontWeight.bold, fontSize: 11, color: Colors.grey)),
         const SizedBox(height: 6),
         TextFormField(
           controller: _confirmPasswordController,
           obscureText: true,
-          decoration: const InputDecoration(
-            hintText: '••••••••',
+          decoration: InputDecoration(
+            hintText: tr('••••••••'),
             prefixIcon: Icon(LucideIcons.lock, size: 18),
             filled: true,
             fillColor: Color(0xFFF8FAFC),
@@ -1290,12 +1291,12 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const Text('Review selected base details:', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 10, color: Colors.grey)),
+              Text(tr('Review selected base details:'), style: TextStyle(fontWeight: FontWeight.bold, fontSize: 10, color: Colors.grey)),
               const SizedBox(height: 4),
-              Text('• Name: ${_nameController.text}', style: const TextStyle(fontSize: 11)),
-              Text('• Phone: $_fullPhone', style: const TextStyle(fontSize: 11)),
-              Text('• Base: $_selectedDivision Division', style: const TextStyle(fontSize: 11)),
-              Text('• Role: ${_role == "personal" ? "Personal Account (Verified via IC)" : "Business Account (Verified via SSM)"}', style: const TextStyle(fontSize: 11)),
+              Text(trf('• Name: {0}', [_nameController.text]), style: const TextStyle(fontSize: 11)),
+              Text(trf('• Phone: {0}', [_fullPhone]), style: const TextStyle(fontSize: 11)),
+              Text(trf('• Base: {0} Division', [_selectedDivision]), style: const TextStyle(fontSize: 11)),
+              Text(trf('• Role: {0}', [_role == "personal" ? "Personal Account (Verified via IC)" : "Business Account (Verified via SSM)"]), style: const TextStyle(fontSize: 11)),
             ],
           ),
         ),
@@ -1307,7 +1308,7 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
                 height: 48,
                 child: OutlinedButton(
                   onPressed: _isSubmitting ? null : () => setState(() => _step = 2),
-                  child: const Text('Back'),
+                  child: Text(tr('Back')),
                 ),
               ),
             ),
@@ -1330,7 +1331,7 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
                             strokeWidth: 2,
                           ),
                         )
-                      : const Text('Complete & Register'),
+                      : Text(tr('Complete & Register')),
                 ),
               ),
             ),

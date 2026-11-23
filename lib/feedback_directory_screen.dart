@@ -3,6 +3,7 @@ import 'package:lucide_icons/lucide_icons.dart';
 
 import 'services/api_service.dart';
 import 'user_profile_screen.dart';
+import 'l10n/app_lang.dart';
 
 const _green = Color(0xFF059669);
 const _ink = Color(0xFF0F172A);
@@ -130,7 +131,7 @@ class _FeedbackDirectoryScreenState extends State<FeedbackDirectoryScreen> {
         foregroundColor: _ink,
         elevation: 0,
         title: Text(
-          _isMine ? 'My Reviews & Feedback' : 'Reviews: ${widget.userName}',
+          tr(_isMine ? 'My Reviews & Feedback' : trf('Reviews: {0}', [widget.userName])),
           style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
         ),
         bottom: const PreferredSize(
@@ -153,9 +154,9 @@ class _FeedbackDirectoryScreenState extends State<FeedbackDirectoryScreen> {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Text(_error!, textAlign: TextAlign.center, style: const TextStyle(color: _muted)),
+              Text(tr(_error!), textAlign: TextAlign.center, style: const TextStyle(color: _muted)),
               const SizedBox(height: 12),
-              OutlinedButton(onPressed: _load, child: const Text('Retry')),
+              OutlinedButton(onPressed: _load, child: Text(tr('Retry'))),
             ],
           ),
         ),
@@ -204,18 +205,18 @@ class _FeedbackDirectoryScreenState extends State<FeedbackDirectoryScreen> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(
-                _isMine ? 'MY RATING' : 'RATING',
+                tr(_isMine ? 'MY RATING' : 'RATING'),
                 style: const TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: Colors.grey, letterSpacing: 0.8),
               ),
               const SizedBox(height: 4),
               Text(
-                avg == null ? '–' : avg.toStringAsFixed(1),
+                tr(avg == null ? '–' : avg.toStringAsFixed(1)),
                 style: const TextStyle(fontSize: 32, fontWeight: FontWeight.bold, color: _ink),
               ),
               _stars(avg ?? 0, size: 16),
               const SizedBox(height: 4),
               Text(
-                count == 0 ? 'No reviews yet' : '$count review${count == 1 ? '' : 's'}',
+                tr(count == 0 ? 'No reviews yet' : trf('{0} review{1}', [count, count == 1 ? '' : 's'])),
                 style: const TextStyle(fontSize: 11, color: _muted, fontWeight: FontWeight.w600),
               ),
             ],
@@ -230,7 +231,7 @@ class _FeedbackDirectoryScreenState extends State<FeedbackDirectoryScreen> {
                   padding: const EdgeInsets.symmetric(vertical: 2),
                   child: Row(
                     children: [
-                      SizedBox(width: 12, child: Text('$n', style: const TextStyle(fontSize: 10, color: _muted))),
+                      SizedBox(width: 12, child: Text(trf('{0}', [n]), style: const TextStyle(fontSize: 10, color: _muted))),
                       const Icon(Icons.star, size: 10, color: Colors.amber),
                       const SizedBox(width: 6),
                       Expanded(
@@ -247,7 +248,7 @@ class _FeedbackDirectoryScreenState extends State<FeedbackDirectoryScreen> {
                       const SizedBox(width: 6),
                       SizedBox(
                         width: 18,
-                        child: Text('$c', textAlign: TextAlign.right, style: const TextStyle(fontSize: 10, color: _muted)),
+                        child: Text(trf('{0}', [c]), textAlign: TextAlign.right, style: const TextStyle(fontSize: 10, color: _muted)),
                       ),
                     ],
                   ),
@@ -275,7 +276,7 @@ class _FeedbackDirectoryScreenState extends State<FeedbackDirectoryScreen> {
             ),
             alignment: Alignment.center,
             child: Text(
-              label,
+              tr(label),
               style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: selected ? Colors.white : const Color(0xFF475569)),
             ),
           ),
@@ -287,9 +288,9 @@ class _FeedbackDirectoryScreenState extends State<FeedbackDirectoryScreen> {
       padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
       child: Row(
         children: [
-          tab('Received (${_received.length})', false),
+          tab(trf('Received ({0})', [_received.length]), false),
           const SizedBox(width: 8),
-          tab('Given (${_given.length})', true),
+          tab(trf('Given ({0})', [_given.length]), true),
         ],
       ),
     );
@@ -314,7 +315,7 @@ class _FeedbackDirectoryScreenState extends State<FeedbackDirectoryScreen> {
               const SizedBox(width: 4),
             ],
             Text(
-              label,
+              tr(label),
               style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: selected ? Colors.white : const Color(0xFF475569)),
             ),
           ],
@@ -391,19 +392,19 @@ class _FeedbackDirectoryScreenState extends State<FeedbackDirectoryScreen> {
           Icon(LucideIcons.messageSquare, size: 40, color: Colors.grey[400]),
           const SizedBox(height: 12),
           Text(
-            anyAtAll
+            tr(anyAtAll
                 ? 'No reviews match these filters'
                 : _showGiven
                     ? 'You haven\'t reviewed anyone yet'
-                    : (_isMine ? 'No reviews yet' : '${widget.userName} has no reviews yet'),
+                    : (_isMine ? 'No reviews yet' : trf('{0} has no reviews yet', [widget.userName]))),
             textAlign: TextAlign.center,
             style: const TextStyle(fontWeight: FontWeight.bold, color: Colors.grey, fontSize: 13),
           ),
           const SizedBox(height: 4),
           Text(
-            anyAtAll
+            tr(anyAtAll
                 ? 'Try another date or star filter above'
-                : 'Reviews appear here after a completed order, when the buyer and seller rate each other.',
+                : 'Reviews appear here after a completed order, when the buyer and seller rate each other.'),
             textAlign: TextAlign.center,
             style: const TextStyle(color: Colors.grey, fontSize: 11),
           ),
@@ -451,12 +452,12 @@ class _FeedbackDirectoryScreenState extends State<FeedbackDirectoryScreen> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      otherName,
+                      tr(otherName),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12.5, color: _ink),
                     ),
-                    Text(roleLabel, style: const TextStyle(fontSize: 10, color: Colors.grey)),
+                    Text(tr(roleLabel), style: const TextStyle(fontSize: 10, color: Colors.grey)),
                   ],
                 ),
               ),
@@ -466,7 +467,7 @@ class _FeedbackDirectoryScreenState extends State<FeedbackDirectoryScreen> {
           if (feedback.isNotEmpty) ...[
             const SizedBox(height: 10),
             Text(
-              '"$feedback"',
+              trf('"{0}"', [feedback]),
               style: const TextStyle(fontSize: 12, fontStyle: FontStyle.italic, color: Color(0xFF334155), height: 1.45),
             ),
           ],
@@ -482,7 +483,7 @@ class _FeedbackDirectoryScreenState extends State<FeedbackDirectoryScreen> {
                     border: Border.all(color: const Color(0xFFDBEAFE)),
                   ),
                   child: Text(
-                    '✓ ${r['item'] ?? 'Order'} · ${r['orderNumber'] ?? ''}',
+                    trf('✓ {0} · {1}', [r['item'] ?? 'Order', r['orderNumber'] ?? '']),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: const TextStyle(fontSize: 9, fontWeight: FontWeight.bold, color: Color(0xFF1D4ED8)),
@@ -493,7 +494,7 @@ class _FeedbackDirectoryScreenState extends State<FeedbackDirectoryScreen> {
               const Spacer(),
               if (date != null)
                 Text(
-                  _formatDate(date),
+                  tr(_formatDate(date)),
                   style: const TextStyle(fontSize: 10, color: Colors.grey, fontWeight: FontWeight.bold),
                 ),
             ],

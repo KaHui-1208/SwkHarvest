@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:lucide_icons/lucide_icons.dart';
+import 'l10n/app_lang.dart';
 
 class NotificationScreen extends StatelessWidget {
   final List<Map<String, dynamic>> notifications;
@@ -56,8 +57,8 @@ class NotificationScreen extends StatelessWidget {
                       children: [
                         const Icon(LucideIcons.bell, size: 20, color: Color(0xFF059669)),
                         const SizedBox(width: 8),
-                        const Text(
-                          'Notifications',
+                        Text(
+                          tr('Notifications'),
                           style: TextStyle(
                             fontSize: 16,
                             fontWeight: FontWeight.bold,
@@ -73,7 +74,7 @@ class NotificationScreen extends StatelessWidget {
                               borderRadius: BorderRadius.circular(12),
                             ),
                             child: Text(
-                              '$unreadCount New',
+                              trf('{0} New', [unreadCount]),
                               style: const TextStyle(
                                 fontSize: 10,
                                 fontWeight: FontWeight.bold,
@@ -94,8 +95,8 @@ class NotificationScreen extends StatelessWidget {
                               minimumSize: Size.zero,
                               tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                             ),
-                            child: const Text(
-                              'Mark all read',
+                            child: Text(
+                              tr('Mark all read'),
                               style: TextStyle(
                                 color: Color(0xFF059669),
                                 fontSize: 12,
@@ -135,8 +136,8 @@ class NotificationScreen extends StatelessWidget {
                                 child: const Icon(LucideIcons.bell, size: 32, color: Color(0xFF94A3B8)),
                               ),
                               const SizedBox(height: 12),
-                              const Text(
-                                'All caught up!',
+                              Text(
+                                tr('All caught up!'),
                                 style: TextStyle(
                                   fontSize: 14,
                                   fontWeight: FontWeight.bold,
@@ -144,8 +145,8 @@ class NotificationScreen extends StatelessWidget {
                                 ),
                               ),
                               const SizedBox(height: 4),
-                              const Text(
-                                'No recent activity notifications found.',
+                              Text(
+                                tr('No recent activity notifications found.'),
                                 style: TextStyle(
                                   fontSize: 11,
                                   color: Color(0xFF94A3B8),
@@ -226,7 +227,7 @@ class NotificationScreen extends StatelessWidget {
                                           children: [
                                             Expanded(
                                               child: Text(
-                                                n['title'] ?? '',
+                                                tr(n['title'] ?? ''),
                                                 style: TextStyle(
                                                   fontSize: 12,
                                                   fontWeight: isUnread ? FontWeight.bold : FontWeight.w500,
@@ -248,7 +249,7 @@ class NotificationScreen extends StatelessWidget {
                                         ),
                                         const SizedBox(height: 4),
                                         Text(
-                                          n['message'] ?? '',
+                                          tr(n['message'] ?? ''),
                                           style: const TextStyle(
                                             fontSize: 11,
                                             color: Color(0xFF64748B),
@@ -257,7 +258,7 @@ class NotificationScreen extends StatelessWidget {
                                         ),
                                         const SizedBox(height: 6),
                                         Text(
-                                          n['time'] ?? '',
+                                          tr(n['time'] ?? ''),
                                           style: const TextStyle(
                                             fontSize: 10,
                                             fontWeight: FontWeight.w500,
