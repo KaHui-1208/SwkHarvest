@@ -14,8 +14,8 @@ const _muted = Color(0xFF64748B);
 
 const _statuses = ['pending', 'rejected', 'verified', 'unverified'];
 const _statusLabels = {
-  'pending': 'Pending',
-  'rejected': 'Rejected',
+  'pending': 'Pending admin review',
+  'rejected': 'Failed',
   'verified': 'Verified',
   'unverified': 'Unverified',
 };
@@ -289,6 +289,15 @@ class _ReviewDetailScreenState extends State<_ReviewDetailScreen> {
         : [('MyKAD front', _bytes(u['identityCardFront'])), ('MyKAD back', _bytes(u['identityCardBack']))];
     final history = ((u['history'] as List?) ?? []).map((h) => (h as Map).cast<String, dynamic>()).toList();
     final status = (u['verificationStatus'] ?? '').toString();
+    final face = ((u['faceVerification'] as Map?) ?? const {}).cast<String, dynamic>();
+    final faceStatus = (face['status'] ?? 'none').toString();
+    final distance = face['distance'] as num?;
+    // The live photos are only kept until a decision is made.
+    final livePhotos = business
+        ? const <(String, Uint8List?)>[]
+        : [('Live selfie', _bytes(u['faceSelfie'])), ('Head turn 1', _bytes(u['faceSideA'])), ('Head turn 2', _bytes(u['faceSideB']))]
+            .where((p) => p.$2 != null)
+            .toList();
 
     return ListView(
       padding: const EdgeInsets.all(16),
@@ -301,6 +310,19 @@ class _ReviewDetailScreenState extends State<_ReviewDetailScreen> {
         _row('Division', u['division']),
         _row('Status', _statusLabels[status] ?? status),
         _row('Note', u['verificationNote']),
+        if (!business && faceStatus != 'none') ...[
+          _row('Face check', const {
+                'checking': 'Checking...',
+                'verified': 'Matched',
+                'pending': 'Needs review',
+                'failed': 'Failed',
+              }[faceStatus] ??
+              faceStatus),
+          _row('Liveness', face['livenessPassed'] == true ? 'Passed (blink + head turns)' : 'Not passed'),
+          // Below 0.50 is a clear match, 0.50-0.65 borderline, above 0.65 a different person.
+          if (distance != null) _row('Face distance', '${distance.toStringAsFixed(2)}  (match ≤ 0.50 · review ≤ 0.65)'),
+          _row('Face note', face['note']),
+        ],
         const SizedBox(height: 8),
         Text(
           tr(business
@@ -318,6 +340,31 @@ class _ReviewDetailScreenState extends State<_ReviewDetailScreen> {
                   maxScale: 5,
                   child: ClipRRect(borderRadius: BorderRadius.circular(8), child: Image.memory(bytes, fit: BoxFit.contain)),
                 ),
+          const SizedBox(height: 14),
+        ],
+        if (livePhotos.isNotEmpty) ...[
+          Text(tr('LIVE FACE CHECK - compare with the MyKAD photo'), style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12)),
+          const SizedBox(height: 6),
+          Row(
+            children: [
+              for (final (label, bytes) in livePhotos)
+                Expanded(
+                  child: Padding(
+                    padding: const EdgeInsets.only(right: 6),
+                    child: Column(
+                      children: [
+                        ClipRRect(
+                          borderRadius: BorderRadius.circular(8),
+                          child: AspectRatio(aspectRatio: 3 / 4, child: Image.memory(bytes!, fit: BoxFit.cover)),
+                        ),
+                        const SizedBox(height: 4),
+                        Text(tr(label), style: const TextStyle(fontSize: 10, color: _muted)),
+                      ],
+                    ),
+                  ),
+                ),
+            ],
+          ),
           const SizedBox(height: 14),
         ],
         if (history.isNotEmpty) ...[

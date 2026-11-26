@@ -180,6 +180,8 @@ class ApiService {
     String? icFront,
     String? icBack,
     String? certificate,
+    // Live face check photos (Personal accounts): faceSelfie, faceSideA, faceSideB.
+    Map<String, String>? face,
   }) async {
     final http.Response response;
     try {
@@ -192,6 +194,7 @@ class ApiService {
               if (icFront != null) 'identityCardFront': icFront,
               if (icBack != null) 'identityCardBack': icBack,
               if (certificate != null) 'businessCertificate': certificate,
+              ...?face,
             }),
           )
           // The server reads the images (OCR), which can be slow.

@@ -7,6 +7,8 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'services/api_service.dart';
 import 'l10n/app_lang.dart';
 import 'widgets/password_strength.dart';
+import 'widgets/face_check_card.dart';
+import 'face_liveness_screen.dart';
 
 class RegistrationScreen extends StatefulWidget {
   const RegistrationScreen({super.key});
@@ -36,6 +38,9 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
   bool _obscurePassword = true;
 
   bool get _bothIcSidesUploaded => _icFrontBytes != null && _icBackBytes != null;
+  // Personal accounts: live selfie check (blink + head turns), compared with
+  // the MyKAD photo by the server.
+  FaceCheckResult? _faceCheck;
   
   // Step 1 Controllers
   final _nameController = TextEditingController();
@@ -393,6 +398,10 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
         setState(() => _errorMessage = 'Please tap "Scan & Verify" to read your IC');
         return;
       }
+      if (FaceLivenessScreen.isSupported && _faceCheck == null) {
+        setState(() => _errorMessage = 'Please complete the live face check');
+        return;
+      }
     } else { // Business SSM
       if (_idController.text.trim().isEmpty) {
         setState(() => _errorMessage = 'Please enter your SSM Business Registration Number');
@@ -490,6 +499,8 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
           'data': _bizCertDataUrl,
           'fileName': _bizCertName ?? 'ssm_certificate',
         },
+      // Live face check photos (Personal only; never sent for business).
+      if (_role == 'personal' && _faceCheck != null) ..._faceCheck!.toJson(),
     };
 
     setState(() => _isSubmitting = true);
@@ -535,7 +546,9 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
               const SizedBox(height: 8),
               Text(tr(switch ((result['user'] as Map?)?['verificationStatus']) {
                 'verified' => trf('Your {0} SwkHarvest account has been created.', [_role == "personal" ? tr("Personal (MyKad verified)") : tr("Business (SSM verified)")]),
-                'pending' => 'Your SwkHarvest account has been created and is waiting for an admin check (Pending verification).',
+                'pending' when (result['user'] as Map?)?['faceVerificationStatus'] == 'checking' =>
+                  'Your SwkHarvest account has been created. We are checking your face against your MyKAD - you will get a notification in a minute or two.',
+                'pending' => 'Your SwkHarvest account has been created and is waiting for an admin check (Pending admin review).',
                 _ => trf('Your SwkHarvest account has been created, but it is not verified yet. ' '{0}', [(result['user'] as Map?)?['verificationNote'] ?? '']),
               })),
             ],
@@ -1041,6 +1054,20 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
                 ),
               ),
             ],
+          ),
+          const SizedBox(height: 16),
+          Text(
+            tr('LIVE FACE CHECK *'),
+            style: TextStyle(fontWeight: FontWeight.bold, fontSize: 11, color: Colors.grey),
+          ),
+          const SizedBox(height: 6),
+          FaceCheckCard(
+            result: _faceCheck,
+            enabled: !_isScanning && !_isSubmitting,
+            onDone: (r) => setState(() {
+              _faceCheck = r;
+              _errorMessage = '';
+            }),
           ),
         ],
         if (_role == 'business') ...[

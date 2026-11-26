@@ -9666,8 +9666,9 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
     final String status = (_myAccount['verificationStatus'] ?? (verified ? 'verified' : 'unverified')).toString();
     final String statusLabel = switch (status) {
       'verified' => 'Verified',
-      'pending' => 'Pending verification',
-      'rejected' => 'Verification rejected',
+      'pending' when _myAccount['faceVerificationStatus'] == 'checking' => 'Checking your face...',
+      'pending' => 'Pending admin review',
+      'rejected' => 'Verification failed',
       _ => 'Not verified',
     };
     final String credentials = maskedId.isNotEmpty ? '$idLabel $maskedId · $statusLabel' : '-';

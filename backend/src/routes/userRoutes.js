@@ -151,6 +151,8 @@ const ownAccount = (user) => ({
   verified: user.verified === true,
   verificationStatus: user.verificationStatus || (user.verified ? 'verified' : 'unverified'),
   verificationNote: user.verificationNote || '',
+  faceVerificationStatus: (user.faceVerification && user.faceVerification.status) || 'none',
+  faceVerificationNote: (user.faceVerification && user.faceVerification.note) || '',
   isAdmin: user.isAdmin === true,
   profilePhoto: user.profilePhoto || '',
   memberSince: user.createdAt,
@@ -187,6 +189,10 @@ router.put('/me/verification', async (req, res) => {
         certificate: dataOf(req.body.businessCertificate),
         name: user.name,
         entityName: user.entityName,
+        // Live face check photos (Personal accounts; see utils/faceMatch.js)
+        selfie: dataOf(req.body.faceSelfie),
+        sideA: dataOf(req.body.faceSideA),
+        sideB: dataOf(req.body.faceSideB),
         excludeId: user._id,
       });
     } catch (error) {
@@ -209,7 +215,10 @@ router.put('/me/verification', async (req, res) => {
       { _id: user._id },
       { $push: { verificationHistory: { ...verificationHistory[0], by: 'user' } } }
     );
-    if (identity.verificationStatus === 'pending') {
+    const faceChecking = identity.faceVerification && identity.faceVerification.status === 'checking';
+    if (faceChecking) {
+      require('../utils/faceJobs').queueFaceCheck(user._id);
+    } else if (identity.verificationStatus === 'pending') {
       notifyAdmins('Account to verify', `${user.name} (${user.email}) rescanned: ${identity.verificationNote}`);
     }
 

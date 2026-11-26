@@ -50,3 +50,6 @@ backend/.env
 backend/firebase-service-account.json
 backend/*firebase-adminsdk*.json
 .env
+
+# Installed packages - rebuilt with "npm install" (Render does this itself)
+node_modules/

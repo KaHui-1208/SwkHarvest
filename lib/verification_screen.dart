@@ -7,6 +7,8 @@ import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import 'services/api_service.dart';
 import 'widgets/center_notice.dart';
+import 'widgets/face_check_card.dart';
+import 'face_liveness_screen.dart';
 import 'l10n/app_lang.dart';
 
 const _green = Color(0xFF059669);
@@ -34,10 +36,12 @@ class _VerificationScreenState extends State<VerificationScreen> {
 
   Uint8List? _frontBytes, _backBytes, _certBytes;
   String? _frontUrl, _backUrl, _certUrl;
+  FaceCheckResult? _face; // Personal accounts: live selfie check
   bool _busy = false;
 
   bool get _isBusiness => widget.account['accountType'] == 'business';
   String get _status => (widget.account['verificationStatus'] ?? 'unverified').toString();
+  String get _faceStatus => (widget.account['faceVerificationStatus'] ?? 'none').toString();
 
   @override
   void dispose() {
@@ -124,6 +128,9 @@ class _VerificationScreenState extends State<VerificationScreen> {
     if (_isBusiness ? _certUrl == null : (_frontUrl == null || _backUrl == null)) {
       return _error(_isBusiness ? 'Scan your SSM certificate.' : 'Scan both the front and the back of your MyKAD.');
     }
+    if (!_isBusiness && FaceLivenessScreen.isSupported && _face == null) {
+      return _error('Please complete the live face check.');
+    }
     setState(() => _busy = true);
     try {
       final res = await ApiService.resubmitVerification(
@@ -131,6 +138,7 @@ class _VerificationScreenState extends State<VerificationScreen> {
         icFront: _frontUrl,
         icBack: _backUrl,
         certificate: _certUrl,
+        face: _isBusiness ? null : _face?.toJson(),
       );
       if (!mounted) return;
       final account = (res['account'] as Map?)?.cast<String, dynamic>() ?? {};
@@ -155,11 +163,15 @@ class _VerificationScreenState extends State<VerificationScreen> {
     final note = (widget.account['verificationNote'] ?? '').toString();
     final (Color bg, Color fg, IconData icon, String label) = switch (_status) {
       'verified' => (const Color(0xFFECFDF5), const Color(0xFF047857), LucideIcons.badgeCheck, 'Verified'),
-      'pending' => (const Color(0xFFFFFBEB), const Color(0xFFB45309), LucideIcons.clock, 'Pending verification'),
-      'rejected' => (const Color(0xFFFEF2F2), const Color(0xFFB91C1C), LucideIcons.xCircle, 'Verification rejected'),
+      // The background face check is still running (see backend faceJobs.js).
+      'pending' when _faceStatus == 'checking' =>
+        (const Color(0xFFEFF6FF), const Color(0xFF1D4ED8), LucideIcons.scanFace, 'Checking your face...'),
+      'pending' => (const Color(0xFFFFFBEB), const Color(0xFFB45309), LucideIcons.clock, 'Pending admin review'),
+      'rejected' => (const Color(0xFFFEF2F2), const Color(0xFFB91C1C), LucideIcons.xCircle, 'Verification failed'),
       _ => (const Color(0xFFF1F5F9), _muted, LucideIcons.shieldAlert, 'Not verified'),
     };
-    final canRescan = _status != 'verified';
+    // Not while the face check is still running (its result is on the way).
+    final canRescan = _status != 'verified' && _faceStatus != 'checking';
 
     return Scaffold(
       backgroundColor: Colors.white,
@@ -226,6 +238,8 @@ class _VerificationScreenState extends State<VerificationScreen> {
                 _imageBox('Front of MyKAD', _frontBytes, () => _pick(0)),
                 const SizedBox(height: 10),
                 _imageBox('Back of MyKAD', _backBytes, () => _pick(1)),
+                const SizedBox(height: 10),
+                FaceCheckCard(result: _face, enabled: !_busy, onDone: (r) => setState(() => _face = r)),
               ],
               const SizedBox(height: 20),
               SizedBox(

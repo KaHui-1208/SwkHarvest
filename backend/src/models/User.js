@@ -120,6 +120,34 @@ const userSchema = new mongoose.Schema(
     },
     // 'ocr', 'legacy' (verified before 22 Nov 2026) or an admin's user id
     verifiedBy: { type: String, default: '' },
+    // Live selfie check for Personal (MyKad) accounts - see utils/faceMatch.js.
+    //   checking  waiting for / running the background check
+    //   verified  live + face matched the MyKAD photo
+    //   pending   borderline match / engine unavailable: an admin decides
+    //   failed    not live, or a different face (user retries from Profile)
+    //   none      no face check (business accounts, older accounts)
+    // ocrStatus / ocrNote keep the MyKAD OCR result so the final status can
+    // be worked out when the background check finishes.
+    faceVerification: {
+      status: {
+        type: String,
+        enum: ['none', 'checking', 'verified', 'pending', 'failed'],
+        default: 'none',
+      },
+      note: { type: String, default: '' },
+      distance: { type: Number, default: null },
+      livenessPassed: { type: Boolean, default: false },
+      liveness: { type: Object, default: null },
+      engine: { type: String, default: '' },
+      checkedAt: { type: Date, default: null },
+      ocrStatus: { type: String, default: '' },
+      ocrNote: { type: String, default: '' },
+    },
+    // The three live photos (data URLs). Kept only while the check runs or
+    // an admin still has to look at them; deleted once decided.
+    faceSelfie: { type: String, default: '', select: false },
+    faceSideA: { type: String, default: '', select: false },
+    faceSideB: { type: String, default: '', select: false },
     // Company / organisation name (business only)
     entityName: {
       type: String,

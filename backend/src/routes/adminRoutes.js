@@ -23,6 +23,14 @@ const summary = (u) => ({
   verificationNote: u.verificationNote || '',
   verifiedBy: u.verifiedBy || '',
   verifiedAt: u.verifiedAt,
+  // Live selfie check (Personal accounts): distance <= 0.5 is a clear match.
+  faceVerification: {
+    status: (u.faceVerification && u.faceVerification.status) || 'none',
+    note: (u.faceVerification && u.faceVerification.note) || '',
+    distance: u.faceVerification ? u.faceVerification.distance : null,
+    livenessPassed: Boolean(u.faceVerification && u.faceVerification.livenessPassed),
+    checkedAt: u.faceVerification ? u.faceVerification.checkedAt : null,
+  },
   createdAt: u.createdAt,
   updatedAt: u.updatedAt,
 });
@@ -49,7 +57,7 @@ router.get('/verifications', async (req, res) => {
 // GET /api/admin/verifications/:id  -> the account with its card images and history
 router.get('/verifications/:id', async (req, res) => {
   try {
-    const user = await User.findById(req.params.id).select('+verificationHistory');
+    const user = await User.findById(req.params.id).select('+verificationHistory +faceSelfie +faceSideA +faceSideB');
     if (!user) return res.status(404).json({ success: false, message: 'Account not found' });
     return res.json({
       success: true,
@@ -58,6 +66,10 @@ router.get('/verifications/:id', async (req, res) => {
         identityCardFront: user.identityCardFront?.data || '',
         identityCardBack: user.identityCardBack?.data || '',
         businessCertificate: user.businessCertificate?.data || '',
+        // Kept only until a decision is made (then deleted).
+        faceSelfie: user.faceSelfie || '',
+        faceSideA: user.faceSideA || '',
+        faceSideB: user.faceSideB || '',
         history: user.verificationHistory || [],
       },
     });
@@ -89,6 +101,15 @@ const decide = async (req, res, status) => {
     user.verificationNote = note;
     user.verifiedAt = status === 'verified' ? new Date() : null;
     user.verifiedBy = status === 'verified' ? req.user.email : '';
+    // The admin's decision also settles the face check (a background check
+    // still running won't override it), and the live photos are deleted.
+    if (user.verificationType === 'ic' && user.faceVerification && user.faceVerification.status !== 'none') {
+      user.faceVerification.status = status === 'verified' ? 'verified' : 'failed';
+      user.faceVerification.note = note;
+    }
+    user.faceSelfie = '';
+    user.faceSideA = '';
+    user.faceSideB = '';
     await user.save();
     await User.updateOne(
       { _id: user._id },

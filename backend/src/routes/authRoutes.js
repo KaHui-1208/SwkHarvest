@@ -16,6 +16,7 @@ const { hashId, hashImage } = require('../utils/idHash');
 const { notifyAdmins } = require('../utils/verification');
 const { checkImageSize, ocrTextFrom, hasMykadWords, hasSsmWords, nameMatches } = require('../utils/documentCheck');
 const requireAuth = require('../middleware/requireAuth');
+const { queueFaceCheck } = require('../utils/faceJobs');
 
 const RESET_CODE_MINUTES = 15;
 const RESET_MAX_ATTEMPTS = 5;
@@ -105,6 +106,8 @@ const publicUser = (user) => ({
   verified: user.verified,
   verificationStatus: user.verificationStatus || (user.verified ? 'verified' : 'unverified'),
   verificationNote: user.verificationNote || '',
+  faceVerificationStatus: (user.faceVerification && user.faceVerification.status) || 'none',
+  faceVerificationNote: (user.faceVerification && user.faceVerification.note) || '',
   isAdmin: user.isAdmin === true,
   hasIdentityCardFront: Boolean(
     user.identityCardFront && user.identityCardFront.data
@@ -232,7 +235,13 @@ const checkIdFormatAndDuplicate = async (type, idNumber, excludeId = null) => {
 // certificate (its printed words) and show the registered name. If the
 // number matches but one of these fails, the account is 'pending' (OCR is
 // not perfect, so an admin decides) rather than refused.
-const checkIdentity = async ({ type, idNumber, front, back, certificate, name, entityName, excludeId = null }) => {
+// Personal accounts also send three live photos from the app's face check
+// (selfie, sideA, sideB). They are checked in the background (utils/faceJobs):
+// a MyKAD that passes OCR is saved as 'pending' with faceVerification
+// 'checking' until the face check decides.
+const MAX_LIVE_PHOTO_BYTES = 2 * 1024 * 1024;
+
+const checkIdentity = async ({ type, idNumber, front, back, certificate, name, entityName, selfie, sideA, sideB, excludeId = null }) => {
   const id = await checkIdFormatAndDuplicate(type, idNumber, excludeId);
 
   const images =
@@ -342,7 +351,53 @@ const checkIdentity = async ({ type, idNumber, front, back, certificate, name, e
     }
   }
 
+  // Live face check (Personal / MyKAD only - SSM is unchanged).
+  let face = {};
+  if (type === 'ic') {
+    const live = [selfie, sideA, sideB].map(dataUrlToBuffer);
+    const hasLive = live.every(Boolean);
+    if (hasLive) {
+      if (live.some((b) => b.length > MAX_LIVE_PHOTO_BYTES)) {
+        throw new IdentityError(400, 'The face check photos are too large. Please do the face check again.');
+      }
+      const liveHashes = live.map(hashImage);
+      if (new Set(liveHashes).size < live.length) {
+        throw new IdentityError(400, 'The face check photos are all the same picture. Please do the live face check again.');
+      }
+      if (await User.exists({ documentHashes: { $in: liveHashes }, ...(excludeId ? { _id: { $ne: excludeId } } : {}) })) {
+        throw new IdentityError(409, 'These face check photos were already used for another account. Please do the face check again.');
+      }
+      documentHashes.push(...liveHashes);
+    }
+    const ocrStatus = status;
+    const ocrNote = note;
+    if (status !== 'verified') {
+      // The MyKAD itself has to be rescanned first; the selfie isn't kept.
+      face = { faceVerification: { status: 'none', note: '', ocrStatus, ocrNote }, faceSelfie: '', faceSideA: '', faceSideB: '' };
+    } else if (hasLive) {
+      status = 'pending';
+      note = 'Your MyKAD matched. We are now checking your face against your MyKAD photo - this takes a minute or two.';
+      face = {
+        faceVerification: { status: 'checking', note: '', ocrStatus, ocrNote },
+        faceSelfie: selfie,
+        faceSideA: sideA,
+        faceSideB: sideB,
+      };
+    } else {
+      // e.g. an older app or the web version, which can't do the live check.
+      status = 'pending';
+      note = 'Your MyKAD matched, but no live face check was done. An admin will review your account.';
+      face = {
+        faceVerification: { status: 'pending', note: 'No live face check was done.', ocrStatus, ocrNote },
+        faceSelfie: '',
+        faceSideA: '',
+        faceSideB: '',
+      };
+    }
+  }
+
   return {
+    ...face,
     idNumber: id.display,
     idHash: id.idHash,
     documentHashes,
@@ -372,6 +427,9 @@ router.post('/register', async (req, res) => {
       identityCardFront,
       identityCardBack,
       businessCertificate,
+      faceSelfie,
+      faceSideA,
+      faceSideB,
     } = req.body;
     // Note: a 'verified' value sent by the app is ignored on purpose. The
     // server decides (checkIdentity).
@@ -431,6 +489,9 @@ router.post('/register', async (req, res) => {
       certificate: businessCertificate && businessCertificate.data,
       name,
       entityName,
+      selfie: faceSelfie,
+      sideA: faceSideA,
+      sideB: faceSideB,
     });
 
     const hashedPassword = await bcrypt.hash(String(password), 10);
@@ -475,7 +536,10 @@ router.post('/register', async (req, res) => {
 
     // MyKad and SSM are both decided automatically now, so this no longer
     // happens at registration; kept in case a manual 'pending' step returns.
-    if (identity.verificationStatus === 'pending') {
+    const faceChecking = identity.faceVerification && identity.faceVerification.status === 'checking';
+    if (faceChecking) {
+      queueFaceCheck(user._id);
+    } else if (identity.verificationStatus === 'pending') {
       notifyAdmins('New account to verify', `${user.name} (${user.email}) registered: ${identity.verificationNote}`);
     }
 
@@ -484,7 +548,9 @@ router.post('/register', async (req, res) => {
       message:
         identity.verificationStatus === 'verified'
           ? 'Registration successful. Your account is verified.'
-          : identity.verificationStatus === 'pending'
+          : faceChecking
+            ? 'Registration successful. We are checking your face against your MyKAD - you will get a notification in a minute or two.'
+            : identity.verificationStatus === 'pending'
             ? 'Registration successful. Your documents are waiting for an admin check.'
             : `Registration successful, but your account is not verified yet. ${identity.verificationNote}`,
       user: publicUser(user),
