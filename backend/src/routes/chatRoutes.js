@@ -5,7 +5,7 @@ const Message = require('../models/Message');
 const User = require('../models/User');
 const Request = require('../models/Request');
 const Order = require('../models/Order');
-const { createOrderFromDeal, publicOrder } = require('./orderRoutes');
+const { createOrderFromDeal, dealSides, publicOrder } = require('./orderRoutes');
 const { notify, rm } = require('../utils/notify');
 const Notification = require('../models/Notification');
 const { requireVerified } = require('../utils/verification');
@@ -271,16 +271,23 @@ router.post('/:id/messages', async (req, res) => {
 
     let location;
     let deal;
-    if (isDeal && !requireVerified(req, res, 'send deal proposals')) return;
     if (isDeal) {
       // In a chat started from a sourcing request, the item is always the
-      // request's title - whatever the app sent is ignored.
+      // request's title - whatever the app sent is ignored - and the person
+      // who posted the request is always the buyer.
       const linked = conversation.request?.title ? conversation.request : null;
       const parsed = parseDeal(linked ? { ...req.body.deal, item: linked.title } : req.body.deal);
       if (parsed.error) {
         return res.status(400).json({ success: false, message: parsed.error });
       }
-      deal = linked ? { ...parsed.deal, requestId: linked.id } : parsed.deal;
+      let proposerRole = req.body.deal?.proposerRole === 'buyer' ? 'buyer' : 'seller';
+      if (linked) {
+        const request = await Request.findById(linked.id).select('buyerEmail');
+        if (request) proposerRole = request.buyerEmail === email ? 'buyer' : 'seller';
+      }
+      // Only verified accounts can SELL; anyone can offer to buy.
+      if (proposerRole === 'seller' && !requireVerified(req, res, 'send deal proposals to sell')) return;
+      deal = { ...(linked ? { ...parsed.deal, requestId: linked.id } : parsed.deal), proposerRole };
     } else if (isLocation) {
       const lat = Number(req.body.location?.lat);
       const lng = Number(req.body.location?.lng);
@@ -327,8 +334,11 @@ router.post('/:id/messages', async (req, res) => {
       await notify(other, {
         type: 'order',
         target: 'chat',
-        title: 'New Deal Proposal',
-        message: `${senderName} proposed a deal: ${deal.quantity} ${deal.unit} ${deal.item} for ${rm(deal.totalPrice)}. Open Messages to accept or reject it.`,
+        title: deal.proposerRole === 'buyer' ? 'New Purchase Offer' : 'New Deal Proposal',
+        message:
+          deal.proposerRole === 'buyer'
+            ? `${senderName} wants to buy ${deal.quantity} ${deal.unit} ${deal.item} from you for ${rm(deal.totalPrice)}. Open Messages to accept or reject it.`
+            : `${senderName} proposed a deal: ${deal.quantity} ${deal.unit} ${deal.item} for ${rm(deal.totalPrice)}. Open Messages to accept or reject it.`,
       });
     } else {
       await notify(other, {
@@ -362,9 +372,6 @@ router.post('/:id/messages/:messageId/respond', async (req, res) => {
     if (action !== 'accept' && action !== 'reject') {
       return res.status(400).json({ success: false, message: "action must be 'accept' or 'reject'" });
     }
-    // Accepting a deal creates an order (and a payment to the seller).
-    if (action === 'accept' && !requireVerified(req, res, 'accept deals')) return;
-
     const conversation = await loadOwnConversation(req.params.id, email, res);
     if (!conversation) return;
 
@@ -380,6 +387,10 @@ router.post('/:id/messages/:messageId/respond', async (req, res) => {
     if (message.senderEmail === email) {
       return res.status(403).json({ success: false, message: 'You cannot answer your own deal' });
     }
+    // Accepting makes an order. Whoever ends up SELLING must be verified
+    // (here: the responder, when the proposer offered to buy).
+    const sides = dealSides(message, email);
+    if (action === 'accept' && sides.sellerEmail === email && !requireVerified(req, res, 'accept offers to buy from you')) return;
 
     // Only flip a deal that is still pending, so two taps can't both win.
     const status = action === 'accept' ? 'accepted' : 'rejected';
@@ -398,7 +409,7 @@ router.post('/:id/messages/:messageId/respond', async (req, res) => {
       order = await createOrderFromDeal({
         message: updated,
         conversationId: conversation._id,
-        buyerEmail: email,
+        responderEmail: email,
         names: withPlainMaps(conversation).names,
       });
     }
@@ -410,8 +421,9 @@ router.post('/:id/messages/:messageId/respond', async (req, res) => {
       respondedAt
     );
 
-    // Automatic follow-up from the seller's side: the buyer chooses how to pay
-    // (online / cash) and, for delivery, where to deliver.
+    // Automatic follow-up from the seller's side (whoever sells, not always
+    // the proposer): the buyer chooses how to pay (online / cash) and, for
+    // delivery, where to deliver.
     let checkoutMessage = null;
     if (order && order.checkoutStatus === 'pending') {
       checkoutMessage = await Message.findOne({ type: 'checkout', 'checkout.order': order._id });
@@ -419,7 +431,7 @@ router.post('/:id/messages/:messageId/respond', async (req, res) => {
         const at = new Date(respondedAt.getTime() + 1);
         checkoutMessage = await Message.create({
           conversation: conversation._id,
-          senderEmail: updated.senderEmail,
+          senderEmail: order.sellerEmail,
           type: 'checkout',
           text: '',
           checkout: {
@@ -436,7 +448,7 @@ router.post('/:id/messages/:messageId/respond', async (req, res) => {
         });
         await bumpConversation(
           conversation,
-          updated.senderEmail,
+          order.sellerEmail,
           order.method === 'delivery' ? '🧾 Choose payment & delivery address' : '🧾 Choose payment method',
           at
         );
@@ -452,7 +464,9 @@ router.post('/:id/messages/:messageId/respond', async (req, res) => {
       title: status === 'accepted' ? 'Deal Accepted' : 'Deal Rejected',
       message:
         status === 'accepted'
-          ? `${responderName} accepted your deal for ${dealText}. Order ${order ? order.orderNumber : ''} is in My Contract, waiting for them to choose payment${order && order.method === 'delivery' ? ' and delivery address' : ''}.`
+          ? order && order.buyerEmail === updated.senderEmail
+            ? `${responderName} accepted your offer to buy ${dealText}. Order ${order.orderNumber} is in My Order: open the chat to choose how to pay${order.method === 'delivery' ? ' and where to deliver' : ''}.`
+            : `${responderName} accepted your deal for ${dealText}. Order ${order ? order.orderNumber : ''} is in My Contract, waiting for them to choose payment${order && order.method === 'delivery' ? ' and delivery address' : ''}.`
           : `${responderName} rejected your deal for ${dealText}.`,
     });
 

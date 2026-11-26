@@ -123,8 +123,9 @@ const userSchema = new mongoose.Schema(
     // Live selfie check for Personal (MyKad) accounts - see utils/faceMatch.js.
     //   checking  waiting for / running the background check
     //   verified  live + face matched the MyKAD photo
-    //   pending   borderline match / engine unavailable: an admin decides
-    //   failed    not live, or a different face (user retries from Profile)
+    //   failed    not live, a different face, or no photo found on the
+    //             MyKAD (user retries from Profile)
+    //   pending   only on accounts from before the check became automatic
     //   none      no face check (business accounts, older accounts)
     // ocrStatus / ocrNote keep the MyKAD OCR result so the final status can
     // be worked out when the background check finishes.
@@ -142,6 +143,10 @@ const userSchema = new mongoose.Schema(
       checkedAt: { type: Date, default: null },
       ocrStatus: { type: String, default: '' },
       ocrNote: { type: String, default: '' },
+      // When the user agreed to the live selfie on the app's consent screen.
+      consentAt: { type: Date, default: null },
+      // Engine failures so far for this check (it is retried automatically).
+      attempts: { type: Number, default: 0 },
     },
     // The three live photos (data URLs). Kept only while the check runs or
     // an admin still has to look at them; deleted once decided.

@@ -3,7 +3,7 @@ const assert = require('node:assert');
 const fs = require('fs');
 const path = require('path');
 
-const { decide, verifyFace, MATCH_MAX, REVIEW_MAX } = require('../src/utils/faceMatch');
+const { decide, verifyFace, MATCH_MAX } = require('../src/utils/faceMatch');
 const { combine } = require('../src/utils/faceJobs');
 
 // A fake 128-number face descriptor; `shift` moves it by exactly that distance.
@@ -28,15 +28,16 @@ test('a live person whose face matches the MyKAD photo is verified', () => {
   assert.ok(r.distance <= MATCH_MAX);
 });
 
-test('a borderline match goes to admin review', () => {
-  const r = decide(live({ icFaces: [face(0, (MATCH_MAX + REVIEW_MAX) / 2)] }));
-  assert.strictEqual(r.status, 'pending');
-});
-
-test('a clearly different face fails', () => {
-  const r = decide(live({ icFaces: [face(0, REVIEW_MAX + 0.2)] }));
+test('decided automatically with one cut-off: at it verified, just above it failed', () => {
+  assert.strictEqual(decide(live({ icFaces: [face(0, MATCH_MAX)] })).status, 'verified');
+  const r = decide(live({ icFaces: [face(0, MATCH_MAX + 0.01)] }));
   assert.strictEqual(r.status, 'failed');
   assert.match(r.note, /does not match/);
+});
+
+test('no result ever waits for an admin', () => {
+  const cases = [live(), live({ icFaces: [] }), live({ icFaces: [face(0, 0.6)] }), live({ selfieFaces: [] }), live({ sideBFaces: [face(0.3, 0.2)] })];
+  for (const c of cases) assert.ok(['verified', 'failed'].includes(decide(c).status));
 });
 
 test('the largest face on the MyKAD (the main portrait) is used, not the small ghost photo', () => {
@@ -44,8 +45,10 @@ test('the largest face on the MyKAD (the main portrait) is used, not the small g
   assert.strictEqual(r.status, 'verified');
 });
 
-test('no face found on the MyKAD goes to admin review', () => {
-  assert.strictEqual(decide(live({ icFaces: [] })).status, 'pending');
+test('no face found on the MyKAD fails and asks to rescan the front', () => {
+  const r = decide(live({ icFaces: [] }));
+  assert.strictEqual(r.status, 'failed');
+  assert.match(r.note, /Rescan the FRONT/);
 });
 
 test('liveness: the head must turn to both sides', () => {
@@ -73,7 +76,6 @@ test('liveness: exactly one face, big enough, in each live photo', () => {
 test('final status combines the MyKAD OCR result and the face result', () => {
   const ok = { status: 'verified', note: 'Your face matched the photo on your MyKAD.' };
   assert.strictEqual(combine('verified', '', ok).status, 'verified');
-  assert.strictEqual(combine('verified', '', { status: 'pending', note: 'x' }).status, 'pending');
   assert.strictEqual(combine('verified', '', { status: 'failed', note: 'x' }).status, 'rejected');
   // MyKAD itself not verified: that result stands, whatever the face says
   assert.strictEqual(combine('unverified', 'rescan', ok).status, 'unverified');

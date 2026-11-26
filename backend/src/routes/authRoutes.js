@@ -17,6 +17,7 @@ const { notifyAdmins } = require('../utils/verification');
 const { checkImageSize, ocrTextFrom, hasMykadWords, hasSsmWords, nameMatches } = require('../utils/documentCheck');
 const requireAuth = require('../middleware/requireAuth');
 const { queueFaceCheck } = require('../utils/faceJobs');
+const { enabled: faceCheckEnabled } = require('../utils/faceMatch');
 
 const RESET_CODE_MINUTES = 15;
 const RESET_MAX_ATTEMPTS = 5;
@@ -241,7 +242,7 @@ const checkIdFormatAndDuplicate = async (type, idNumber, excludeId = null) => {
 // 'checking' until the face check decides.
 const MAX_LIVE_PHOTO_BYTES = 2 * 1024 * 1024;
 
-const checkIdentity = async ({ type, idNumber, front, back, certificate, name, entityName, selfie, sideA, sideB, excludeId = null }) => {
+const checkIdentity = async ({ type, idNumber, front, back, certificate, name, entityName, selfie, sideA, sideB, faceConsent, faceConsentAt, excludeId = null }) => {
   const id = await checkIdFormatAndDuplicate(type, idNumber, excludeId);
 
   const images =
@@ -356,6 +357,13 @@ const checkIdentity = async ({ type, idNumber, front, back, certificate, name, e
   if (type === 'ic') {
     const live = [selfie, sideA, sideB].map(dataUrlToBuffer);
     const hasLive = live.every(Boolean);
+    // The app asks for consent before opening the camera; never take face
+    // photos without it.
+    const consented = faceConsent === true || faceConsent === 'true';
+    if (hasLive && !consented) {
+      throw new IdentityError(400, 'Please agree to the live selfie check before taking the face photos.');
+    }
+    const consentAt = hasLive ? (Number.isNaN(Date.parse(faceConsentAt)) ? new Date() : new Date(faceConsentAt)) : null;
     if (hasLive) {
       if (live.some((b) => b.length > MAX_LIVE_PHOTO_BYTES)) {
         throw new IdentityError(400, 'The face check photos are too large. Please do the face check again.');
@@ -371,28 +379,28 @@ const checkIdentity = async ({ type, idNumber, front, back, certificate, name, e
     }
     const ocrStatus = status;
     const ocrNote = note;
+    const noPhotos = { faceSelfie: '', faceSideA: '', faceSideB: '' };
     if (status !== 'verified') {
       // The MyKAD itself has to be rescanned first; the selfie isn't kept.
-      face = { faceVerification: { status: 'none', note: '', ocrStatus, ocrNote }, faceSelfie: '', faceSideA: '', faceSideB: '' };
+      face = { faceVerification: { status: 'none', note: '', ocrStatus, ocrNote }, ...noPhotos };
+    } else if (!faceCheckEnabled()) {
+      // FACE_VERIFICATION=off (emergency switch): the MyKAD OCR result stands.
+      face = { faceVerification: { status: 'none', note: 'Face check switched off', ocrStatus, ocrNote }, ...noPhotos };
     } else if (hasLive) {
+      // Decided automatically in the background (utils/faceJobs.js).
       status = 'pending';
       note = 'Your MyKAD matched. We are now checking your face against your MyKAD photo - this takes a minute or two.';
       face = {
-        faceVerification: { status: 'checking', note: '', ocrStatus, ocrNote },
+        faceVerification: { status: 'checking', note: '', ocrStatus, ocrNote, consentAt, attempts: 0 },
         faceSelfie: selfie,
         faceSideA: sideA,
         faceSideB: sideB,
       };
     } else {
       // e.g. an older app or the web version, which can't do the live check.
-      status = 'pending';
-      note = 'Your MyKAD matched, but no live face check was done. An admin will review your account.';
-      face = {
-        faceVerification: { status: 'pending', note: 'No live face check was done.', ocrStatus, ocrNote },
-        faceSelfie: '',
-        faceSideA: '',
-        faceSideB: '',
-      };
+      status = 'unverified';
+      note = 'Your MyKAD matched. To finish verifying, do the live face check in the SwkHarvest phone app (Profile > Verification).';
+      face = { faceVerification: { status: 'none', note: 'No live face check was done.', ocrStatus, ocrNote }, ...noPhotos };
     }
   }
 
@@ -430,6 +438,8 @@ router.post('/register', async (req, res) => {
       faceSelfie,
       faceSideA,
       faceSideB,
+      faceConsent,
+      faceConsentAt,
     } = req.body;
     // Note: a 'verified' value sent by the app is ignored on purpose. The
     // server decides (checkIdentity).
@@ -492,6 +502,8 @@ router.post('/register', async (req, res) => {
       selfie: faceSelfie,
       sideA: faceSideA,
       sideB: faceSideB,
+      faceConsent,
+      faceConsentAt,
     });
 
     const hashedPassword = await bcrypt.hash(String(password), 10);

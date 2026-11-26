@@ -18,13 +18,14 @@
 const path = require('path');
 const { fork } = require('child_process');
 
-// Face "distance" between two photos: below about 0.5 is usually the same
-// person. A MyKad portrait is small and printed under a hologram, so scores
-// against it are worse than selfie-to-selfie; borderline results go to an
-// admin instead of failing. Tune in backend/.env if needed.
+// Face "distance" between two photos: lower = more alike. Decided fully
+// automatically with ONE cut-off (no admin step):
+//   <= FACE_MATCH_MAX  verified      above  failed (the user can retry)
+// 0.55: in testing, different people were never closer than 0.536 and the
+// same person scored 0.35-0.38; face-api itself suggests 0.6. Lower it to
+// be stricter, raise it if real users are wrongly failed (backend/.env).
 const num = (value, fallback) => (value != null && value !== '' && Number.isFinite(Number(value)) ? Number(value) : fallback);
-const MATCH_MAX = num(process.env.FACE_MATCH_MAX, 0.5); // <= verified
-const REVIEW_MAX = num(process.env.FACE_REVIEW_MAX, 0.65); // <= pending admin review; above: failed
+const MATCH_MAX = num(process.env.FACE_MATCH_MAX, 0.55);
 const SAME_PERSON_MAX = 0.55; // selfie vs the two head-turn photos
 const TURN_MIN = 0.12; // how far the nose must move off-centre for a head turn
 const FRONTAL_MAX = 0.15; // the straight-on selfie
@@ -60,7 +61,7 @@ const singleFace = (faces, label) => {
 // The decision, from the measured faces (pure, so it can be unit tested).
 //   { selfieFaces, sideAFaces, sideBFaces, icFaces }: arrays of
 //     { width, imageWidth, yaw, descriptor }
-//   -> { status: 'verified' | 'pending' | 'failed', note, distance, liveness }
+//   -> { status: 'verified' | 'failed', note, distance, liveness }
 const decide = ({ selfieFaces, sideAFaces, sideBFaces, icFaces }) => {
   const RETRY = 'Do the face check again in good light, with only your face in the camera.';
   const liveness = { passed: false, yawSelfie: null, yawA: null, yawB: null, sameA: null, sameB: null };
@@ -100,8 +101,8 @@ const decide = ({ selfieFaces, sideAFaces, sideBFaces, icFaces }) => {
   const ic = Array.isArray(icFaces) ? largestFirst(icFaces) : [];
   if (ic.length === 0) {
     return {
-      status: 'pending',
-      note: 'The live check passed, but we could not find the photo on your MyKAD. An admin will compare them.',
+      status: 'failed',
+      note: 'The live check passed, but we could not find your photo on the MyKAD. Rescan the FRONT of your MyKAD in Profile > Verification: flat, in good light, no glare on the photo.',
       distance: null,
       liveness,
     };
@@ -109,14 +110,6 @@ const decide = ({ selfieFaces, sideAFaces, sideBFaces, icFaces }) => {
   const d = round(distance(selfie.face.descriptor, ic[0].descriptor));
   if (d <= MATCH_MAX) {
     return { status: 'verified', note: 'Your face matched the photo on your MyKAD.', distance: d, liveness };
-  }
-  if (d <= REVIEW_MAX) {
-    return {
-      status: 'pending',
-      note: 'Your face is a close but not certain match to your MyKAD photo. An admin will review it.',
-      distance: d,
-      liveness,
-    };
   }
   return {
     status: 'failed',
@@ -152,14 +145,12 @@ const measureFaces = (images) =>
     child.send({ images: images.map((i) => ({ ...i, data: base64Of(i.data) })) });
   });
 
-// Runs the whole check. Never throws: if the engine fails, the result is
-// 'pending' so an admin decides.
-// -> { status, note, distance, liveness, engine, checkedAt }
+// Runs the whole check. Never throws. If the engine itself fails (crash,
+// timeout, out of memory) the result is 'retry': utils/faceJobs.js runs it
+// again later, so nobody has to decide by hand.
+// -> { status: 'verified' | 'failed' | 'retry', note, distance, liveness, engine, checkedAt }
 const verifyFace = async ({ icFront, selfie, sideA, sideB }) => {
   const meta = { engine: 'face-api', checkedAt: new Date() };
-  if (!enabled()) {
-    return { ...meta, status: 'pending', note: 'The automatic face check is switched off. An admin will compare your selfie with your MyKAD.', distance: null, liveness: { passed: false } };
-  }
   if (![selfie, sideA, sideB].every((v) => base64Of(v))) {
     return { ...meta, status: 'failed', note: 'The live face check photos are missing. Please do the face check again.', distance: null, liveness: { passed: false } };
   }
@@ -174,8 +165,8 @@ const verifyFace = async ({ icFront, selfie, sideA, sideB }) => {
     return { ...meta, ...decide({ selfieFaces, sideAFaces, sideBFaces, icFaces: icFaces === 'unreadable' ? [] : icFaces }) };
   } catch (error) {
     console.error('Face verification failed:', error.message);
-    return { ...meta, status: 'pending', note: 'The automatic face check is unavailable right now. An admin will compare your selfie with your MyKAD.', distance: null, liveness: { passed: false } };
+    return { ...meta, status: 'retry', note: 'The automatic face check could not run right now.', distance: null, liveness: { passed: false } };
   }
 };
 
-module.exports = { verifyFace, decide, measureFaces, MATCH_MAX, REVIEW_MAX, TURN_MIN };
+module.exports = { verifyFace, decide, measureFaces, enabled, MATCH_MAX, TURN_MIN };

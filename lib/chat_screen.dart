@@ -546,8 +546,8 @@ class _ChatConversationScreenState extends State<ChatConversationScreen> {
     });
   }
 
-  // Propose Deal button: the seller fills in the offer, then it is sent as a
-  // deal card the other side can accept or reject.
+  // Propose Deal button: either side fills in the offer (selling or buying),
+  // then it is sent as a deal card the other side can accept or reject.
   Future<void> _proposeDeal() async {
     if (_conversationId == null) return;
     final deal = await showDealProposalSheet(context, lockedItem: _requestTitle);
@@ -595,9 +595,13 @@ class _ChatConversationScreenState extends State<ChatConversationScreen> {
         if (checkout != null) _scrollToBottom();
         showCenterNotice(context, 
           SnackBar(
-            content: Text(checkout != null
-                ? trf('Order {0} created. Choose how to pay below.', [order['orderNumber']])
-                : trf('Order {0} created. Pay for it in Orders > My Order.', [order['orderNumber']])),
+            // Either side can propose, so the person accepting may be the
+            // seller: then it's the other person who chooses how to pay.
+            content: Text(order['buyerEmail']?.toString().toLowerCase() != _me.toLowerCase()
+                ? trf('Order {0} created. {1} will choose how to pay - see it in Orders > My Contract.', [order['orderNumber'], _contactName])
+                : checkout != null
+                    ? trf('Order {0} created. Choose how to pay below.', [order['orderNumber']])
+                    : trf('Order {0} created. Pay for it in Orders > My Order.', [order['orderNumber']])),
             backgroundColor: _green,
           ),
         );

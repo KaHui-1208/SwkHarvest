@@ -45,6 +45,10 @@ const messageSchema = new mongoose.Schema(
       method: { type: String, enum: ['delivery', 'collection'] },
       date: { type: Date },
       status: { type: String, enum: ['pending', 'accepted', 'rejected'] },
+      // Which side the person who SENT the proposal is on. 'seller': "I'm
+      // selling this to you"; 'buyer': "I want to buy this from you".
+      // Older deals have none and count as 'seller'.
+      proposerRole: { type: String, enum: ['seller', 'buyer'] },
       respondedAt: { type: Date },
     },
     // No defaults, so other messages don't store an empty checkout.

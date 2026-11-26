@@ -36,7 +36,7 @@ class FaceCheckCard extends StatelessWidget {
             const SizedBox(width: 8),
             Expanded(
               child: Text(
-                tr('The live face check needs the SwkHarvest phone app. Without it, an admin will review your account.'),
+                tr('The live face check needs the SwkHarvest phone app. You can still register here and finish verifying later on your phone (Profile > Verification).'),
                 style: const TextStyle(fontSize: 11, color: Color(0xFF92400E)),
               ),
             ),

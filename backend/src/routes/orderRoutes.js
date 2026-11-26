@@ -89,14 +89,23 @@ const publicOrder = (order) => ({
   createdAt: order.createdAt,
 });
 
+// Who sells and who buys in a chat deal: the proposer is the seller unless
+// they said they are buying (deal.proposerRole 'buyer').
+const dealSides = (message, responderEmail) =>
+  message.deal && message.deal.proposerRole === 'buyer'
+    ? { sellerEmail: responderEmail, buyerEmail: message.senderEmail }
+    : { sellerEmail: message.senderEmail, buyerEmail: responderEmail };
+
 // Creates the order for an accepted deal message. Safe to call twice for the
 // same deal: the existing order is returned instead of a duplicate.
-const createOrderFromDeal = async ({ message, conversationId, buyerEmail, names }) => {
+// [responderEmail] is the person who accepted the deal.
+const createOrderFromDeal = async ({ message, conversationId, responderEmail, names }) => {
   const existing = await Order.findOne({ dealMessage: message._id });
   if (existing) return existing;
 
   const { deal } = message;
-  const phones = await phonesByEmail([message.senderEmail, buyerEmail]);
+  const { sellerEmail, buyerEmail } = dealSides(message, responderEmail);
+  const phones = await phonesByEmail([sellerEmail, buyerEmail]);
   try {
     return await Order.create({
       orderNumber: `ORD-${String(message._id).slice(-6).toUpperCase()}`,
@@ -107,11 +116,11 @@ const createOrderFromDeal = async ({ message, conversationId, buyerEmail, names 
       totalPrice: deal.totalPrice,
       method: deal.method,
       date: deal.date,
-      sellerEmail: message.senderEmail,
-      sellerName: names.get(message.senderEmail) || message.senderEmail,
+      sellerEmail,
+      sellerName: names.get(sellerEmail) || sellerEmail,
       buyerEmail,
       buyerName: names.get(buyerEmail) || buyerEmail,
-      sellerPhone: phones.get(message.senderEmail) || '',
+      sellerPhone: phones.get(sellerEmail) || '',
       buyerPhone: phones.get(buyerEmail) || '',
       conversation: conversationId,
       dealMessage: message._id,
@@ -803,3 +812,4 @@ module.exports.publicOrder = publicOrder;
 module.exports.sellerShareOf = sellerShareOf;
 module.exports.isCompleted = isCompleted;
 module.exports.createOrderFromDeal = createOrderFromDeal;
+module.exports.dealSides = dealSides;

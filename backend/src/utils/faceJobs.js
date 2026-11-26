@@ -7,19 +7,21 @@
 const User = require('../models/User');
 const { verifyFace } = require('./faceMatch');
 const { notify } = require('./notify');
-const { notifyAdmins } = require('./verification');
 
-// The account's final status from the MyKAD OCR result and the face result.
-//   OCR not verified          -> the OCR result (rescan the MyKAD first)
-//   face verified             -> verified
-//   face pending              -> pending (admin review)
-//   face failed               -> rejected (shown to the user as "Failed")
+// Everything is decided automatically - no admin step:
+//   OCR not verified   -> the OCR result (rescan the MyKAD first)
+//   face verified      -> verified
+//   face failed        -> rejected (shown to the user as "Failed"; retry in Profile)
 const combine = (ocrStatus, ocrNote, face) => {
   if (ocrStatus !== 'verified') return { status: ocrStatus || 'unverified', note: ocrNote };
   if (face.status === 'verified') return { status: 'verified', note: `Verified automatically: your MyKAD matched and ${face.note.charAt(0).toLowerCase()}${face.note.slice(1)}` };
-  if (face.status === 'pending') return { status: 'pending', note: face.note };
   return { status: 'rejected', note: face.note };
 };
+
+// When the face engine itself fails (crash, timeout, out of memory) the
+// check is run again later instead of asking an admin.
+const MAX_ATTEMPTS = 3;
+const RETRY_DELAY_MS = 3 * 60 * 1000;
 
 const queue = [];
 let running = false;
@@ -34,10 +36,46 @@ const runOne = async (userId) => {
     sideA: user.faceSideA,
     sideB: user.faceSideB,
   });
-  const final = combine(user.faceVerification.ocrStatus, user.faceVerification.ocrNote, face);
   const now = new Date();
 
-  const keepPhotos = final.status === 'pending'; // an admin still has to look at them
+  if (face.status === 'retry') {
+    const attempts = (user.faceVerification.attempts || 0) + 1;
+    if (attempts < MAX_ATTEMPTS) {
+      await User.updateOne(
+        { _id: user._id, 'faceVerification.status': 'checking' },
+        { $set: { 'faceVerification.attempts': attempts } }
+      );
+      setTimeout(() => queueFaceCheck(user._id), RETRY_DELAY_MS).unref();
+      return;
+    }
+    // Still failing: ask the user to do the check again (not their fault).
+    const note = 'We could not finish the face check because of a server problem. Please do the face check again in Profile > Verification.';
+    const done = await User.findOneAndUpdate(
+      { _id: user._id, 'faceVerification.status': 'checking' },
+      {
+        $set: {
+          'faceVerification.status': 'failed',
+          'faceVerification.note': note,
+          'faceVerification.attempts': attempts,
+          'faceVerification.checkedAt': now,
+          verificationStatus: 'unverified',
+          verificationNote: note,
+          verified: false,
+          verifiedAt: null,
+          verifiedBy: '',
+          faceSelfie: '',
+          faceSideA: '',
+          faceSideB: '',
+        },
+        $push: { verificationHistory: { status: 'unverified', note, by: 'face', at: now } },
+      },
+      { new: true }
+    );
+    if (done) await notify(done.email, { type: 'alert', target: 'profile', title: 'Face Check Not Finished', message: note });
+    return;
+  }
+
+  const final = combine(user.faceVerification.ocrStatus, user.faceVerification.ocrNote, face);
   const updated = await User.findOneAndUpdate(
     { _id: user._id, 'faceVerification.status': 'checking' },
     {
@@ -54,7 +92,10 @@ const runOne = async (userId) => {
         verified: final.status === 'verified',
         verifiedAt: final.status === 'verified' ? now : null,
         verifiedBy: final.status === 'verified' ? 'ocr+face' : '',
-        ...(keepPhotos ? {} : { faceSelfie: '', faceSideA: '', faceSideB: '' }),
+        // Decided: the live photos are not needed any more.
+        faceSelfie: '',
+        faceSideA: '',
+        faceSideB: '',
       },
       $push: { verificationHistory: { status: final.status, note: final.note, by: 'face', at: now } },
     },
@@ -62,15 +103,8 @@ const runOne = async (userId) => {
   );
   if (!updated) return; // the user rescanned meanwhile; that check runs next
 
-  const title = {
-    verified: 'Account Verified',
-    pending: 'Verification Pending Review',
-    rejected: 'Face Check Failed',
-  }[final.status] || 'Verification Update';
+  const title = { verified: 'Account Verified', rejected: 'Face Check Failed' }[final.status] || 'Verification Update';
   await notify(updated.email, { type: final.status === 'verified' ? 'success' : 'alert', target: 'profile', title, message: final.note });
-  if (final.status === 'pending') {
-    await notifyAdmins('Face check to review', `${updated.name} (${updated.email}): ${face.note}`);
-  }
 };
 
 const pump = async () => {

@@ -3,9 +3,10 @@ import 'package:flutter/services.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'l10n/app_lang.dart';
 
-// Deal proposals sent inside a chat: the seller fills in the offer with
-// [showDealProposalSheet], and both sides see it as a [DealCard] that the
-// buyer can accept or reject.
+// Deal proposals sent inside a chat: either side fills in the offer with
+// [showDealProposalSheet] - as the seller ("I'm selling") or as the buyer
+// ("I want to buy") - and both see it as a [DealCard] that the other person
+// accepts or rejects. Whoever is the BUYER pays (backend dealSides()).
 
 const _green = Color(0xFF059669);
 const _slate = Color(0xFF0F172A);
@@ -30,9 +31,10 @@ String _money(num value) {
 String _qty(num value) => value == value.roundToDouble() ? value.toInt().toString() : value.toString();
 
 /// Opens the "Propose Deal" form. Returns the deal to send
-/// ({item, quantity, unit, pricePerUnit, totalPrice, method, date}), or null if
-/// the seller closed it. [lockedItem] (the linked sourcing request's title)
-/// fills the item and stops it from being changed.
+/// ({proposerRole, item, quantity, unit, pricePerUnit, totalPrice, method,
+/// date}), or null if closed. [lockedItem] (the linked sourcing request's
+/// title) fills the item and stops it from being changed; in such chats the
+/// server decides the roles (the request's poster is the buyer).
 Future<Map<String, dynamic>?> showDealProposalSheet(BuildContext context, {String? lockedItem}) {
   return showModalBottomSheet<Map<String, dynamic>>(
     context: context,
@@ -58,6 +60,9 @@ class _DealProposalSheetState extends State<_DealProposalSheet> {
   final _price = TextEditingController();
   final _total = TextEditingController();
   String _unit = 'kg';
+  // 'seller' = "I'm selling this", 'buyer' = "I want to buy this".
+  String _role = 'seller';
+  bool get _buying => _role == 'buyer';
   String? _method;
   DateTime? _date;
   bool _dateMissing = false;
@@ -115,6 +120,7 @@ class _DealProposalSheetState extends State<_DealProposalSheet> {
     if (!formOk || _method == null || _date == null) return;
 
     Navigator.pop(context, {
+      'proposerRole': _role,
       'item': _item.text.trim(),
       'quantity': double.parse(_quantity.text),
       'unit': _unit,
@@ -175,7 +181,45 @@ class _DealProposalSheetState extends State<_DealProposalSheet> {
                 ],
               ),
               const Divider(),
-              const SizedBox(height: 8),
+              const SizedBox(height: 4),
+              if (!_itemLocked) ...[
+                Text(tr('In this deal, I am...'), style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: _muted)),
+                const SizedBox(height: 6),
+                Row(
+                  children: [
+                    for (final option in const [
+                      ('seller', 'Selling', LucideIcons.store, 'The other person pays me'),
+                      ('buyer', 'Buying', LucideIcons.shoppingCart, 'I pay the other person'),
+                    ]) ...[
+                      Expanded(
+                        child: InkWell(
+                          borderRadius: BorderRadius.circular(10),
+                          onTap: () => setState(() => _role = option.$1),
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 8),
+                            decoration: BoxDecoration(
+                              color: _role == option.$1 ? const Color(0xFFECFDF5) : Colors.white,
+                              borderRadius: BorderRadius.circular(10),
+                              border: Border.all(color: _role == option.$1 ? _green : const Color(0xFFCBD5E1), width: _role == option.$1 ? 1.5 : 1),
+                            ),
+                            child: Column(
+                              children: [
+                                Icon(option.$3, size: 18, color: _role == option.$1 ? _green : _muted),
+                                const SizedBox(height: 4),
+                                Text(tr(option.$2), style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: _role == option.$1 ? _green : _slate)),
+                                Text(tr(option.$4), textAlign: TextAlign.center, style: const TextStyle(fontSize: 10, color: _muted)),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                      if (option.$1 == 'seller') const SizedBox(width: 8),
+                    ],
+                  ],
+                ),
+                const SizedBox(height: 14),
+              ] else
+                const SizedBox(height: 4),
               TextFormField(
                 controller: _item,
                 readOnly: _itemLocked,
@@ -184,13 +228,13 @@ class _DealProposalSheetState extends State<_DealProposalSheet> {
                 style: _itemLocked ? const TextStyle(color: _muted) : null,
                 decoration: _decoration(
                   'Item / produce',
-                  helper: _itemLocked ? "From the buyer's sourcing request" : 'e.g. Organic highland ginger',
+                  helper: _itemLocked ? "From the buyer's sourcing request" : (_buying ? 'What you want to buy, e.g. Organic highland ginger' : 'e.g. Organic highland ginger'),
                 ).copyWith(
                   filled: _itemLocked,
                   fillColor: const Color(0xFFF1F5F9),
                   suffixIcon: _itemLocked ? const Icon(LucideIcons.lock, size: 16, color: _muted) : null,
                 ),
-                validator: (v) => (v ?? '').trim().isEmpty ? 'Enter the item you are offering' : null,
+                validator: (v) => (v ?? '').trim().isEmpty ? (_buying ? 'Enter the item you want to buy' : 'Enter the item you are offering') : null,
               ),
               const SizedBox(height: 4),
               Row(
@@ -202,7 +246,7 @@ class _DealProposalSheetState extends State<_DealProposalSheet> {
                       controller: _quantity,
                       keyboardType: const TextInputType.numberWithOptions(decimal: true),
                       inputFormatters: [_decimal],
-                      decoration: _decoration('Offered quantity'),
+                      decoration: _decoration(_buying ? 'Quantity you want' : 'Offered quantity'),
                       validator: (v) => _positive(v, 'a quantity'),
                     ),
                   ),
@@ -311,7 +355,7 @@ class _DealProposalSheetState extends State<_DealProposalSheet> {
                   padding: const EdgeInsets.symmetric(vertical: 14),
                   shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
                 ),
-                child: Text(tr('SEND PROPOSAL'), style: TextStyle(fontWeight: FontWeight.bold)),
+                child: Text(tr(_buying ? 'SEND OFFER TO BUY' : 'SEND PROPOSAL'), style: const TextStyle(fontWeight: FontWeight.bold)),
               ),
             ],
           ),
@@ -321,8 +365,9 @@ class _DealProposalSheetState extends State<_DealProposalSheet> {
   }
 }
 
-/// A deal proposal shown in the chat. The buyer (the side that didn't send
-/// it) gets Accept / Reject buttons while the deal is still pending.
+/// A deal proposal shown in the chat. The side that didn't send it gets
+/// Accept / Reject buttons while the deal is still pending. It always says
+/// who sells and who pays, since either side can propose.
 class DealCard extends StatelessWidget {
   final Map deal;
   final bool isMine;
@@ -352,6 +397,9 @@ class DealCard extends StatelessWidget {
     final total = deal['totalPrice'] as num? ?? 0;
     final isDelivery = deal['method'] == 'delivery';
     final date = DateTime.tryParse(deal['date']?.toString() ?? '')?.toLocal();
+    // Older deals have no role: the proposer was the seller.
+    final proposerBuys = deal['proposerRole'] == 'buyer';
+    final iAmSeller = isMine ? !proposerBuys : proposerBuys;
 
     final (statusLabel, statusColor, statusBg) = switch (status) {
       'accepted' => ('Accepted', _green, const Color(0xFFD1FAE5)),
@@ -398,7 +446,7 @@ class DealCard extends StatelessWidget {
               const Icon(LucideIcons.fileSignature, size: 16, color: _green),
               const SizedBox(width: 6),
               Expanded(
-                child: Text(tr('Deal Proposal'), style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w800, color: _slate)),
+                child: Text(tr(proposerBuys ? 'Offer to Buy' : 'Deal Proposal'), style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w800, color: _slate)),
               ),
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
@@ -415,6 +463,8 @@ class DealCard extends StatelessWidget {
               child: Text(tr(deal['item'].toString()),
                   style: const TextStyle(fontSize: 14, fontWeight: FontWeight.bold, color: _slate)),
             ),
+          row(LucideIcons.store, 'Seller', iAmSeller ? tr('You') : otherName),
+          row(LucideIcons.shoppingCart, 'Buyer (pays)', iAmSeller ? otherName : tr('You')),
           row(LucideIcons.package, 'Quantity', '${_qty(quantity)} $unit'),
           row(LucideIcons.tag, 'Price', 'RM ${_money(price)} / $unit'),
           row(isDelivery ? LucideIcons.truck : LucideIcons.store, 'Method', isDelivery ? 'Delivery' : 'Self-collection'),

@@ -193,6 +193,8 @@ router.put('/me/verification', async (req, res) => {
         selfie: dataOf(req.body.faceSelfie),
         sideA: dataOf(req.body.faceSideA),
         sideB: dataOf(req.body.faceSideB),
+        faceConsent: req.body.faceConsent,
+        faceConsentAt: req.body.faceConsentAt,
         excludeId: user._id,
       });
     } catch (error) {

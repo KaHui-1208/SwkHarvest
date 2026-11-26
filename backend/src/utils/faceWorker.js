@@ -13,6 +13,9 @@ const sharp = require('sharp');
 // but keeps ~150 MB more. Set FACE_BACKEND=wasm in .env to switch.
 const BACKEND = String(process.env.FACE_BACKEND || 'cpu').toLowerCase() === 'wasm' ? 'wasm' : 'cpu';
 
+// Detector confidence above which a photo is taken to be the right way up.
+const CONFIDENT = 0.8;
+
 const loadEngine = async () => {
   const tf = require('@tensorflow/tfjs');
   if (BACKEND === 'wasm') {
@@ -29,9 +32,10 @@ const loadEngine = async () => {
   return { tf, faceapi };
 };
 
-const facesIn = async ({ tf, faceapi }, buffer, maxSide, inputSize) => {
+const facesIn = async ({ tf, faceapi }, buffer, maxSide, inputSize, turn = 0) => {
   const raw = await sharp(buffer)
     .rotate() // honour the phone's EXIF orientation
+    .rotate(turn) // extra turn when no face was found upright (see below)
     .resize({ width: maxSide, height: maxSide, fit: 'inside' })
     .removeAlpha()
     .raw()
@@ -48,6 +52,7 @@ const facesIn = async ({ tf, faceapi }, buffer, maxSide, inputSize) => {
       // looking straight ahead, clearly + or - when the head is turned.
       const eyeWidth = p[45].x - p[36].x || 1;
       return {
+        score: r.detection.score,
         width: r.detection.box.width,
         height: r.detection.box.height,
         imageWidth: raw.info.width,
@@ -70,7 +75,20 @@ process.once('message', async ({ images }) => {
         continue;
       }
       try {
-        results.push(await facesIn(engine, Buffer.from(image.data, 'base64'), image.maxSide, image.inputSize));
+        const buffer = Buffer.from(image.data, 'base64');
+        // Tablet cameras / photos can arrive sideways or upside down. The
+        // detector is most confident when the face is upright (tested on all
+        // 4 turns of several faces), so: keep the photo as it is when it is
+        // confident, otherwise try every turn and keep the most confident.
+        const bestScore = (faces) => (faces.length ? Math.max(...faces.map((f) => f.score)) : 0);
+        let best = await facesIn(engine, buffer, image.maxSide, image.inputSize, 0);
+        if (bestScore(best) < CONFIDENT) {
+          for (const turn of [90, 270, 180]) {
+            const faces = await facesIn(engine, buffer, image.maxSide, image.inputSize, turn);
+            if (bestScore(faces) > bestScore(best)) best = faces;
+          }
+        }
+        results.push(best);
       } catch (_) {
         results.push('unreadable');
       }
