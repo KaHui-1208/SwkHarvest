@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:math';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -19,6 +20,11 @@ class RegistrationScreen extends StatefulWidget {
 
 class _RegistrationScreenState extends State<RegistrationScreen> {
   int _step = 1;
+  // Random id for this registration form. Sent with "Complete & Register",
+  // so pressing it again after a timeout returns the account the server
+  // already created instead of "already exists".
+  final String _registrationKey = List.generate(16, (_) => Random.secure().nextInt(256).toRadixString(16).padLeft(2, '0')).join();
+  bool _checkingAccount = false;
   String _role = 'personal'; // 'personal' or 'business'
   String _verificationType = 'ic'; // 'ic' for personal, 'ssm' for business
   // MyKAD front upload
@@ -116,7 +122,8 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
     });
   }
 
-  void _validateAndGoToStep2() {
+  Future<void> _validateAndGoToStep2() async {
+    if (_checkingAccount) return;
     setState(() => _errorMessage = '');
     if (_nameController.text.trim().isEmpty) {
       setState(() => _errorMessage = 'Please enter your full name');
@@ -132,7 +139,24 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
       setState(() => _errorMessage = 'Please enter a valid phone number, e.g. +60 12-345 6789');
       return;
     }
-    setState(() => _step = 2);
+    // Tell the user now if the email / phone is taken, not after the last step.
+    setState(() => _checkingAccount = true);
+    try {
+      await ApiService.checkAccount(email: _emailController.text.trim().toLowerCase(), phoneNumber: _fullPhone);
+    } on ApiException catch (e) {
+      if (mounted) {
+        setState(() {
+          _checkingAccount = false;
+          _errorMessage = e.message;
+        });
+      }
+      return;
+    }
+    if (!mounted) return;
+    setState(() {
+      _checkingAccount = false;
+      _step = 2;
+    });
   }
 
   final ImagePicker _picker = ImagePicker();
@@ -502,6 +526,7 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
       'idNumber': _idController.text.trim(),
       'entityName': _entityNameController.text.trim(),
       'division': _selectedDivision,
+      'registrationKey': _registrationKey,
       if (_icFrontDataUrl != null)
         'identityCardFront': {
           'data': _icFrontDataUrl,
@@ -562,6 +587,10 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
             children: [
               Text(trf('Congratulations {0}!', [_nameController.text])),
               const SizedBox(height: 8),
+              if (result['alreadyCreated'] == true) ...[
+                Text(tr((result['message'] ?? '').toString()), style: const TextStyle(fontWeight: FontWeight.w600)),
+                const SizedBox(height: 8),
+              ],
               Text(tr(switch ((result['user'] as Map?)?['verificationStatus']) {
                 'verified' => trf('Your {0} SwkHarvest account has been created.', [_role == "personal" ? tr("Personal (MyKad verified)") : tr("Business (SSM verified)")]),
                 'pending' when (result['user'] as Map?)?['faceVerificationStatus'] == 'checking' =>
@@ -864,7 +893,7 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
           width: double.infinity,
           height: 48,
           child: ElevatedButton(
-            onPressed: _validateAndGoToStep2,
+            onPressed: _checkingAccount ? null : _validateAndGoToStep2,
             style: ElevatedButton.styleFrom(
               backgroundColor: const Color(0xFF059669),
               foregroundColor: Colors.white,
@@ -1415,6 +1444,14 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
             ),
           ],
         ),
+        if (_isSubmitting) ...[
+          const SizedBox(height: 12),
+          Text(
+            tr('Creating your account - this can take up to a minute while we check your MyKAD. Please keep the app open.'),
+            textAlign: TextAlign.center,
+            style: const TextStyle(fontSize: 11, color: Colors.grey),
+          ),
+        ],
       ],
     );
   }

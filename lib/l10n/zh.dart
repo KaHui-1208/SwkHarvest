@@ -1365,4 +1365,9 @@ const Map<String, String> zhStrings = {
   'Buyer (pays)': '买家（付款方）',
   'Order {0} created. {1} will choose how to pay - see it in Orders > My Contract.': '订单 {0} 已创建。{1} 将选择付款方式，可在“订单 > 我的合约”中查看。',
   'Check this matches your MyKAD. If a digit is wrong, just correct it.': '请确认与你的 MyKAD 一致。如有数字错误，直接修改即可。',
+  'The server is taking longer than usual. Tap "Complete & Register" again - if your account was already created, it will simply finish.': '服务器响应比平时慢。请再次点击“完成并注册”——如果账户已创建，将直接完成。',
+  'Could not reach the server. Check your internet connection and try again.': '无法连接服务器。请检查网络后重试。',
+  'An account with this email already exists. Sign in instead, or use "Forgot password".': '此电子邮件已有账户。请直接登录，或使用“忘记密码”。',
+  'An account with this phone number already exists. Sign in instead, or use "Forgot password".': '此电话号码已有账户。请直接登录，或使用“忘记密码”。',
+  'Creating your account - this can take up to a minute while we check your MyKAD. Please keep the app open.': '正在创建你的账户——我们核对 MyKAD 时可能需要约一分钟，请保持应用开启。',
 };

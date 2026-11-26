@@ -148,6 +148,11 @@ const userSchema = new mongoose.Schema(
       // Engine failures so far for this check (it is retried automatically).
       attempts: { type: Number, default: 0 },
     },
+    // Random id of the app's registration form. If the app times out but
+    // the server still created the account, pressing "Create Account" again
+    // sends the same id and just gets this account back (no "already
+    // exists" error, no second account). See POST /api/auth/register.
+    registrationKey: { type: String, index: true, sparse: true, select: false },
     // The three live photos (data URLs). Kept only while the check runs or
     // an admin still has to look at them; deleted once decided.
     faceSelfie: { type: String, default: '', select: false },

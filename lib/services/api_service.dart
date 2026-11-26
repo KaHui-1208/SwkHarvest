@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'package:http/http.dart' as http;
 
@@ -72,10 +73,15 @@ class ApiService {
             headers: {'Content-Type': 'application/json'},
             body: jsonEncode(payload),
           )
-          // The server re-reads the MyKAD / SSM images (OCR), which can be slow.
-          .timeout(const Duration(seconds: 90));
+          // The server re-reads the MyKAD / SSM images (OCR), which can be
+          // slow on the free server (and longer if it was asleep).
+          .timeout(const Duration(seconds: 180));
+    } on TimeoutException {
+      // The server may still finish creating the account. Sending the form
+      // again is safe: it carries the same registrationKey.
+      throw ApiException('The server is taking longer than usual. Tap "Complete & Register" again - if your account was already created, it will simply finish.');
     } catch (e) {
-      throw ApiException('Could not reach the server. Is the backend running?');
+      throw ApiException('Could not reach the server. Check your internet connection and try again.');
     }
 
     Map<String, dynamic> body;
@@ -93,6 +99,31 @@ class ApiService {
       (body['message'] as String?) ??
           'Registration failed (${response.statusCode})',
     );
+  }
+
+  /// Registration step 1: throws [ApiException] if the email or phone number
+  /// already has an account.
+  static Future<void> checkAccount({required String email, required String phoneNumber}) async {
+    final http.Response response;
+    try {
+      response = await _client
+          .post(
+            Uri.parse('$baseUrl/auth/check-account'),
+            headers: {'Content-Type': 'application/json'},
+            body: jsonEncode({'email': email, 'phoneNumber': phoneNumber}),
+          )
+          .timeout(const Duration(seconds: 60));
+    } catch (_) {
+      throw ApiException('Could not reach the server. Check your internet connection and try again.');
+    }
+    if (response.statusCode >= 200 && response.statusCode < 300) return;
+    Map<String, dynamic> body;
+    try {
+      body = jsonDecode(response.body) as Map<String, dynamic>;
+    } catch (_) {
+      body = {};
+    }
+    throw ApiException((body['message'] as String?) ?? 'Could not check your details (${response.statusCode})');
   }
 
   /// Authenticates a user against the backend / MongoDB users collection.

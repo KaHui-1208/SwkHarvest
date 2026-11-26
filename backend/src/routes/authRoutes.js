@@ -201,6 +201,10 @@ const ocrIcFrom = async (buffer) => {
 // with every possible IC number any pass read, so "the card shows another
 // number" is only said when that is really what was read.
 const ocrIcLookFor = async (buffer, wantedDigits) => {
+  // Scan & Verify (/scan-ic) usually read this exact photo a moment ago:
+  // if it found the wanted number, don't run OCR again (it is slow).
+  const scanned = cacheGet(`ic:${hashImage(buffer)}`);
+  if (scanned && digitsOf(scanned) === wantedDigits) return { found: true, candidates: [scanned] };
   const key = `icwant:${hashImage(buffer)}:${wantedDigits}`;
   const cached = cacheGet(key);
   if (cached !== undefined) return cached;
@@ -499,6 +503,7 @@ router.post('/register', async (req, res) => {
       faceSideB,
       faceConsent,
       faceConsentAt,
+      registrationKey,
     } = req.body;
     // Note: a 'verified' value sent by the app is ignored on purpose. The
     // server decides (checkIdentity).
@@ -507,6 +512,22 @@ router.post('/register', async (req, res) => {
       return res
         .status(400)
         .json({ success: false, message: 'Name, email and password are required' });
+    }
+
+    // Same registration form sent again (e.g. the app timed out while the
+    // server was still creating the account): return that account instead
+    // of "already exists".
+    const formKey = typeof registrationKey === 'string' && /^[a-f0-9]{16,64}$/i.test(registrationKey) ? registrationKey : '';
+    if (formKey) {
+      const already = await User.findOne({ registrationKey: formKey, createdAt: { $gte: new Date(Date.now() - 24 * 60 * 60 * 1000) } });
+      if (already) {
+        return res.status(201).json({
+          success: true,
+          alreadyCreated: true,
+          message: `Your account was already created. Sign in with ${already.email}.`,
+          user: publicUser(already),
+        });
+      }
     }
 
     const weakPassword = passwordProblem(password, { email, phone: phoneNumber, name });
@@ -578,6 +599,7 @@ router.post('/register', async (req, res) => {
       verificationType: isBusiness ? 'ssm' : 'ic',
       entityName: entityName ? String(entityName).trim() : '',
       division: division ? String(division).trim() : '',
+      ...(formKey ? { registrationKey: formKey } : {}),
       identityCardFront: {
         data: identityCardFront && identityCardFront.data ? identityCardFront.data : '',
         fileName:
@@ -899,6 +921,32 @@ router.post('/phone-reset', async (req, res) => {
   } catch (error) {
     console.error('Phone reset failed:', error.message);
     return res.status(500).json({ success: false, message: 'Could not reset the password, please try again' });
+  }
+});
+
+// POST /api/auth/check-account  { email, phoneNumber }
+// Step 1 of registration: says straight away if the email or phone number
+// already has an account, instead of only at the very end.
+router.post('/check-account', async (req, res) => {
+  try {
+    const email = String(req.body.email || '').toLowerCase().trim();
+    const phone = normalisePhone(req.body.phoneNumber);
+    if (!email || !email.includes('@')) {
+      return res.status(400).json({ success: false, message: 'Please enter a valid email address' });
+    }
+    if (!phone) {
+      return res.status(400).json({ success: false, message: 'A valid Malaysian phone number (+60) is required' });
+    }
+    if (await User.exists({ email })) {
+      return res.status(409).json({ success: false, field: 'email', message: 'An account with this email already exists. Sign in instead, or use "Forgot password".' });
+    }
+    if (await User.exists({ phoneNumber: phone })) {
+      return res.status(409).json({ success: false, field: 'phone', message: 'An account with this phone number already exists. Sign in instead, or use "Forgot password".' });
+    }
+    return res.json({ success: true });
+  } catch (error) {
+    console.error('Account check failed:', error.message);
+    return res.status(500).json({ success: false, message: 'Could not check your details, please try again' });
   }
 });
 
