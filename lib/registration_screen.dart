@@ -1030,11 +1030,21 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
                   controller: _idController,
                   readOnly: _isScanning,
                   onChanged: (value) {
+                    // Fixing a digit the scan misread is fine: the server
+                    // looks for the corrected number on the card itself.
+                    // (Making the user scan again would read the same digit.)
                     if (_isVerified && value.trim() != _scannedId) {
-                      setState(() => _isVerified = false);
+                      setState(() {
+                        _isVerified = false;
+                        _scanTried = true;
+                      });
                     }
                   },
                   decoration: InputDecoration(
+                    helperText: _scannedId != null
+                        ? tr('Check this matches your MyKAD. If a digit is wrong, just correct it.')
+                        : null,
+                    helperMaxLines: 2,
                     hintText: tr('Auto-filled after scan, e.g. 910213-13-5432'),
                     prefixIcon: Icon(LucideIcons.user, size: 18),
                     filled: true,

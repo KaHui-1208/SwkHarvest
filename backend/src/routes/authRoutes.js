@@ -42,16 +42,40 @@ const maskEmail = (email) => {
 const router = express.Router();
 
 // Matches a Malaysian IC number, e.g. 950212-13-5819
-const IC_PATTERN = /(\d{6})[-\s]?(\d{2})[-\s]?(\d{4})/;
+// Every 6-2-4 digit group (dashes / spaces optional), not just the first.
+const IC_PATTERN_ALL = /(?<!\d)(\d{6})[-\s]?(\d{2})[-\s]?(\d{4})(?!\d)/g;
 
 // Character sets Tesseract is allowed to emit, to cut noise on poor photos
 const IC_WHITELIST = '0123456789- ';
 const SSM_WHITELIST = '0123456789-() ABCDEFGHIJKLMNOPQRSTUVWXYZ';
 
-// Pull an IC number out of an OCR text blob (as a 0/1-length array)
+// Could this be a real MyKad number? (a real date of birth and a valid
+// place-of-birth code). Most OCR misreads - one digit wrong, or another
+// number on the card such as the chip serial - fail this, so they are
+// skipped and the next OCR pass is tried. Under-18 still counts as possible:
+// registration explains that case itself.
+const isPossibleIc = (digits) => {
+  const ic = parseIc(digits);
+  return ic.ok || /older/.test(ic.reason || '');
+};
+
+// Every possible IC number in an OCR text blob ('950212-13-5819', ...).
 const extractIcNumbers = (text) => {
-  const m = String(text || '').match(IC_PATTERN);
-  return m ? [`${m[1]}-${m[2]}-${m[3]}`] : [];
+  const found = [];
+  for (const m of String(text || '').matchAll(IC_PATTERN_ALL)) {
+    const digits = `${m[1]}${m[2]}${m[3]}`;
+    if (!isPossibleIc(digits)) continue;
+    const formatted = `${m[1]}-${m[2]}-${m[3]}`;
+    if (!found.includes(formatted)) found.push(formatted);
+  }
+  return found;
+};
+
+// How many of the 12 digits differ (both numbers 12 digits).
+const digitDifference = (a, b) => {
+  let n = 0;
+  for (let i = 0; i < 12; i++) if (a[i] !== b[i]) n++;
+  return n;
 };
 
 // Matches Malaysian SSM registration numbers on a certificate:
@@ -171,6 +195,25 @@ const ocrIcFrom = async (buffer) => {
   return found;
 };
 
+// Looks for one particular IC number ([wantedDigits], 12 digits) on a MyKad
+// image, trying every OCR pass until it turns up. Returns
+//   { found: true }  or  { found: false, candidates: ['950212-13-5819', ...] }
+// with every possible IC number any pass read, so "the card shows another
+// number" is only said when that is really what was read.
+const ocrIcLookFor = async (buffer, wantedDigits) => {
+  const key = `icwant:${hashImage(buffer)}:${wantedDigits}`;
+  const cached = cacheGet(key);
+  if (cached !== undefined) return cached;
+  const { hits, allText } = await readText(
+    buffer,
+    (t) => extractIcNumbers(t).filter((n) => digitsOf(n) === wantedDigits),
+    { whitelist: IC_WHITELIST }
+  );
+  const result = hits.length ? { found: true, candidates: hits } : { found: false, candidates: extractIcNumbers(allText) };
+  cacheSet(key, result);
+  return result;
+};
+
 // SSM-number-shaped tokens OCR'd from a certificate. With `wanted`, keeps
 // trying image variants until that number turns up.
 const ocrSsmFrom = async (buffer, wanted) => {
@@ -278,13 +321,24 @@ const checkIdentity = async ({ type, idNumber, front, back, certificate, name, e
   let status;
   let note;
   if (type === 'ic') {
-    // Read the number off the front first, then the back.
-    let read = null;
+    // Look for the number the user entered on the front, then the back
+    // (the back prints it too), trying every OCR pass on each.
+    let matched = false;
+    const candidates = [];
     for (const buffer of images) {
-      read = await ocrIcFrom(buffer);
-      if (read) break;
+      const look = await ocrIcLookFor(buffer, id.key);
+      if (look.found) {
+        matched = true;
+        break;
+      }
+      for (const c of look.candidates) if (!candidates.includes(c)) candidates.push(c);
     }
-    const readDigits = digitsOf(read);
+    // The closest other number read, if any.
+    const closest = candidates
+      .map((c) => ({ c, diff: digitDifference(digitsOf(c), id.key) }))
+      .sort((a, b) => a.diff - b.diff)[0];
+    const read = matched ? id.key : closest ? closest.c : null;
+    const readDigits = matched ? id.key : digitsOf(read);
     // MyKad is decided automatically, with no admin queue:
     //   verified   = the IC number read from the card matches the typed one
     //                AND the card shows the MyKad words or the user's name
@@ -311,6 +365,11 @@ const checkIdentity = async ({ type, idNumber, front, back, certificate, name, e
         status = 'unverified';
         note = `The IC number matched, but we could not confirm the card is a MyKAD showing your name. ${RESCAN}`;
       }
+    } else if (closest && closest.diff === 1) {
+      // One digit off is almost always the photo / OCR, not another card:
+      // don't block registration, ask for a clearer rescan instead.
+      status = 'unverified';
+      note = `We read your MyKAD number as ${read}, one digit different from the number you entered. If your number is correct, ${RESCAN.charAt(0).toLowerCase()}${RESCAN.slice(1)}`;
     } else {
       throw new IdentityError(
         422,
@@ -969,4 +1028,6 @@ router.post('/verify-ssm', async (req, res) => {
 module.exports = router;
 // Used by the Profile rescan (userRoutes) and admin review (adminRoutes).
 module.exports.checkIdentity = checkIdentity;
+module.exports.extractIcNumbers = extractIcNumbers;
+module.exports.digitDifference = digitDifference;
 module.exports.IdentityError = IdentityError;

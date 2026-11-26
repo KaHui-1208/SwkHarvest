@@ -1364,4 +1364,5 @@ const Map<String, String> zhStrings = {
   'Offer to Buy': '购买请求',
   'Buyer (pays)': '买家（付款方）',
   'Order {0} created. {1} will choose how to pay - see it in Orders > My Contract.': '订单 {0} 已创建。{1} 将选择付款方式，可在“订单 > 我的合约”中查看。',
+  'Check this matches your MyKAD. If a digit is wrong, just correct it.': '请确认与你的 MyKAD 一致。如有数字错误，直接修改即可。',
 };
