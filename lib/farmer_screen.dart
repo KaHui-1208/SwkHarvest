@@ -23,6 +23,7 @@ import 'services/session.dart';
 import 'user_profile_screen.dart';
 import 'verification_screen.dart';
 import 'sarawak_divisions.dart';
+import 'widgets/filter_panel.dart';
 import 'widgets/center_notice.dart';
 import 'widgets/responsive_grid.dart';
 import 'l10n/app_lang.dart';
@@ -169,15 +170,18 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
   bool _isLoadingMarketplace = true;
   String? _marketplaceError;
 
-  // Buyer search and filter parameters for Marketplace Browse Crops
+  // Marketplace search, Shopee-style: text search + Filter panel + sort bar
+  // (widgets/filter_panel.dart). Filter groups: see _marketFilterGroups().
   String _searchQuery = '';
-  String _selectedCategory = 'All';
-  String _selectedLocation = 'All Locations';
-  String _selectedTag = 'All';
-  String _selectedRatingSort = 'Default'; // 'Default', 'highest', 'lowest'
-  // Marketplace listing-type filter: 'All', 'Surplus', 'free', 'donation',
-  // 'discount' or 'Limited Time'.
-  String _selectedListingType = 'All';
+  final TextEditingController _marketSearchController = TextEditingController();
+  FilterValues _marketFilter = const FilterValues();
+  String _marketSort = 'relevance'; // relevance | latest | rating | priceAsc | priceDesc
+
+  // Sourcing requests search, same style (see _requestFilterGroups()).
+  String _requestSearch = '';
+  final TextEditingController _requestSearchController = TextEditingController();
+  FilterValues _requestFilter = const FilterValues();
+  String _requestSort = 'relevance'; // relevance (urgent first) | latest | rating | priceAsc | priceDesc
 
   // Sourcing requests (buyer demands) loaded from the backend database;
   // expired requests are filtered out by the server.
@@ -826,6 +830,8 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
     WidgetsBinding.instance.removeObserver(this);
     _marketScroll.dispose();
     _ordersScroll.dispose();
+    _marketSearchController.dispose();
+    _requestSearchController.dispose();
     if (ChatConversationScreen.payOrder == _payOrderById) ChatConversationScreen.payOrder = null;
     _notificationsTimer?.cancel();
     _stopOrdersPolling();
@@ -1520,8 +1526,104 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
     );
   }
 
+  /// Filter panel groups for the Marketplace ([allTags] from the listings).
+  List<FilterGroup> _marketFilterGroups(List<String> allTags) => [
+        const FilterGroup(key: 'category', title: 'Category', options: [
+          ('Grains', 'Grains'),
+          ('Spices', 'Spices'),
+          ('Vegetables', 'Vegetables'),
+          ('Fruits', 'Fruits'),
+          ('Other', 'Other'),
+        ]),
+        const FilterGroup(key: 'type', title: 'Listing Type', options: [
+          ('standard', 'Standard'),
+          ('free', 'Free'),
+          ('donation', 'Donation'),
+          ('discount', 'Lower Price'),
+          ('limited', 'Limited Time'),
+        ]),
+        FilterGroup(key: 'division', title: 'Location (Division)', options: [
+          for (final d in kSarawakDivisions) (d, d.replaceAll(' Division', '')),
+        ]),
+        const FilterGroup(key: 'method', title: 'Delivery Options', options: [
+          ('delivery', 'Delivery'),
+          ('pickup', 'Self-pickup'),
+        ]),
+        const FilterGroup(key: 'rating', title: 'Seller Rating', multi: false, options: [
+          ('4.5', '4.5 ★ & up'),
+          ('4.0', '4.0 ★ & up'),
+          ('3.0', '3.0 ★ & up'),
+        ]),
+        FilterGroup(key: 'tag', title: 'Tags', options: [
+          for (final t in allTags) (t.toLowerCase(), t),
+        ]),
+      ];
+
+  /// Filter panel groups for Sourcing Requests.
+  List<FilterGroup> _requestFilterGroups() => [
+        const FilterGroup(key: 'category', title: 'Category', options: [
+          ('Grains', 'Grains'),
+          ('Spices', 'Spices'),
+          ('Vegetables', 'Vegetables'),
+          ('Fruits', 'Fruits'),
+          ('Other', 'Other'),
+        ]),
+        FilterGroup(key: 'division', title: 'Location (Division)', options: [
+          for (final d in kSarawakDivisions) (d, d.replaceAll(' Division', '')),
+        ]),
+        const FilterGroup(key: 'urgency', title: 'Urgency', options: [
+          ('emergency', 'Urgent only'),
+        ]),
+      ];
+
+  /// Removable chips for what is applied in [values].
+  List<(String, VoidCallback)> _activeChips(List<FilterGroup> groups, FilterValues values, ValueChanged<FilterValues> update) {
+    String labelOf(FilterGroup g, String v) => g.options.firstWhere((o) => o.$1 == v, orElse: () => (v, v)).$2;
+    String money(double v) => v == v.roundToDouble() ? v.toInt().toString() : v.toStringAsFixed(2);
+    return [
+      for (final g in groups)
+        for (final v in values.of(g.key)) (tr(labelOf(g, v)), () => update(values.without(g.key, v))),
+      if (values.minPrice != null || values.maxPrice != null)
+        (
+          values.minPrice != null && values.maxPrice != null
+              ? 'RM ${money(values.minPrice!)} - ${money(values.maxPrice!)}'
+              : values.minPrice != null
+                  ? 'RM ${money(values.minPrice!)}+'
+                  : '≤ RM ${money(values.maxPrice!)}',
+          () => update(values.withoutPrice()),
+        ),
+    ];
+  }
+
+  Widget _searchField({
+    required TextEditingController controller,
+    required String hint,
+    required ValueChanged<String> onChanged,
+    required VoidCallback onClear,
+  }) {
+    return TextField(
+      controller: controller,
+      onChanged: onChanged,
+      textInputAction: TextInputAction.search,
+      decoration: InputDecoration(
+        prefixIcon: const Icon(LucideIcons.search, size: 18, color: Color(0xFF64748B)),
+        suffixIcon: controller.text.isNotEmpty
+            ? IconButton(icon: const Icon(LucideIcons.x, size: 16), onPressed: onClear)
+            : null,
+        hintText: tr(hint),
+        hintStyle: const TextStyle(fontSize: 12, color: Color(0xFF94A3B8)),
+        filled: true,
+        fillColor: const Color(0xFFF8FAFC),
+        contentPadding: const EdgeInsets.symmetric(vertical: 8),
+        border: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: const BorderSide(color: Color(0xFFE2E8F0))),
+        enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: const BorderSide(color: Color(0xFFE2E8F0))),
+        focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: const BorderSide(color: Color(0xFF34D399))),
+      ),
+    );
+  }
+
   Widget _buildMarketplaceBrowseCrops() {
-    final List<String> allTags = ['All'];
+    final List<String> allTags = [];
     for (var crop in _marketplaceListings) {
       if (crop['tags'] is List) {
         for (var t in crop['tags']) {
@@ -1533,77 +1635,53 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
       }
     }
 
-    final List<String> divisions = [
-      'All Locations',
-      'Kuching',
-      'Samarahan',
-      'Serian',
-      'Sri Aman',
-      'Betong',
-      'Sarikei',
-      'Sibu',
-      'Mukah',
-      'Kapit',
-      'Bintulu',
-      'Miri',
-      'Limbang'
-    ];
-
-    final List<String> categories = ['All', 'Grains', 'Spices', 'Vegetables', 'Fruits', 'Other'];
+    final groups = _marketFilterGroups(allTags);
+    final f = _marketFilter;
+    final mq = _searchQuery.trim().toLowerCase();
 
     final filteredCrops = _marketplaceListings.where((crop) {
-      final mq = _searchQuery.toLowerCase();
       final pTags = crop['tags'] is List ? (crop['tags'] as List).map((t) => t.toString().toLowerCase()).toList() : <String>[];
-      
-      final matchesSearch = mq.isEmpty ||
-          crop['name'].toString().toLowerCase().contains(mq) ||
-          crop['farmer'].toString().toLowerCase().contains(mq) ||
-          pTags.any((t) => t.contains(mq));
+      String text(Object? v) => (v ?? '').toString().toLowerCase();
 
-      final matchesCategory = _selectedCategory == 'All' ||
-          (crop['category'] != null && crop['category'].toString().toLowerCase() == _selectedCategory.toLowerCase());
-
-      final matchesLocation = _selectedLocation == 'All Locations' ||
-          (crop['location'] != null && crop['location'].toString().toLowerCase().contains(_selectedLocation.toLowerCase()));
-
-      final matchesTag = _selectedTag == 'All' ||
-          pTags.any((t) => t == _selectedTag.toLowerCase());
-
-      final double cropRating = (crop['rating'] as num?)?.toDouble() ?? 0.0;
-      bool matchesRating = true;
-      if (_selectedRatingSort == '4.9+') {
-        matchesRating = cropRating >= 4.9;
-      } else if (_selectedRatingSort == '4.5+') {
-        matchesRating = cropRating >= 4.5;
-      } else if (_selectedRatingSort == '4.0+') {
-        matchesRating = cropRating >= 4.0;
-      } else if (_selectedRatingSort == '<3.0') {
-        matchesRating = cropRating < 3.0;
+      if (mq.isNotEmpty &&
+          !(text(crop['name']).contains(mq) ||
+              text(crop['farmer']).contains(mq) ||
+              text(crop['category']).contains(mq) ||
+              text(crop['location']).contains(mq) ||
+              pTags.any((t) => t.contains(mq)))) {
+        return false;
       }
-
-      final cropType = listingTypeOf(crop);
-      final bool matchesType = switch (_selectedListingType) {
-        'All' => true,
-        'Surplus' => cropType != 'standard',
-        'Limited Time' => crop['isLimitedTime'] == true,
-        _ => cropType == _selectedListingType,
-      };
-
-      return matchesSearch && matchesCategory && matchesLocation && matchesTag && matchesRating && matchesType;
+      if (f.of('category').isNotEmpty && !f.of('category').any((c) => c.toLowerCase() == text(crop['category']))) return false;
+      if (f.of('division').isNotEmpty && !f.of('division').contains(matchSarawakDivision(crop['location']?.toString()))) return false;
+      if (f.of('tag').isNotEmpty && !pTags.any(f.of('tag').contains)) return false;
+      if (f.of('type').isNotEmpty) {
+        final cropType = listingTypeOf(crop);
+        final ok = f.of('type').any((t) => t == 'limited' ? crop['isLimitedTime'] == true : cropType == t);
+        if (!ok) return false;
+      }
+      if (f.of('method').isNotEmpty) {
+        final ok = f.of('method').any((m) => m == 'delivery' ? crop['offersDelivery'] == true : crop['offersSelfPickup'] != false);
+        if (!ok) return false;
+      }
+      if (f.of('rating').isNotEmpty) {
+        final min = double.tryParse(f.of('rating').first) ?? 0;
+        if (((crop['rating'] as num?)?.toDouble() ?? 0) < min) return false;
+      }
+      if (!f.priceMatches((crop['price'] as num?)?.toDouble())) return false;
+      return true;
     }).toList();
 
-    if (_selectedRatingSort == 'highest' || _selectedRatingSort == '4.9+' || _selectedRatingSort == '4.5+' || _selectedRatingSort == '4.0+') {
-      filteredCrops.sort((a, b) {
-        final double rA = (a['rating'] as num?)?.toDouble() ?? 0.0;
-        final double rB = (b['rating'] as num?)?.toDouble() ?? 0.0;
-        return rB.compareTo(rA);
-      });
-    } else if (_selectedRatingSort == 'lowest' || _selectedRatingSort == '<3.0') {
-      filteredCrops.sort((a, b) {
-        final double rA = (a['rating'] as num?)?.toDouble() ?? 0.0;
-        final double rB = (b['rating'] as num?)?.toDouble() ?? 0.0;
-        return rA.compareTo(rB);
-      });
+    double num0(Object? v) => (v as num?)?.toDouble() ?? 0;
+    DateTime created(Map c) => DateTime.tryParse(c['createdAt']?.toString() ?? '') ?? DateTime(2000);
+    switch (_marketSort) {
+      case 'latest':
+        filteredCrops.sort((a, b) => created(b).compareTo(created(a)));
+      case 'rating':
+        filteredCrops.sort((a, b) => num0(b['rating']).compareTo(num0(a['rating'])));
+      case 'priceAsc':
+        filteredCrops.sort((a, b) => num0(a['price']).compareTo(num0(b['price'])));
+      case 'priceDesc':
+        filteredCrops.sort((a, b) => num0(b['price']).compareTo(num0(a['price'])));
     }
 
     return Column(
@@ -1638,312 +1716,51 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
 
         Container(
           color: Colors.white,
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               Row(
                 children: [
                   Expanded(
-                    child: TextField(
+                    child: _searchField(
+                      controller: _marketSearchController,
+                      hint: 'Search crop names, farmer, tags...',
                       onChanged: (val) => setState(() => _searchQuery = val),
-                      decoration: InputDecoration(
-                        prefixIcon: const Icon(LucideIcons.search, size: 18, color: Color(0xFF64748B)),
-                        suffixIcon: _searchQuery.isNotEmpty
-                            ? IconButton(
-                                icon: const Icon(LucideIcons.x, size: 16),
-                                onPressed: () => setState(() {
-                                  _searchQuery = '';
-                                }),
-                              )
-                            : null,
-                        hintText: tr('Search crop names, farmer, tags...'),
-                        hintStyle: const TextStyle(fontSize: 12, color: Color(0xFF94A3B8)),
-                        filled: true,
-                        fillColor: const Color(0xFFF8FAFC),
-                        contentPadding: const EdgeInsets.symmetric(vertical: 8),
-                        border: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(10),
-                          borderSide: const BorderSide(color: Color(0xFFE2E8F0)),
-                        ),
-                        enabledBorder: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(10),
-                          borderSide: const BorderSide(color: Color(0xFFE2E8F0)),
-                        ),
-                        focusedBorder: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(10),
-                          borderSide: const BorderSide(color: Color(0xFF34D399)),
-                        ),
-                      ),
+                      onClear: () => setState(() {
+                        _marketSearchController.clear();
+                        _searchQuery = '';
+                      }),
                     ),
                   ),
                   const SizedBox(width: 8),
-                  Container(
-                    height: 42,
-                    padding: const EdgeInsets.symmetric(horizontal: 8),
-                    decoration: BoxDecoration(
-                      color: _selectedRatingSort != 'Default' ? const Color(0xFFFEF3C7) : const Color(0xFFF8FAFC),
-                      borderRadius: BorderRadius.circular(10),
-                      border: Border.all(
-                        color: _selectedRatingSort != 'Default' ? const Color(0xFFFDE68A) : const Color(0xFFE2E8F0),
-                      ),
-                    ),
-                    child: DropdownButtonHideUnderline(
-                      child: DropdownButton<String>(
-                        value: _selectedRatingSort,
-                        icon: const Icon(LucideIcons.chevronDown, size: 14, color: Color(0xFFD97706)),
-                        isDense: true,
-                        style: TextStyle(
-                          fontSize: 11,
-                          color: _selectedRatingSort != 'Default' ? const Color(0xFF92400E) : const Color(0xFF334155),
-                          fontWeight: FontWeight.bold,
-                        ),
-                        items: [
-                          DropdownMenuItem(
-                            value: 'Default',
-                            child: Row(
-                              children: [
-                                Icon(Icons.star_outline, size: 14, color: Color(0xFF64748B)),
-                                SizedBox(width: 4),
-                                Text(tr('All Ratings')),
-                              ],
-                            ),
-                          ),
-                          DropdownMenuItem(
-                            value: '4.9+',
-                            child: Row(
-                              children: [
-                                Icon(Icons.star, size: 14, color: Colors.amber),
-                                SizedBox(width: 4),
-                                Text(tr('4.9+ ★')),
-                              ],
-                            ),
-                          ),
-                          DropdownMenuItem(
-                            value: '4.5+',
-                            child: Row(
-                              children: [
-                                Icon(Icons.star, size: 14, color: Colors.amber),
-                                SizedBox(width: 4),
-                                Text(tr('4.5+ ★')),
-                              ],
-                            ),
-                          ),
-                          DropdownMenuItem(
-                            value: '4.0+',
-                            child: Row(
-                              children: [
-                                Icon(Icons.star, size: 14, color: Colors.amber),
-                                SizedBox(width: 4),
-                                Text(tr('4.0+ ★')),
-                              ],
-                            ),
-                          ),
-                          DropdownMenuItem(
-                            value: '<3.0',
-                            child: Row(
-                              children: [
-                                Icon(Icons.star_half, size: 14, color: Colors.amber),
-                                SizedBox(width: 4),
-                                Text(tr('< 3.0 ★')),
-                              ],
-                            ),
-                          ),
-                          DropdownMenuItem(
-                            value: 'highest',
-                            child: Row(
-                              children: [
-                                Icon(Icons.star, size: 14, color: Colors.amber),
-                                SizedBox(width: 4),
-                                Text(tr('Highest ★')),
-                              ],
-                            ),
-                          ),
-                          DropdownMenuItem(
-                            value: 'lowest',
-                            child: Row(
-                              children: [
-                                Icon(Icons.star_half, size: 14, color: Colors.amber),
-                                SizedBox(width: 4),
-                                Text(tr('Lowest ★')),
-                              ],
-                            ),
-                          ),
-                        ],
-                        onChanged: (val) {
-                          if (val != null) setState(() => _selectedRatingSort = val);
-                        },
-                      ),
-                    ),
+                  FilterButton(
+                    count: f.count,
+                    onTap: () async {
+                      final result = await showFilterPanel(
+                        context,
+                        groups: groups,
+                        values: f,
+                        priceTitle: 'Price Range (RM)',
+                        priceShortcuts: const [(0, 0, 'Free'), (null, 5, 'Under RM 5'), (5, 20, 'RM 5 - 20'), (20, null, 'RM 20 & up')],
+                      );
+                      if (result != null) setState(() => _marketFilter = result);
+                    },
                   ),
                 ],
               ),
-              const SizedBox(height: 10),
-
-              SizedBox(
-                height: 32,
-                child: ListView(
-                  scrollDirection: Axis.horizontal,
-                  children: categories.map((cat) {
-                    final isSelected = _selectedCategory == cat;
-                    return Padding(
-                      padding: const EdgeInsets.only(right: 6),
-                      child: ChoiceChip(
-                        label: Text(
-                          tr(cat),
-                          style: TextStyle(
-                            fontSize: 11,
-                            fontWeight: FontWeight.bold,
-                            color: isSelected ? Colors.white : const Color(0xFF475569),
-                          ),
-                        ),
-                        selected: isSelected,
-                        onSelected: (val) {
-                          if (val) setState(() => _selectedCategory = cat);
-                        },
-                        selectedColor: const Color(0xFF059669),
-                        backgroundColor: const Color(0xFFF1F5F9),
-                        side: BorderSide.none,
-                        padding: const EdgeInsets.symmetric(horizontal: 4),
-                      ),
-                    );
-                  }).toList(),
-                ),
+              const SizedBox(height: 4),
+              SortBar(
+                value: _marketSort,
+                onChanged: (v) => setState(() => _marketSort = v),
+                options: const [('relevance', 'Relevance'), ('latest', 'Latest'), ('rating', 'Top Rated')],
               ),
-              const SizedBox(height: 8),
-
-              // Surplus produce filter (free / donation / lower price / limited time).
-              SizedBox(
-                height: 32,
-                child: ListView(
-                  scrollDirection: Axis.horizontal,
-                  children: const [
-                    ['All', 'All Listings'],
-                    ['Surplus', 'All Surplus'],
-                    ['free', 'Free'],
-                    ['donation', 'Donation'],
-                    ['discount', 'Lower Price'],
-                    ['Limited Time', 'Limited Time'],
-                  ].map((opt) {
-                    final isSelected = _selectedListingType == opt[0];
-                    return Padding(
-                      padding: const EdgeInsets.only(right: 6),
-                      child: ChoiceChip(
-                        avatar: opt[0] == 'All'
-                            ? null
-                            : Icon(opt[0] == 'Limited Time' ? LucideIcons.clock : LucideIcons.leaf,
-                                size: 12, color: isSelected ? Colors.white : const Color(0xFFD97706)),
-                        label: Text(
-                          tr(opt[1]),
-                          style: TextStyle(
-                            fontSize: 11,
-                            fontWeight: FontWeight.bold,
-                            color: isSelected ? Colors.white : const Color(0xFF92400E),
-                          ),
-                        ),
-                        selected: isSelected,
-                        showCheckmark: false,
-                        onSelected: (val) {
-                          if (val) setState(() => _selectedListingType = opt[0]);
-                        },
-                        selectedColor: const Color(0xFFD97706),
-                        backgroundColor: const Color(0xFFFFFBEB),
-                        side: BorderSide.none,
-                        padding: const EdgeInsets.symmetric(horizontal: 4),
-                      ),
-                    );
-                  }).toList(),
-                ),
+              ActiveFilterChips(
+                chips: _activeChips(groups, f, (next) => setState(() => _marketFilter = next)),
+                onClearAll: () => setState(() => _marketFilter = const FilterValues()),
+                summary: f.isEmpty && mq.isEmpty ? null : trf('{0} results', [filteredCrops.length]),
               ),
-              const SizedBox(height: 8),
-
-              Row(
-                children: [
-                  Expanded(
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 10),
-                      decoration: BoxDecoration(
-                        color: const Color(0xFFF8FAFC),
-                        borderRadius: BorderRadius.circular(8),
-                        border: Border.all(color: const Color(0xFFE2E8F0)),
-                      ),
-                      child: DropdownButtonHideUnderline(
-                        child: DropdownButton<String>(
-                          value: _selectedLocation,
-                          icon: const Icon(LucideIcons.filter, size: 14, color: Color(0xFF64748B)),
-                          isExpanded: true,
-                          style: const TextStyle(fontSize: 12, color: Color(0xFF334155), fontWeight: FontWeight.w600),
-                          items: divisions.map((div) {
-                            return DropdownMenuItem<String>(
-                              value: div,
-                              child: Text(tr(div == 'All Locations' ? 'All Divisions' : '$div Division')),
-                            );
-                          }).toList(),
-                          onChanged: (val) {
-                            if (val != null) setState(() => _selectedLocation = val);
-                          },
-                        ),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 10),
-                      decoration: BoxDecoration(
-                        color: const Color(0xFFF8FAFC),
-                        borderRadius: BorderRadius.circular(8),
-                        border: Border.all(color: const Color(0xFFE2E8F0)),
-                      ),
-                      child: DropdownButtonHideUnderline(
-                        child: DropdownButton<String>(
-                          value: _selectedTag,
-                          icon: const Icon(LucideIcons.tag, size: 14, color: Color(0xFF64748B)),
-                          isExpanded: true,
-                          style: const TextStyle(fontSize: 12, color: Color(0xFF334155), fontWeight: FontWeight.w600),
-                          items: allTags.map((tag) {
-                            return DropdownMenuItem<String>(
-                              value: tag,
-                              child: Text(tr(tag == 'All' ? 'All Tags' : tag)),
-                            );
-                          }).toList(),
-                          onChanged: (val) {
-                            if (val != null) setState(() => _selectedTag = val);
-                          },
-                        ),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-
-              if (_searchQuery.isNotEmpty || _selectedCategory != 'All' || _selectedLocation != 'All Locations' || _selectedTag != 'All' || _selectedRatingSort != 'Default' || _selectedListingType != 'All') ...[
-                const SizedBox(height: 10),
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    Text(
-                      trf('Filtering matched {0} crops{1}', [filteredCrops.length, _selectedRatingSort != "Default" ? " (Sorted by Rating)" : ""]),
-                      style: const TextStyle(fontSize: 11, color: Color(0xFF64748B), fontWeight: FontWeight.w500),
-                    ),
-                    TextButton.icon(
-                      style: TextButton.styleFrom(padding: EdgeInsets.zero, minimumSize: const Size(50, 20)),
-                      icon: const Icon(LucideIcons.x, size: 12, color: Colors.red),
-                      label: Text(tr('Reset'), style: TextStyle(fontSize: 11, color: Colors.red, fontWeight: FontWeight.bold)),
-                      onPressed: () {
-                        setState(() {
-                          _searchQuery = '';
-                          _selectedCategory = 'All';
-                          _selectedLocation = 'All Locations';
-                          _selectedTag = 'All';
-                          _selectedRatingSort = 'Default';
-                          _selectedListingType = 'All';
-                        });
-                      },
-                    ),
-                  ],
-                ),
-              ],
+              const SizedBox(height: 6),
             ],
           ),
         ),
@@ -3964,17 +3781,51 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
 
     final buyerDemandsCount = _buyerRequests.length - myRequestsCount;
 
+    final rf = _requestFilter;
+    final rq = _requestSearch.trim().toLowerCase();
+    final requestGroups = _requestFilterGroups();
     final visibleRequests = _buyerRequests.where((req) {
       final isMine = _isMyRequest(req);
-      if (_requestFilterIndex == 1) return !isMine;
-      if (_requestFilterIndex == 2) return isMine;
+      if (_requestFilterIndex == 1 && isMine) return false;
+      if (_requestFilterIndex == 2 && !isMine) return false;
+      String text(Object? v) => (v ?? '').toString().toLowerCase();
+      final tags = req['tags'] is List ? (req['tags'] as List).map((t) => t.toString().toLowerCase()).toList() : <String>[];
+      if (rq.isNotEmpty &&
+          !(text(req['title']).contains(rq) ||
+              text(req['buyerName']).contains(rq) ||
+              text(req['details']).contains(rq) ||
+              text(req['category']).contains(rq) ||
+              text(req['location']).contains(rq) ||
+              tags.any((t) => t.contains(rq)))) {
+        return false;
+      }
+      if (rf.of('category').isNotEmpty && !rf.of('category').any((c) => c.toLowerCase() == text(req['category']))) return false;
+      if (rf.of('division').isNotEmpty && !rf.of('division').contains(matchSarawakDivision(req['location']?.toString()))) return false;
+      if (rf.has('urgency', 'emergency') && req['isEmergency'] != true) return false;
+      // Price filter = the buyer's max price; "Negotiable" (no max) only
+      // shows when no price range is set.
+      if (!rf.priceMatches((req['maxPrice'] as num?)?.toDouble())) return false;
       return true;
-    });
-    // Emergency posts are pinned to the top; each group keeps newest-first order.
-    final filteredRequests = [
-      ...visibleRequests.where((req) => req['isEmergency'] == true),
-      ...visibleRequests.where((req) => req['isEmergency'] != true),
-    ];
+    }).toList();
+    double reqNum(Object? v) => (v as num?)?.toDouble() ?? 0;
+    DateTime reqCreated(Map r) => DateTime.tryParse(r['createdAt']?.toString() ?? '') ?? DateTime(2000);
+    final List<Map<String, dynamic>> filteredRequests;
+    switch (_requestSort) {
+      case 'latest':
+        filteredRequests = [...visibleRequests]..sort((a, b) => reqCreated(b).compareTo(reqCreated(a)));
+      case 'rating':
+        filteredRequests = [...visibleRequests]..sort((a, b) => reqNum(b['buyerRating']).compareTo(reqNum(a['buyerRating'])));
+      case 'priceAsc':
+        filteredRequests = [...visibleRequests]..sort((a, b) => reqNum(a['maxPrice']).compareTo(reqNum(b['maxPrice'])));
+      case 'priceDesc':
+        filteredRequests = [...visibleRequests]..sort((a, b) => reqNum(b['maxPrice']).compareTo(reqNum(a['maxPrice'])));
+      default:
+        // Relevance: urgent posts pinned to the top; each group keeps newest-first order.
+        filteredRequests = [
+          ...visibleRequests.where((req) => req['isEmergency'] == true),
+          ...visibleRequests.where((req) => req['isEmergency'] != true),
+        ];
+    }
 
     return Container(
       color: const Color(0xFFF8FAFC),
@@ -4087,6 +3938,58 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                     ),
                   ),
                 ),
+              ],
+            ),
+          ),
+
+          // Shopee-style search + Filter + sort, like the Marketplace.
+          Container(
+            color: Colors.white,
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 4),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  children: [
+                    Expanded(
+                      child: _searchField(
+                        controller: _requestSearchController,
+                        hint: 'Search requests, buyer, tags...',
+                        onChanged: (val) => setState(() => _requestSearch = val),
+                        onClear: () => setState(() {
+                          _requestSearchController.clear();
+                          _requestSearch = '';
+                        }),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    FilterButton(
+                      count: rf.count,
+                      onTap: () async {
+                        final result = await showFilterPanel(
+                          context,
+                          groups: requestGroups,
+                          values: rf,
+                          priceTitle: "Buyer's Max Price (RM / kg)",
+                          priceShortcuts: const [(null, 5, 'Under RM 5'), (5, 20, 'RM 5 - 20'), (20, null, 'RM 20 & up')],
+                        );
+                        if (result != null) setState(() => _requestFilter = result);
+                      },
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 4),
+                SortBar(
+                  value: _requestSort,
+                  onChanged: (v) => setState(() => _requestSort = v),
+                  options: const [('relevance', 'Relevance'), ('latest', 'Latest'), ('rating', 'Top Rated')],
+                ),
+                ActiveFilterChips(
+                  chips: _activeChips(requestGroups, rf, (next) => setState(() => _requestFilter = next)),
+                  onClearAll: () => setState(() => _requestFilter = const FilterValues()),
+                  summary: rf.isEmpty && rq.isEmpty ? null : trf('{0} results', [filteredRequests.length]),
+                ),
+                const SizedBox(height: 6),
               ],
             ),
           ),

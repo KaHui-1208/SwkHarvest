@@ -374,7 +374,7 @@ class _ReviewDetailScreenState extends State<_ReviewDetailScreen> {
             Padding(
               padding: const EdgeInsets.only(bottom: 6),
               child: Text(
-                trf('{0}  ·  ' '{1} by {2}\n{3}', [(DateTime.tryParse('${h['at']}')?.toLocal().toString() ?? '').split('.').first, _statusLabels[h['status']] ?? h['status'], h['by'], h['note'] ?? '']),
+                trf('{0}  ·  ' '{1} by {2}\n{3}', [(DateTime.tryParse('${h['at']}')?.toLocal().toString() ?? '').split('.').first, _statusLabels[h['status']] ?? h['status'], tr((h['by'] ?? '').toString()), h['note'] ?? '']),
                 style: const TextStyle(fontSize: 11, color: _muted, height: 1.4),
               ),
             ),

@@ -9,6 +9,18 @@ const router = express.Router();
 
 const STATUSES = ['pending', 'rejected', 'verified', 'unverified'];
 
+// Who made a verification decision, as shown in the app. Admin decisions are
+// stored with the admin's email (kept on the server as a record), but the
+// email itself is never sent to the app.
+const byLabel = (by) => {
+  const v = String(by || '');
+  if (v === 'ocr') return 'Automatic (MyKAD scan)';
+  if (v === 'face' || v === 'ocr+face') return 'Automatic (face check)';
+  if (v === 'user') return 'User (rescan)';
+  if (v === 'legacy') return 'Before automatic checks';
+  return v ? 'Admin' : '';
+};
+
 const summary = (u) => ({
   id: u._id,
   name: u.name,
@@ -21,7 +33,7 @@ const summary = (u) => ({
   division: u.division || '',
   verificationStatus: u.verificationStatus || (u.verified ? 'verified' : 'unverified'),
   verificationNote: u.verificationNote || '',
-  verifiedBy: u.verifiedBy || '',
+  verifiedBy: byLabel(u.verifiedBy),
   verifiedAt: u.verifiedAt,
   // Live selfie check (Personal accounts): distance <= 0.5 is a clear match.
   faceVerification: {
@@ -70,7 +82,7 @@ router.get('/verifications/:id', async (req, res) => {
         faceSelfie: user.faceSelfie || '',
         faceSideA: user.faceSideA || '',
         faceSideB: user.faceSideB || '',
-        history: user.verificationHistory || [],
+        history: (user.verificationHistory || []).map((h) => ({ status: h.status, note: h.note, at: h.at, by: byLabel(h.by) })),
       },
     });
   } catch (error) {
