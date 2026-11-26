@@ -896,6 +896,8 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
       'cancelledAt': DateTime.tryParse(o['cancelledAt']?.toString() ?? '')?.toLocal(),
       'refundStatus': (o['refundStatus'] ?? 'none').toString(),
       'refundAmount': (o['refundAmount'] as num? ?? 0).toDouble(),
+      'refundRequestedAt': DateTime.tryParse(o['refundRequestedAt']?.toString() ?? '')?.toLocal(),
+      'refundedAt': DateTime.tryParse(o['refundedAt']?.toString() ?? '')?.toLocal(),
       // Reviews: sellerRating = the buyer's rating of the seller, buyerRating =
       // the seller's rating of the buyer.
       'sellerRating': (o['sellerRating'] as num?)?.toInt(),
@@ -7643,18 +7645,9 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
       if (!mounted) return;
       _applyOrderUpdate(updated);
       refresh(() {});
-      final refundStatus = (updated['refundStatus'] ?? 'none').toString();
-      showCenterNotice(
-        context,
-        SnackBar(
-          content: Text(tr(switch (refundStatus) {
-            'succeeded' || 'pending' || 'processing' => 'Order cancelled. Your refund is on its way.',
-            'failed' => 'Order cancelled, but the refund did not go through yet. Tap Retry Refund on the order.',
-            _ => 'Order cancelled.',
-          })),
-          backgroundColor: refundStatus == 'failed' ? const Color(0xFFD97706) : const Color(0xFF059669),
-        ),
-      );
+      if (updated.isEmpty) return;
+      // Show what was cancelled and where the refund stands.
+      _showCancellationSummary(_orderToCard(updated), isRetry: reason.isEmpty);
     } catch (e) {
       if (!mounted) return;
       showCenterNotice(context, SnackBar(content: Text(tr(e.toString())), backgroundColor: Colors.red));
@@ -7688,8 +7681,130 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
     );
   }
 
-  /// Why and when the order was cancelled, and what happened to the money.
-  /// The buyer gets a Retry Refund button if the refund failed.
+  /// [days] working days (Mon-Fri) after [from].
+  DateTime _addBusinessDays(DateTime from, int days) {
+    var d = from;
+    var left = days;
+    while (left > 0) {
+      d = d.add(const Duration(days: 1));
+      if (d.weekday != DateTime.saturday && d.weekday != DateTime.sunday) left--;
+    }
+    return d;
+  }
+
+  String _fmtDate(DateTime d) {
+    const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    return '${d.day} ${months[d.month - 1]} ${d.year}';
+  }
+
+  /// One dated step of a cancellation: a dot, a label, and when it happened
+  /// (or what is still to come).
+  Widget _cancelStep(IconData icon, Color color, String label, String value, {bool last = false}) {
+    return IntrinsicHeight(
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Column(
+            children: [
+              Icon(icon, size: 14, color: color),
+              if (!last) Expanded(child: Container(width: 1.5, color: const Color(0xFFFECACA))),
+            ],
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Padding(
+              padding: EdgeInsets.only(bottom: last ? 0 : 8),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(tr(label), style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: color)),
+                  Text(value, style: const TextStyle(fontSize: 10.5, color: Color(0xFF475569))),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// Pops up right after cancelling (or retrying a refund): what was
+  /// cancelled, and the refund timeline. Can jump to the order in History.
+  void _showCancellationSummary(Map<String, dynamic> ord, {bool isRetry = false}) {
+    final qty = ord['quantity'];
+    showDialog(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        title: Row(
+          children: [
+            const Icon(LucideIcons.xCircle, color: Color(0xFFDC2626), size: 20),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(tr(isRetry ? 'Refund Update' : 'Order Cancelled'),
+                  style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 17)),
+            ),
+          ],
+        ),
+        content: SizedBox(
+          width: 400,
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                // What was cancelled.
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFF8FAFC),
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(color: const Color(0xFFE2E8F0)),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(trf('ORDER #{0}', [ord['id']]),
+                          style: const TextStyle(fontSize: 10, fontFamily: 'monospace', fontWeight: FontWeight.bold, color: Colors.grey)),
+                      const SizedBox(height: 4),
+                      Text(trf('{0} • {1} {2}', [tr(ord['cropName'] ?? ''), qty, ord['unit'] ?? 'kg']),
+                          style: const TextStyle(fontSize: 14, fontWeight: FontWeight.bold, color: Color(0xFF0F172A))),
+                      const SizedBox(height: 2),
+                      Text(trf('Seller: {0}', [ord['farmer'] ?? tr('the seller')]), style: const TextStyle(fontSize: 11, color: Color(0xFF059669))),
+                      const SizedBox(height: 2),
+                      Text(trf('Order total: RM {0}', [((ord['price'] as num?) ?? 0).toDouble().toStringAsFixed(2)]),
+                          style: const TextStyle(fontSize: 11, color: Color(0xFF475569))),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 10),
+                _buildCancelledInfo(ord, isSeller: false),
+              ],
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () {
+              Navigator.pop(dialogContext);
+              _openOrderHistory(asSeller: false);
+            },
+            child: Text(tr('View in History')),
+          ),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF059669), foregroundColor: Colors.white, elevation: 0),
+            onPressed: () => Navigator.pop(dialogContext),
+            child: Text(tr('OK')),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// Why and when the order was cancelled, and a dated timeline of the
+  /// refund: requested, sent by Stripe, and when it should reach the buyer's
+  /// account. The buyer gets a Retry Refund button if the refund failed.
   Widget _buildCancelledInfo(Map<String, dynamic> ord, {required bool isSeller, void Function(VoidCallback fn)? refresh}) {
     final at = ord['cancelledAt'] as DateTime?;
     final reason = (ord['cancelReason'] ?? '').toString();
@@ -7697,17 +7812,43 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
     final refundStatus = (ord['refundStatus'] ?? 'none').toString();
     final refundAmount = ((ord['refundAmount'] as num?) ?? 0).toDouble();
     final paid = ((ord['amountPaid'] as num?) ?? 0).toDouble();
+    final amount = (refundAmount > 0 ? refundAmount : paid).toStringAsFixed(2);
+    final method = (ord['paymentMethod'] ?? '').toString();
+    final paidAt = ord['paidAt'] as DateTime?;
+    final requestedAt = (ord['refundRequestedAt'] as DateTime?) ?? at;
+    final refundedAt = ord['refundedAt'] as DateTime?;
     final busy = _cancellingOrderIds.contains(ord['dbId']?.toString());
+    final hasRefund = refundStatus != 'none';
+    // Banks usually show a Stripe refund 5-10 working days after it is sent.
+    final DateTime? expectedBy =
+        refundStatus == 'failed' ? null : (refundedAt ?? requestedAt) == null ? null : _addBusinessDays(refundedAt ?? requestedAt!, 10);
 
-    final (IconData icon, Color color, String text) = switch (refundStatus) {
-      'succeeded' => (LucideIcons.checkCircle2, const Color(0xFF059669),
-          trf(isSeller ? 'RM {0} refunded to the buyer' : 'RM {0} refunded to you', [refundAmount.toStringAsFixed(2)])),
-      'pending' || 'processing' => (LucideIcons.clock, const Color(0xFF2563EB),
-          trf('Refund of RM {0} is processing', [(refundAmount > 0 ? refundAmount : paid).toStringAsFixed(2)])),
-      'failed' => (LucideIcons.alertTriangle, const Color(0xFFD97706),
-          trf('Refund of RM {0} has not gone through yet', [paid.toStringAsFixed(2)])),
-      _ => (LucideIcons.info, const Color(0xFF64748B), tr('No payment was taken, nothing to refund')),
-    };
+    const red = Color(0xFFDC2626);
+    const green = Color(0xFF059669);
+    const blue = Color(0xFF2563EB);
+    const amber = Color(0xFFD97706);
+    const grey = Color(0xFF94A3B8);
+
+    final sentTo = method.isEmpty ? tr('the original payment method') : method;
+    final steps = <(IconData, Color, String, String)>[
+      if (paidAt != null && hasRefund)
+        (LucideIcons.creditCard, const Color(0xFF475569), 'Paid',
+            '${_fmtDateTime(paidAt)} • RM ${paid.toStringAsFixed(2)}${method.isEmpty ? '' : ' • $method'}'),
+      (LucideIcons.xCircle, red, 'Order cancelled', at == null ? '-' : _fmtDateTime(at)),
+      if (hasRefund) ...[
+        (LucideIcons.send, blue, 'Refund requested', requestedAt == null ? '-' : trf('{0} • RM {1}', [_fmtDateTime(requestedAt), amount])),
+        switch (refundStatus) {
+          'succeeded' => (LucideIcons.checkCircle2, green, isSeller ? 'Refunded to the buyer' : 'Refund sent to you',
+              trf('{0} • RM {1} to {2}', [refundedAt == null ? '-' : _fmtDateTime(refundedAt), amount, sentTo])),
+          'failed' => (LucideIcons.alertTriangle, amber, 'Refund not completed',
+              tr(isSeller ? 'Waiting for the buyer to retry the refund' : 'Tap Retry Refund below, or contact SwkHarvest support')),
+          _ => (LucideIcons.clock, blue, 'Refund processing', tr('Waiting for the bank to confirm')),
+        },
+        if (expectedBy != null && !isSeller)
+          (LucideIcons.landmark, refundStatus == 'succeeded' ? green : grey, 'In your account by',
+              trf('About {0} (5-10 working days, depending on your bank)', [_fmtDate(expectedBy)])),
+      ],
+    ];
 
     return Container(
       width: double.infinity,
@@ -7730,7 +7871,6 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                   style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFF991B1B)),
                 ),
               ),
-              if (at != null) Text(_fmtDateTime(at), style: const TextStyle(fontSize: 9.5, color: Colors.grey)),
             ],
           ),
           if (reason.isNotEmpty) ...[
@@ -7741,14 +7881,13 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
             const SizedBox(height: 2),
             Text('"$note"', style: const TextStyle(fontSize: 11, fontStyle: FontStyle.italic, color: Color(0xFF7F1D1D))),
           ],
-          const SizedBox(height: 8),
-          Row(
-            children: [
-              Icon(icon, size: 14, color: color),
-              const SizedBox(width: 6),
-              Expanded(child: Text(text, style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: color))),
-            ],
-          ),
+          const SizedBox(height: 10),
+          for (var i = 0; i < steps.length; i++)
+            _cancelStep(steps[i].$1, steps[i].$2, steps[i].$3, steps[i].$4, last: i == steps.length - 1),
+          if (!hasRefund) ...[
+            const SizedBox(height: 6),
+            Text(tr('No payment was taken, nothing to refund'), style: const TextStyle(fontSize: 10.5, color: Color(0xFF64748B))),
+          ],
           if (!isSeller && refundStatus == 'failed' && refresh != null) ...[
             const SizedBox(height: 8),
             SizedBox(

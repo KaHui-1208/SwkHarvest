@@ -4,7 +4,7 @@
   "description": "",
   "main": "index.js",
   "scripts": {
-    "test": "node --test test/verification.test.js test/passwordPolicy.test.js test/orderCancel.test.js",
+    "test": "node --test test/verification.test.js test/passwordPolicy.test.js test/orderCancel.test.js test/stripeWebhook.test.js",
     "start": "node src/server.js",
     "dev": "nodemon src/server.js"
   },

@@ -208,6 +208,8 @@ const orderSchema = new mongoose.Schema(
     },
     refundId: { type: String, default: '' },
     refundAmount: { type: Number, default: 0 },
+    // When SwkHarvest asked Stripe for the refund, and when Stripe completed it.
+    refundRequestedAt: { type: Date, default: null },
     refundedAt: { type: Date, default: null },
     refundError: { type: String, default: '' },
     // Review the buyer gives the seller once the order is completed.

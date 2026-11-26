@@ -17,20 +17,29 @@ const requireAuth = require('./middleware/requireAuth');
 const adminRoutes = require('./routes/adminRoutes');
 const { requireAdmin } = require('./utils/verification');
 
-if (!process.env.JWT_SECRET) {
-  console.error('JWT_SECRET is missing in backend/.env - logins will fail.');
-}
-
 const app = express();
 
 app.use(cors());
-// Stripe webhooks are verified against the exact raw body, so this route must
-// be registered before express.json() parses (and changes) the body.
-app.post('/api/payments/webhook', express.raw({ type: 'application/json' }), paymentRoutes.webhookHandler);
+
+// Stripe webhook: PUBLIC (Stripe has no login token; every event is checked
+// with STRIPE_WEBHOOK_SECRET instead). Registered here, once, before
+// express.json() and before the logged-in /api/payments routes:
+//   - express.raw keeps the exact bytes Stripe signed, which the signature
+//     check needs (express.json would parse and change them);
+//   - being first, requireAuth on /api/payments never sees this path.
+// Anything other than POST gets a clear 405 instead of a login error.
+app
+  .route('/api/payments/webhook')
+  .post(express.raw({ type: 'application/json' }), paymentRoutes.webhookHandler)
+  .all((req, res) =>
+    res
+      .status(405)
+      .set('Allow', 'POST')
+      .json({ success: false, message: 'Stripe webhook endpoint: only POST requests from Stripe are accepted' })
+  );
+
 // Larger limit so base64 identity-card images fit in the JSON body
 app.use(express.json({ limit: '10mb' }));
-
-connectDatabase();
 
 app.use('/api', testRoutes);
 app.use('/api/auth', authRoutes);
@@ -51,8 +60,24 @@ app.get('/', (req, res) => {
   });
 });
 
-const PORT = process.env.PORT || 5000;
+// Started with `node src/server.js` / `npm start`: connect and listen.
+// Loaded by a test (require('../src/server')): only the app is exported, so
+// tests run without a database or an open port.
+if (require.main === module) {
+  if (!process.env.JWT_SECRET) {
+    console.error('JWT_SECRET is missing in backend/.env - logins will fail.');
+  }
+  if (!process.env.STRIPE_WEBHOOK_SECRET) {
+    console.error('STRIPE_WEBHOOK_SECRET is missing - the Stripe webhook will answer 503.');
+  }
 
-app.listen(PORT, '0.0.0.0', () => {
-  console.log(`SwkHarvest API running on port ${PORT}`);
-}); //easy for phone testing
+  connectDatabase();
+
+  const PORT = process.env.PORT || 5000;
+
+  app.listen(PORT, '0.0.0.0', () => {
+    console.log(`SwkHarvest API running on port ${PORT}`);
+  }); //easy for phone testing
+}
+
+module.exports = app;

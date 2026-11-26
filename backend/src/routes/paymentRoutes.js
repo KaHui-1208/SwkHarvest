@@ -311,7 +311,7 @@ router.get('/return', async (req, res) => {
   }
 });
 
-// POST /api/payments/webhook  (mounted in server.js with the raw body)
+// POST /api/payments/webhook  (mounted in server.js, public, with the raw body)
 // Optional: set STRIPE_WEBHOOK_SECRET so Stripe can confirm payments even if
 // the buyer closes the page before returning. For local testing:
 //   stripe listen --forward-to localhost:5000/api/payments/webhook

@@ -16,7 +16,7 @@ const refundOrder = async (order) => {
 
   const claimed = await Order.findOneAndUpdate(
     { _id: order._id, refundStatus: { $in: ['none', 'failed', null] } },
-    { $set: { refundStatus: 'processing' } },
+    { $set: { refundStatus: 'processing', refundRequestedAt: order.refundRequestedAt || new Date() } },
     { new: true }
   );
   if (!claimed) return Order.findById(order._id);

@@ -72,6 +72,7 @@ const publicOrder = (order) => ({
   cancelledBy: order.cancelledBy || '',
   refundStatus: order.refundStatus || 'none',
   refundAmount: order.refundAmount || 0,
+  refundRequestedAt: order.refundRequestedAt || null,
   refundedAt: order.refundedAt || null,
   sellerRating: order.sellerRating,
   sellerFeedback: order.sellerFeedback || '',
