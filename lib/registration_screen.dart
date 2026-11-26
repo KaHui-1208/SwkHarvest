@@ -304,6 +304,8 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
         _scannedId = icNumber;
         _isVerified = true;
       });
+      // MyKAD read: go straight on to the live selfie (no extra tap).
+      if (mounted && FaceLivenessScreen.isSupported && _faceCheck == null) await _startFaceCheck();
     } on ApiException catch (e) {
       // OCR could not read it. Typing the number does NOT verify the account;
       // the user can continue and the account is saved as "pending".
@@ -318,6 +320,18 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
         _errorMessage = 'IC scan failed. Please try again.';
       });
     }
+  }
+
+  /// Opens the live face check (consent screen, then camera). Returns true
+  /// when it was completed.
+  Future<bool> _startFaceCheck() async {
+    final result = await FaceLivenessScreen.open(context);
+    if (!mounted || result == null) return false;
+    setState(() {
+      _faceCheck = result;
+      _errorMessage = '';
+    });
+    return true;
   }
 
   /// Business accounts: OCR the uploaded SSM certificate and confirm the
@@ -399,8 +413,12 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
         return;
       }
       if (FaceLivenessScreen.isSupported && _faceCheck == null) {
-        setState(() => _errorMessage = 'Please complete the live face check');
-        return;
+        // Not done yet (skipped or backed out): open it now, and carry on
+        // to the next step once it is finished.
+        if (!await _startFaceCheck()) {
+          if (mounted) setState(() => _errorMessage = 'Please complete the live face check');
+          return;
+        }
       }
     } else { // Business SSM
       if (_idController.text.trim().isEmpty) {

@@ -129,7 +129,11 @@ class _VerificationScreenState extends State<VerificationScreen> {
       return _error(_isBusiness ? 'Scan your SSM certificate.' : 'Scan both the front and the back of your MyKAD.');
     }
     if (!_isBusiness && FaceLivenessScreen.isSupported && _face == null) {
-      return _error('Please complete the live face check.');
+      // Open the live selfie straight away, then send everything.
+      final result = await FaceLivenessScreen.open(context);
+      if (!mounted) return;
+      if (result == null) return _error('Please complete the live face check.');
+      setState(() => _face = result);
     }
     setState(() => _busy = true);
     try {

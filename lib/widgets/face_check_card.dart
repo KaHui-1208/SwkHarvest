@@ -17,10 +17,7 @@ class FaceCheckCard extends StatelessWidget {
   const FaceCheckCard({super.key, required this.result, required this.onDone, this.enabled = true});
 
   Future<void> _open(BuildContext context) async {
-    final res = await Navigator.push<FaceCheckResult>(
-      context,
-      MaterialPageRoute(builder: (_) => const FaceLivenessScreen()),
-    );
+    final res = await FaceLivenessScreen.open(context);
     if (res != null) onDone(res);
   }
 

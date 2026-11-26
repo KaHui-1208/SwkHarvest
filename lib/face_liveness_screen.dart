@@ -59,6 +59,11 @@ class FaceLivenessScreen extends StatefulWidget {
 
   static bool get isSupported => !kIsWeb && (Platform.isAndroid || Platform.isIOS);
 
+  /// Opens the check (consent screen first) and returns its result, or null
+  /// if the user backed out.
+  static Future<FaceCheckResult?> open(BuildContext context) =>
+      Navigator.push<FaceCheckResult>(context, MaterialPageRoute(builder: (_) => const FaceLivenessScreen()));
+
   @override
   State<FaceLivenessScreen> createState() => _FaceLivenessScreenState();
 }
