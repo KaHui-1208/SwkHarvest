@@ -1,4 +1,5 @@
 const express = require('express');
+const { passwordProblem } = require('../utils/passwordPolicy');
 const bcrypt = require('bcryptjs');
 
 const User = require('../models/User');
@@ -381,10 +382,9 @@ router.post('/register', async (req, res) => {
         .json({ success: false, message: 'Name, email and password are required' });
     }
 
-    if (String(password).length < 6) {
-      return res
-        .status(400)
-        .json({ success: false, message: 'Password must be at least 6 characters' });
+    const weakPassword = passwordProblem(password, { email, phone: phoneNumber, name });
+    if (weakPassword) {
+      return res.status(400).json({ success: false, message: weakPassword });
     }
 
     if (!idNumber) {
@@ -635,8 +635,9 @@ router.post('/reset-password', async (req, res) => {
     if (!/^\d{6}$/.test(code)) {
       return res.status(400).json({ success: false, message: 'Enter the 6-digit code from the email' });
     }
-    if (newPassword.length < 6) {
-      return res.status(400).json({ success: false, message: 'Password must be at least 6 characters' });
+    const weakPassword = passwordProblem(newPassword);
+    if (weakPassword) {
+      return res.status(400).json({ success: false, message: weakPassword });
     }
 
     const user = await findByIdentifier(req.body.identifier, '+passwordReset +password');
@@ -653,6 +654,11 @@ router.post('/reset-password', async (req, res) => {
       user.passwordReset.attempts = (reset.attempts || 0) + 1;
       await user.save();
       return res.status(400).json(invalid);
+    }
+
+    const personal = passwordProblem(newPassword, { email: user.email, phone: user.phoneNumber, name: user.name });
+    if (personal) {
+      return res.status(400).json({ success: false, message: personal });
     }
 
     user.password = await bcrypt.hash(newPassword, 10);
@@ -710,8 +716,9 @@ router.post('/phone-reset', async (req, res) => {
     if (!idToken) {
       return res.status(400).json({ success: false, message: 'Verify your phone number first' });
     }
-    if (newPassword.length < 6) {
-      return res.status(400).json({ success: false, message: 'Password must be at least 6 characters' });
+    const weakPassword = passwordProblem(newPassword);
+    if (weakPassword) {
+      return res.status(400).json({ success: false, message: weakPassword });
     }
     const auth = getAuth();
     if (!auth) {
@@ -733,6 +740,11 @@ router.post('/phone-reset', async (req, res) => {
     const user = await User.findOne({ phoneNumber: phone }).select('+password');
     if (!user) {
       return res.status(404).json({ success: false, message: 'No account uses this phone number' });
+    }
+
+    const personal = passwordProblem(newPassword, { email: user.email, phone: user.phoneNumber, name: user.name });
+    if (personal) {
+      return res.status(400).json({ success: false, message: personal });
     }
 
     user.password = await bcrypt.hash(newPassword, 10);

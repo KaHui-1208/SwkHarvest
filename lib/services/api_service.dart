@@ -1,5 +1,4 @@
 import 'dart:convert';
-import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:http/http.dart' as http;
 
 /// Adds the login token to every request to our backend, and notices when
@@ -31,17 +30,17 @@ class ApiService {
   static void Function()? onSessionExpired;
 
   static final http.Client _client = _AuthClient();
-  // Wi-Fi IP of the PC running the backend (check with ipconfig).
-  // Used by the APK on tablets, phones and the Android emulator.
-  static const String _pcIp = '192.168.1.200';
+  // Production backend hosted on Render. Used by web, Android and iOS builds.
+  static const String _productionBaseUrl =
+      'https://swk-harvest-api.onrender.com/api';
 
-  // Optional override: flutter run --dart-define=API_BASE_URL=http://<host>:5000/api
+  // Optional override for local development only, e.g.
+  //   flutter run --dart-define=API_BASE_URL=http://<pc-ip>:5000/api
+  // Release builds without this flag always use the Render backend.
   static const String _apiBaseUrl = String.fromEnvironment('API_BASE_URL');
 
-  static String get baseUrl {
-    if (_apiBaseUrl.isNotEmpty) return _apiBaseUrl;
-    return kIsWeb ? 'http://localhost:5000/api' : 'http://$_pcIp:5000/api';
-  }
+  static String get baseUrl =>
+      _apiBaseUrl.isNotEmpty ? _apiBaseUrl : _productionBaseUrl;
 
 
   static Future<Map<String, dynamic>> testConnection() async {

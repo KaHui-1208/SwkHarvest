@@ -3,11 +3,12 @@ import 'dart:async';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/material.dart';
-import 'package:lucide_icons/lucide_icons.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import 'services/api_service.dart';
 import 'widgets/center_notice.dart';
 import 'l10n/app_lang.dart';
+import 'widgets/password_strength.dart';
 
 const _green = Color(0xFF059669);
 const _ink = Color(0xFF0F172A);
@@ -158,7 +159,8 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
     if (_autoCredential == null && !RegExp(r'^\d{6}$').hasMatch(code)) {
       return _error('Enter the 6-digit code from the SMS.');
     }
-    if (_password.text.length < 6) return _error('The new password must be at least 6 characters.');
+    final weak = PasswordPolicy.problem(_password.text, phone: _identifier.text.trim());
+    if (weak != null) return _error(weak);
     if (_password.text != _confirm.text) return _error('The two passwords do not match.');
     if (_verificationId == null && _autoCredential == null) return _error('Ask for a code first.');
     setState(() => _busy = true);
@@ -253,16 +255,19 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
                 controller: _password,
                 enabled: !_busy,
                 obscureText: _obscure,
+                autocorrect: false,
+                enableSuggestions: false,
                 decoration: _dec(
                   'New password',
                   LucideIcons.lock,
-                  hint: 'At least 6 characters',
+                  hint: 'At least 8 characters, A-z, 0-9 and a symbol',
                   suffix: IconButton(
                     icon: Icon(_obscure ? LucideIcons.eyeOff : LucideIcons.eye, size: 18),
                     onPressed: () => setState(() => _obscure = !_obscure),
                   ),
                 ),
               ),
+              PasswordChecklist(controller: _password, phone: _identifier.text.trim()),
               const SizedBox(height: 12),
               TextField(
                 controller: _confirm,

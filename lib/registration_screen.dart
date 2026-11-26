@@ -3,9 +3,10 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
-import 'package:lucide_icons/lucide_icons.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'services/api_service.dart';
 import 'l10n/app_lang.dart';
+import 'widgets/password_strength.dart';
 
 class RegistrationScreen extends StatefulWidget {
   const RegistrationScreen({super.key});
@@ -32,6 +33,7 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
   String? _bizCertName;
   bool _isScanning = false; // OCR request in flight
   bool _isSubmitting = false;
+  bool _obscurePassword = true;
 
   bool get _bothIcSidesUploaded => _icFrontBytes != null && _icBackBytes != null;
   
@@ -443,8 +445,14 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
 
   Future<void> _completeRegistration() async {
     setState(() => _errorMessage = '');
-    if (_passwordController.text.isEmpty || _passwordController.text.length < 6) {
-      setState(() => _errorMessage = 'Password must be at least 6 characters');
+    final weak = PasswordPolicy.problem(
+      _passwordController.text,
+      email: _emailController.text.trim(),
+      phone: _fullPhone,
+      name: _nameController.text.trim(),
+    );
+    if (weak != null) {
+      setState(() => _errorMessage = weak);
       return;
     }
     if (_passwordController.text != _confirmPasswordController.text) {
@@ -1263,20 +1271,35 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
         const SizedBox(height: 6),
         TextFormField(
           controller: _passwordController,
-          obscureText: true,
+          obscureText: _obscurePassword,
+          autocorrect: false,
+          enableSuggestions: false,
           decoration: InputDecoration(
             hintText: tr('••••••••'),
             prefixIcon: Icon(LucideIcons.lock, size: 18),
+            suffixIcon: IconButton(
+              tooltip: tr(_obscurePassword ? 'Show password' : 'Hide password'),
+              icon: Icon(_obscurePassword ? LucideIcons.eyeOff : LucideIcons.eye, size: 18),
+              onPressed: () => setState(() => _obscurePassword = !_obscurePassword),
+            ),
             filled: true,
             fillColor: Color(0xFFF8FAFC),
           ),
+        ),
+        PasswordChecklist(
+          controller: _passwordController,
+          email: _emailController.text.trim(),
+          phone: _fullPhone,
+          name: _nameController.text.trim(),
         ),
         const SizedBox(height: 16),
         Text(tr('RETYPE PASSWORD'), style: TextStyle(fontWeight: FontWeight.bold, fontSize: 11, color: Colors.grey)),
         const SizedBox(height: 6),
         TextFormField(
           controller: _confirmPasswordController,
-          obscureText: true,
+          obscureText: _obscurePassword,
+          autocorrect: false,
+          enableSuggestions: false,
           decoration: InputDecoration(
             hintText: tr('••••••••'),
             prefixIcon: Icon(LucideIcons.lock, size: 18),
