@@ -193,6 +193,23 @@ const orderSchema = new mongoose.Schema(
     },
     sellerAmount: { type: Number, default: 0 },
     sellerPaymentReleasedAt: { type: Date, default: null },
+    // Buyer cancellation (status 'Cancelled'), allowed while 'Preparing'.
+    // See utils/orderCancel.js for the reasons the buyer chooses from.
+    cancelReason: { type: String, trim: true, default: '' },
+    cancelNote: { type: String, trim: true, default: '' },
+    cancelledAt: { type: Date, default: null },
+    cancelledBy: { type: String, lowercase: true, trim: true, default: '' },
+    // Stripe refund of an online payment when the order is cancelled.
+    //   none -> processing (asking Stripe) -> pending | succeeded | failed
+    refundStatus: {
+      type: String,
+      enum: ['none', 'processing', 'pending', 'succeeded', 'failed'],
+      default: 'none',
+    },
+    refundId: { type: String, default: '' },
+    refundAmount: { type: Number, default: 0 },
+    refundedAt: { type: Date, default: null },
+    refundError: { type: String, default: '' },
     // Review the buyer gives the seller once the order is completed.
     sellerRating: { type: Number, min: 1, max: 5, default: null },
     sellerFeedback: { type: String, trim: true, default: '' },

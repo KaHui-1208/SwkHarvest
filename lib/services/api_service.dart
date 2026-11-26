@@ -967,6 +967,27 @@ class ApiService {
     return (body['order'] as Map?)?.cast<String, dynamic>() ?? {};
   }
 
+  /// Cancels an order the user is buying (allowed while it is "Preparing").
+  /// [reason] is one of the server's cancel reasons; "Other" needs [note].
+  /// An online payment is refunded in full. Calling it again on a cancelled
+  /// order whose refund failed retries the refund. Returns the updated order.
+  static Future<Map<String, dynamic>> cancelOrder({
+    required String orderId,
+    required String email,
+    String reason = '',
+    String note = '',
+  }) async {
+    final body = await _chatRequest(
+      () => _client.post(
+        Uri.parse('$baseUrl/orders/$orderId/cancel'),
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode({'email': email, 'reason': reason, 'note': note}),
+      ),
+      'Failed to cancel order',
+    );
+    return (body['order'] as Map?)?.cast<String, dynamic>() ?? {};
+  }
+
   /// Saves a review for a completed order: the buyer rates the seller, the
   /// seller rates the buyer (once each). Returns the updated order.
   static Future<Map<String, dynamic>> reviewOrder({

@@ -498,6 +498,9 @@ router.post('/:id/messages/:messageId/checkout', async (req, res) => {
     if (order.buyerEmail !== email) {
       return res.status(403).json({ success: false, message: 'Only the buyer can choose payment and delivery address' });
     }
+    if (order.status === 'Cancelled') {
+      return res.status(409).json({ success: false, message: 'This order was cancelled' });
+    }
     if (order.checkoutStatus !== 'pending') {
       return res.status(409).json({ success: false, message: 'Payment and delivery address were already chosen' });
     }

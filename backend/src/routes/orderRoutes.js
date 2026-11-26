@@ -9,6 +9,9 @@ const { quoteDelivery, deliveryOptions, FareError, ESCROW_FEE } = require('../ut
 const { notify, rm } = require('../utils/notify');
 const { isListingExpired } = require('../utils/listingExpiry');
 const { normalisePhone } = require('../utils/phone');
+const { CANCEL_REASONS, CANCELLED, checkCancel, needsRefund } = require('../utils/orderCancel');
+const { refundOrder } = require('../utils/refund');
+const { getStripe } = require('../config/stripe');
 
 // Account phone numbers by email, for orders placed before phones were saved
 // on the order.
@@ -63,6 +66,13 @@ const publicOrder = (order) => ({
   sellerPayment: order.sellerPayment || 'none',
   sellerAmount: order.sellerAmount || 0,
   sellerPaymentReleasedAt: order.sellerPaymentReleasedAt,
+  cancelReason: order.cancelReason || '',
+  cancelNote: order.cancelNote || '',
+  cancelledAt: order.cancelledAt || null,
+  cancelledBy: order.cancelledBy || '',
+  refundStatus: order.refundStatus || 'none',
+  refundAmount: order.refundAmount || 0,
+  refundedAt: order.refundedAt || null,
   sellerRating: order.sellerRating,
   sellerFeedback: order.sellerFeedback || '',
   sellerReviewedAt: order.sellerReviewedAt,
@@ -463,6 +473,9 @@ router.patch('/:id/status', async (req, res) => {
     if (order.sellerEmail !== email && order.buyerEmail !== email) {
       return res.status(403).json({ success: false, message: 'You are not part of this order' });
     }
+    if (order.status === CANCELLED) {
+      return res.status(409).json({ success: false, message: 'This order was cancelled by the buyer' });
+    }
 
     const flow = flowOf(order);
     const current = flow.indexOf(order.status);
@@ -559,6 +572,135 @@ router.patch('/:id/status', async (req, res) => {
   }
 });
 
+
+// GET /api/orders/cancel-reasons
+// The reasons a buyer can choose from when cancelling.
+router.get('/cancel-reasons', (req, res) => res.json({ success: true, reasons: CANCEL_REASONS }));
+
+// A cancelled order may still have an open Stripe payment page. Close it so it
+// can't be paid any more. If the buyer paid on it just before cancelling (and
+// the payment wasn't recorded yet), record that payment so it gets refunded.
+const closeCheckoutSession = async (order) => {
+  const stripe = getStripe();
+  if (!stripe || !order.stripeSessionId || order.paymentStatus === 'paid') return order;
+  try {
+    const session = await stripe.checkout.sessions.retrieve(order.stripeSessionId);
+    if (session.status === 'open') {
+      await stripe.checkout.sessions.expire(session.id);
+      return order;
+    }
+    if (session.payment_status === 'paid' && session.payment_intent) {
+      const paymentIntentId = typeof session.payment_intent === 'string' ? session.payment_intent : session.payment_intent.id;
+      const paid = await Order.findOneAndUpdate(
+        { _id: order._id, paymentStatus: { $ne: 'paid' } },
+        {
+          $set: {
+            paymentStatus: 'paid',
+            paidAt: new Date(),
+            amountPaid: (session.amount_total || 0) / 100,
+            stripePaymentIntentId: paymentIntentId,
+          },
+        },
+        { new: true }
+      );
+      return paid || Order.findById(order._id);
+    }
+  } catch (error) {
+    // The payment page expires by itself within 30 minutes anyway.
+    console.error(`Closing checkout for order ${order.orderNumber} failed:`, error.message);
+  }
+  return order;
+};
+
+// POST /api/orders/:id/cancel
+// Body: { email, reason, note? }
+// The buyer cancels their order while it is still 'Preparing'. The reason is
+// one of CANCEL_REASONS ('Other' needs a note) and is shown to the seller.
+// Reserved marketplace stock goes back on the listing, and an online payment
+// is refunded in full through Stripe.
+// Calling it again on a cancelled order whose refund failed retries the refund.
+router.post('/:id/cancel', async (req, res) => {
+  try {
+    const email = req.body.email ? String(req.body.email).toLowerCase().trim() : '';
+    const reason = req.body.reason ? String(req.body.reason).trim() : '';
+    const note = req.body.note ? String(req.body.note).trim() : '';
+
+    if (!email) {
+      return res.status(400).json({ success: false, message: 'email is required' });
+    }
+    if (!mongoose.isValidObjectId(req.params.id)) {
+      return res.status(404).json({ success: false, message: 'Order not found' });
+    }
+    const order = await Order.findById(req.params.id);
+
+    // Retry a refund that didn't go through the first time.
+    if (order && order.status === CANCELLED && order.buyerEmail === email && order.refundStatus === 'failed') {
+      const retried = await refundOrder(order);
+      return res.json({ success: true, order: publicOrder(retried) });
+    }
+
+    const problem = checkCancel(order, email, reason, note);
+    if (problem) {
+      return res.status(problem.status).json({ success: false, message: problem.message });
+    }
+
+    const now = new Date();
+    // Only cancel if the seller hasn't moved the order on in the meantime.
+    let cancelled = await Order.findOneAndUpdate(
+      { _id: order._id, status: order.status },
+      {
+        $set: {
+          status: CANCELLED,
+          cancelReason: reason,
+          cancelNote: note,
+          cancelledAt: now,
+          cancelledBy: email,
+          sellerPayment: 'none',
+          sellerAmount: 0,
+        },
+        $push: { statusHistory: { status: CANCELLED, at: now, by: email } },
+      },
+      { new: true }
+    );
+    if (!cancelled) {
+      return res.status(409).json({ success: false, message: 'The seller just updated this order, please refresh' });
+    }
+
+    // Put the reserved produce back on sale.
+    if (cancelled.listing) {
+      await Listing.updateOne({ _id: cancelled.listing }, { $inc: { stock: cancelled.quantity } });
+    }
+
+    cancelled = await closeCheckoutSession(cancelled);
+    const refunding = needsRefund(cancelled);
+
+    const ref = `${cancelled.item} (${cancelled.orderNumber})`;
+    const why = note ? `${reason} - "${note}"` : reason;
+    await notify(cancelled.sellerEmail, {
+      type: 'alert',
+      target: 'orders',
+      title: 'Order Cancelled',
+      message: `${cancelled.buyerName || 'The buyer'} cancelled ${ref}. Reason: ${why}. ${
+        refunding ? 'Their payment is being refunded. ' : ''
+      }You don't need to prepare it${cancelled.listing ? ', and the stock is back on your listing' : ''}.`,
+    });
+    if (!refunding) {
+      await notify(cancelled.buyerEmail, {
+        type: 'info',
+        target: 'orders',
+        title: 'Order Cancelled',
+        message: `You cancelled ${ref}. No payment was taken, so there is nothing to refund.`,
+      });
+    }
+
+    // Refund last: the order is already cancelled, so the seller can't start it.
+    const updated = refunding ? await refundOrder(cancelled) : cancelled;
+    return res.json({ success: true, order: publicOrder(updated) });
+  } catch (error) {
+    console.error('Cancel order failed:', error.message);
+    return res.status(500).json({ success: false, message: 'Failed to cancel the order, please try again' });
+  }
+});
 
 // Average of `field` over the orders matching `match`, as { rating, ratingCount }.
 const averageRating = async (match, field) => {

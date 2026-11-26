@@ -890,6 +890,12 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
       'sellerPayment': (o['sellerPayment'] ?? 'none').toString(),
       'sellerAmount': (o['sellerAmount'] as num? ?? 0).toDouble(),
       'sellerPaymentReleasedAt': DateTime.tryParse(o['sellerPaymentReleasedAt']?.toString() ?? '')?.toLocal(),
+      // Buyer cancellation and the Stripe refund of an online payment.
+      'cancelReason': (o['cancelReason'] ?? '').toString(),
+      'cancelNote': (o['cancelNote'] ?? '').toString(),
+      'cancelledAt': DateTime.tryParse(o['cancelledAt']?.toString() ?? '')?.toLocal(),
+      'refundStatus': (o['refundStatus'] ?? 'none').toString(),
+      'refundAmount': (o['refundAmount'] as num? ?? 0).toDouble(),
       // Reviews: sellerRating = the buyer's rating of the seller, buyerRating =
       // the seller's rating of the buyer.
       'sellerRating': (o['sellerRating'] as num?)?.toInt(),
@@ -3717,7 +3723,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
           // Real numbers from this seller's contracts: orders still in
           // progress, and money from completed ones (after the platform fee
           // for online payments; the full price for cash orders).
-          final active = _myContracts.where((o) => !_isOrderCompleted(o)).length;
+          final active = _myContracts.where((o) => !_isOrderClosed(o)).length;
           final revenue = _myContracts.where(_isOrderCompleted).fold<double>(0, (sum, o) {
             final seller = o['sellerAmount'] as double? ?? 0;
             final price = (o['price'] as num? ?? 0).toDouble();
@@ -6300,8 +6306,9 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
 
   Widget _buildSalesContractsView() {
     // Contracts that finished every step (Arrived / Picked Up) move to History.
-    final active = _myContracts.where((o) => !_isOrderCompleted(o)).toList();
-    final completed = _myContracts.where(_isOrderCompleted).toList();
+    // Cancelled contracts move to History too.
+    final active = _myContracts.where((o) => !_isOrderClosed(o)).toList();
+    final completed = _myContracts.where(_isOrderClosed).toList();
 
     if (_myContracts.isEmpty) {
       return RefreshIndicator(
@@ -6371,7 +6378,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                 Text(tr('No active contracts'), style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14, color: Color(0xFF0F172A))),
                 const SizedBox(height: 4),
                 Text(
-                  trf('All {0} of your contracts are completed. Tap History to see them.', [completed.length]),
+                  trf('All {0} of your contracts are completed or cancelled. Tap History to see them.', [completed.length]),
                   textAlign: TextAlign.center,
                   style: const TextStyle(fontSize: 11, color: Colors.grey),
                 ),
@@ -6389,6 +6396,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
   Widget _buildContractCard(Map<String, dynamic> ord, {void Function(VoidCallback fn)? update}) {
     final void Function(VoidCallback fn) refresh = update ?? setState;
     final isDelivered = _isOrderCompleted(ord);
+    final isCancelled = _isOrderCancelled(ord);
 
     return Container(
       margin: const EdgeInsets.only(bottom: 12),
@@ -6411,13 +6419,21 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                 decoration: BoxDecoration(
-                  color: isDelivered ? const Color(0xFFECFDF5) : const Color(0xFFFFFBEB),
+                  color: isCancelled
+                      ? const Color(0xFFFEF2F2)
+                      : isDelivered
+                          ? const Color(0xFFECFDF5)
+                          : const Color(0xFFFFFBEB),
                   borderRadius: BorderRadius.circular(6),
                 ),
                 child: Text(
                   tr(ord['status']),
                   style: TextStyle(
-                    color: isDelivered ? const Color(0xFF059669) : const Color(0xFFD97706),
+                    color: isCancelled
+                        ? const Color(0xFFDC2626)
+                        : isDelivered
+                            ? const Color(0xFF059669)
+                            : const Color(0xFFD97706),
                     fontWeight: FontWeight.bold,
                     fontSize: 10,
                   ),
@@ -6510,7 +6526,10 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
 
           const SizedBox(height: 14),
           // --- Fulfilment progress & photo proof (seller updates) ---
-          _buildOrderProgress(ord, isSeller: true),
+          if (isCancelled)
+            _buildCancelledInfo(ord, isSeller: true)
+          else
+            _buildOrderProgress(ord, isSeller: true),
 
           if (isDelivered) ...[
             const SizedBox(height: 12),
@@ -6681,8 +6700,9 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
 
   Widget _buildFarmerOrdersView() {
     // Orders that finished every step (Arrived / Picked Up) move to History.
-    final active = _myOrders.where((o) => !_isOrderCompleted(o)).toList();
-    final completed = _myOrders.where(_isOrderCompleted).toList();
+    // Cancelled orders move to History too.
+    final active = _myOrders.where((o) => !_isOrderClosed(o)).toList();
+    final completed = _myOrders.where(_isOrderClosed).toList();
 
     if (_myOrders.isEmpty) {
       return Center(
@@ -6763,7 +6783,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                 Text(tr('No active orders'), style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14, color: Color(0xFF0F172A))),
                 const SizedBox(height: 4),
                 Text(
-                  trf('All {0} of your orders are completed. Tap History to see them.', [completed.length]),
+                  trf('All {0} of your orders are completed or cancelled. Tap History to see them.', [completed.length]),
                   textAlign: TextAlign.center,
                   style: const TextStyle(fontSize: 11, color: Colors.grey),
                 ),
@@ -6806,6 +6826,8 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
       MaterialPageRoute(
         builder: (_) => StatefulBuilder(
           builder: (pageContext, setPage) {
+            final cancelled = (asSeller ? _myContracts : _myOrders).where(_isOrderCancelled).toList()
+              ..sort((x, y) => ((y['cancelledAt'] as DateTime?) ?? DateTime(0)).compareTo((x['cancelledAt'] as DateTime?) ?? DateTime(0)));
             final completed = (asSeller ? _myContracts : _myOrders).where(_isOrderCompleted).toList()
               ..sort((x, y) {
                 if (focusId != null) {
@@ -6838,7 +6860,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                 title: Text(tr(asSeller ? 'Contract History' : 'Order History'),
                     style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 17)),
               ),
-              body: completed.isEmpty
+              body: completed.isEmpty && cancelled.isEmpty
                   ? Center(
                       child: Padding(
                         padding: const EdgeInsets.all(24),
@@ -6930,6 +6952,24 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                               ? _buildContractCard(ord, update: update)
                               : _buildPurchaseOrderCard(ord, update: update);
                         }).toList()),
+                        if (cancelled.isNotEmpty) ...[
+                          const SizedBox(height: 8),
+                          Text(
+                            trf('CANCELLED ({0})', [cancelled.length]),
+                            style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 11, color: Colors.grey, letterSpacing: 1.1),
+                          ),
+                          const SizedBox(height: 12),
+                          _cardGrid(cancelled.map((ord) {
+                            void update(VoidCallback fn) {
+                              setState(fn);
+                              setPage(() {});
+                            }
+
+                            return asSeller
+                                ? _buildContractCard(ord, update: update)
+                                : _buildPurchaseOrderCard(ord, update: update);
+                          }).toList()),
+                        ],
                       ],
                     ),
                     ),
@@ -6951,6 +6991,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
   Widget _buildPurchaseOrderCard(Map<String, dynamic> ord, {void Function(VoidCallback fn)? update}) {
     final void Function(VoidCallback fn) refresh = update ?? setState;
     final isDelivered = _isOrderCompleted(ord);
+    final isCancelled = _isOrderCancelled(ord);
 
     return Container(
       margin: const EdgeInsets.only(bottom: 12),
@@ -6973,13 +7014,21 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                 decoration: BoxDecoration(
-                  color: isDelivered ? const Color(0xFFECFDF5) : const Color(0xFFFFFBEB),
+                  color: isCancelled
+                      ? const Color(0xFFFEF2F2)
+                      : isDelivered
+                          ? const Color(0xFFECFDF5)
+                          : const Color(0xFFFFFBEB),
                   borderRadius: BorderRadius.circular(6),
                 ),
                 child: Text(
                   tr(ord['status']),
                   style: TextStyle(
-                    color: isDelivered ? const Color(0xFF059669) : const Color(0xFFD97706),
+                    color: isCancelled
+                        ? const Color(0xFFDC2626)
+                        : isDelivered
+                            ? const Color(0xFF059669)
+                            : const Color(0xFFD97706),
                     fontWeight: FontWeight.bold,
                     fontSize: 10,
                   ),
@@ -7070,7 +7119,15 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
 
           const SizedBox(height: 14),
           // --- Fulfilment progress & photo proof (read-only for buyer) ---
-          _buildOrderProgress(ord, isSeller: false),
+          if (isCancelled)
+            _buildCancelledInfo(ord, isSeller: false, refresh: refresh)
+          else
+            _buildOrderProgress(ord, isSeller: false),
+          // The buyer can still cancel until the seller packs the order.
+          if (_canCancelOrder(ord)) ...[
+            const SizedBox(height: 10),
+            _buildCancelOrderButton(ord, refresh),
+          ],
 
           if (isDelivered) ...[
             const SizedBox(height: 12),
@@ -7421,6 +7478,292 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
   /// confirmed collecting the cash.
   bool _isOrderCompleted(Map<String, dynamic> ord) =>
       ord['status'] == 'Delivered' || ord['status'] == _statusFlow(ord).last;
+
+  // ---------------------------------------------------------------------------
+  // Buyer cancellation
+  //   The buyer can cancel while the order is still "Preparing" (before the
+  //   seller packs it), choosing a reason the seller sees. An online payment
+  //   is refunded in full through Stripe; marketplace stock goes back on sale.
+  // ---------------------------------------------------------------------------
+
+  /// Must match CANCEL_REASONS in backend/src/utils/orderCancel.js.
+  static const List<String> _cancelReasons = [
+    'Changed my mind',
+    'Ordered by mistake',
+    'Found a better price elsewhere',
+    'Delivery or pickup time does not suit me',
+    'Seller is taking too long',
+    'Other',
+  ];
+
+  /// Orders whose cancellation / refund retry is being sent (by database id).
+  final Set<String> _cancellingOrderIds = {};
+
+  bool _isOrderCancelled(Map<String, dynamic> ord) => ord['status'] == 'Cancelled';
+
+  /// Finished one way or another: completed, or cancelled. Shown in History.
+  bool _isOrderClosed(Map<String, dynamic> ord) => _isOrderCompleted(ord) || _isOrderCancelled(ord);
+
+  bool _canCancelOrder(Map<String, dynamic> ord) => ord['dbId'] != null && ord['status'] == 'Preparing';
+
+  /// True when cancelling gives money back: the buyer already paid online.
+  bool _willBeRefunded(Map<String, dynamic> ord) =>
+      !_isCashOrder(ord) && ord['paymentStatus'] == 'paid' && ((ord['amountPaid'] as num?) ?? 0) > 0;
+
+  /// Asks why the buyer is cancelling, explains the refund, then cancels.
+  Future<void> _showCancelOrderDialog(Map<String, dynamic> ord, void Function(VoidCallback fn) refresh) async {
+    String? reason;
+    final noteController = TextEditingController();
+    final refund = _willBeRefunded(ord);
+    final amount = ((ord['amountPaid'] as num?) ?? 0).toDouble();
+    final method = (ord['paymentMethod'] ?? '').toString();
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (dialogContext, setDialog) {
+          final note = noteController.text.trim();
+          final canSubmit = reason != null && (reason != 'Other' || note.isNotEmpty);
+          return AlertDialog(
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+            title: Text(tr('Cancel this order?'), style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 17)),
+            content: SizedBox(
+              width: 400,
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      trf('{0} • {1} {2} from {3}', [ord['cropName'], ord['quantity'], ord['unit'] ?? 'kg', ord['farmer'] ?? tr('the seller')]),
+                      style: const TextStyle(fontSize: 12, color: Colors.grey),
+                    ),
+                    const SizedBox(height: 12),
+                    Text(tr('Why are you cancelling?'), style: const TextStyle(fontSize: 13, fontWeight: FontWeight.bold)),
+                    const SizedBox(height: 4),
+                    for (final r in _cancelReasons)
+                      InkWell(
+                        borderRadius: BorderRadius.circular(8),
+                        onTap: () => setDialog(() => reason = r),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 7, horizontal: 2),
+                          child: Row(
+                            children: [
+                              Icon(
+                                reason == r ? Icons.radio_button_checked : Icons.radio_button_unchecked,
+                                size: 20,
+                                color: reason == r ? const Color(0xFFDC2626) : Colors.grey,
+                              ),
+                              const SizedBox(width: 10),
+                              Expanded(child: Text(tr(r), style: const TextStyle(fontSize: 13))),
+                            ],
+                          ),
+                        ),
+                      ),
+                    const SizedBox(height: 6),
+                    TextField(
+                      controller: noteController,
+                      maxLength: 300,
+                      maxLines: 3,
+                      minLines: 2,
+                      onChanged: (_) => setDialog(() {}),
+                      style: const TextStyle(fontSize: 12),
+                      decoration: InputDecoration(
+                        hintText: tr(reason == 'Other' ? 'Tell the seller what happened (required)' : 'Anything else the seller should know? (optional)'),
+                        hintStyle: const TextStyle(fontSize: 11, color: Colors.grey),
+                        isDense: true,
+                        border: OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
+                      ),
+                    ),
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.all(10),
+                      decoration: BoxDecoration(
+                        color: refund ? const Color(0xFFEFF6FF) : const Color(0xFFF8FAFC),
+                        borderRadius: BorderRadius.circular(8),
+                        border: Border.all(color: refund ? const Color(0xFFBFDBFE) : const Color(0xFFE2E8F0)),
+                      ),
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Icon(refund ? LucideIcons.undo2 : LucideIcons.info, size: 16, color: refund ? const Color(0xFF2563EB) : Colors.grey),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              refund
+                                  ? trf('RM {0} will be refunded in full to {1}. It usually appears within 5-10 business days.',
+                                      [amount.toStringAsFixed(2), method.isEmpty ? tr('your original payment method') : method])
+                                  : tr('You have not paid for this order yet, so nothing will be charged.'),
+                              style: TextStyle(fontSize: 11, color: refund ? const Color(0xFF1E40AF) : const Color(0xFF475569)),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(dialogContext, false),
+                child: Text(tr('Keep Order')),
+              ),
+              ElevatedButton(
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: const Color(0xFFDC2626),
+                  foregroundColor: Colors.white,
+                  elevation: 0,
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                ),
+                onPressed: canSubmit ? () => Navigator.pop(dialogContext, true) : null,
+                child: Text(tr('Cancel Order'), style: const TextStyle(fontWeight: FontWeight.bold)),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+
+    final note = noteController.text.trim();
+    noteController.dispose();
+    if (confirmed != true || reason == null || !mounted) return;
+    await _sendCancel(ord, refresh, reason: reason!, note: note);
+  }
+
+  /// Sends the cancellation (or, with no [reason], a refund retry).
+  Future<void> _sendCancel(Map<String, dynamic> ord, void Function(VoidCallback fn) refresh, {String reason = '', String note = ''}) async {
+    final dbId = ord['dbId']?.toString();
+    final email = widget.userEmail?.toLowerCase().trim() ?? '';
+    if (dbId == null || email.isEmpty || _cancellingOrderIds.contains(dbId)) return;
+
+    refresh(() => _cancellingOrderIds.add(dbId));
+    try {
+      final updated = await ApiService.cancelOrder(orderId: dbId, email: email, reason: reason, note: note);
+      if (!mounted) return;
+      _applyOrderUpdate(updated);
+      refresh(() {});
+      final refundStatus = (updated['refundStatus'] ?? 'none').toString();
+      showCenterNotice(
+        context,
+        SnackBar(
+          content: Text(tr(switch (refundStatus) {
+            'succeeded' || 'pending' || 'processing' => 'Order cancelled. Your refund is on its way.',
+            'failed' => 'Order cancelled, but the refund did not go through yet. Tap Retry Refund on the order.',
+            _ => 'Order cancelled.',
+          })),
+          backgroundColor: refundStatus == 'failed' ? const Color(0xFFD97706) : const Color(0xFF059669),
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      showCenterNotice(context, SnackBar(content: Text(tr(e.toString())), backgroundColor: Colors.red));
+      _loadOrders(); // e.g. the seller just packed it: show the latest state
+    } finally {
+      if (mounted) refresh(() => _cancellingOrderIds.remove(dbId));
+    }
+  }
+
+  /// Red "Cancel Order" button on an order the buyer can still cancel.
+  Widget _buildCancelOrderButton(Map<String, dynamic> ord, void Function(VoidCallback fn) refresh) {
+    final busy = _cancellingOrderIds.contains(ord['dbId']?.toString());
+    return SizedBox(
+      width: double.infinity,
+      child: OutlinedButton.icon(
+        onPressed: busy ? null : () => _showCancelOrderDialog(ord, refresh),
+        icon: busy
+            ? const SizedBox(width: 13, height: 13, child: CircularProgressIndicator(strokeWidth: 2))
+            : const Icon(LucideIcons.xCircle, size: 14, color: Color(0xFFDC2626)),
+        label: Text(
+          tr(busy ? 'Cancelling...' : 'Cancel Order'),
+          style: const TextStyle(fontSize: 11, color: Color(0xFFDC2626), fontWeight: FontWeight.bold),
+        ),
+        style: OutlinedButton.styleFrom(
+          side: const BorderSide(color: Color(0xFFFCA5A5)),
+          backgroundColor: const Color(0xFFFEF2F2),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+          padding: const EdgeInsets.symmetric(vertical: 9),
+        ),
+      ),
+    );
+  }
+
+  /// Why and when the order was cancelled, and what happened to the money.
+  /// The buyer gets a Retry Refund button if the refund failed.
+  Widget _buildCancelledInfo(Map<String, dynamic> ord, {required bool isSeller, void Function(VoidCallback fn)? refresh}) {
+    final at = ord['cancelledAt'] as DateTime?;
+    final reason = (ord['cancelReason'] ?? '').toString();
+    final note = (ord['cancelNote'] ?? '').toString();
+    final refundStatus = (ord['refundStatus'] ?? 'none').toString();
+    final refundAmount = ((ord['refundAmount'] as num?) ?? 0).toDouble();
+    final paid = ((ord['amountPaid'] as num?) ?? 0).toDouble();
+    final busy = _cancellingOrderIds.contains(ord['dbId']?.toString());
+
+    final (IconData icon, Color color, String text) = switch (refundStatus) {
+      'succeeded' => (LucideIcons.checkCircle2, const Color(0xFF059669),
+          trf(isSeller ? 'RM {0} refunded to the buyer' : 'RM {0} refunded to you', [refundAmount.toStringAsFixed(2)])),
+      'pending' || 'processing' => (LucideIcons.clock, const Color(0xFF2563EB),
+          trf('Refund of RM {0} is processing', [(refundAmount > 0 ? refundAmount : paid).toStringAsFixed(2)])),
+      'failed' => (LucideIcons.alertTriangle, const Color(0xFFD97706),
+          trf('Refund of RM {0} has not gone through yet', [paid.toStringAsFixed(2)])),
+      _ => (LucideIcons.info, const Color(0xFF64748B), tr('No payment was taken, nothing to refund')),
+    };
+
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: const Color(0xFFFEF2F2),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: const Color(0xFFFECACA)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const Icon(LucideIcons.xCircle, size: 16, color: Color(0xFFDC2626)),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text(
+                  tr(isSeller ? 'Cancelled by the buyer' : 'You cancelled this order'),
+                  style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: Color(0xFF991B1B)),
+                ),
+              ),
+              if (at != null) Text(_fmtDateTime(at), style: const TextStyle(fontSize: 9.5, color: Colors.grey)),
+            ],
+          ),
+          if (reason.isNotEmpty) ...[
+            const SizedBox(height: 6),
+            Text(trf('Reason: {0}', [tr(reason)]), style: const TextStyle(fontSize: 11, color: Color(0xFF7F1D1D))),
+          ],
+          if (note.isNotEmpty) ...[
+            const SizedBox(height: 2),
+            Text('"$note"', style: const TextStyle(fontSize: 11, fontStyle: FontStyle.italic, color: Color(0xFF7F1D1D))),
+          ],
+          const SizedBox(height: 8),
+          Row(
+            children: [
+              Icon(icon, size: 14, color: color),
+              const SizedBox(width: 6),
+              Expanded(child: Text(text, style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: color))),
+            ],
+          ),
+          if (!isSeller && refundStatus == 'failed' && refresh != null) ...[
+            const SizedBox(height: 8),
+            SizedBox(
+              width: double.infinity,
+              child: OutlinedButton.icon(
+                onPressed: busy ? null : () => _sendCancel(ord, refresh),
+                icon: const Icon(LucideIcons.refreshCw, size: 13),
+                label: Text(tr(busy ? 'Retrying...' : 'Retry Refund'), style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
 
   String _fmtDateTime(DateTime d) {
     const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -8830,6 +9173,11 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                         ],
                       ),
                       const Divider(color: Color(0xFFE2E8F0)),
+                      if (_isOrderCancelled(ord)) ...[
+                        const SizedBox(height: 6),
+                        _buildCancelledInfo(ord, isSeller: isSeller),
+                        const SizedBox(height: 10),
+                      ],
                       const SizedBox(height: 6),
 
                       // Order Summary Card

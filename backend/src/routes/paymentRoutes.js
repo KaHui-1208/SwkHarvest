@@ -6,6 +6,8 @@ const { getStripe } = require('../config/stripe');
 const { publicOrder, sellerShareOf, isCompleted } = require('./orderRoutes');
 const { resultPage } = require('../utils/resultPage');
 const { notify, rm } = require('../utils/notify');
+const { CANCELLED } = require('../utils/orderCancel');
+const { refundOrder, applyRefundUpdate } = require('../utils/refund');
 
 const router = express.Router();
 
@@ -76,6 +78,11 @@ const markPaidFromSession = async (session) => {
     },
     { new: true }
   );
+  if (updated && updated.status === CANCELLED) {
+    // Paid on a payment page that was still open when the buyer cancelled:
+    // give the money straight back.
+    return refundOrder(updated);
+  }
   if (updated) {
     // Only the call that actually marked it paid gets here, so these are sent once.
     const ref = `${updated.item} (${updated.orderNumber})`;
@@ -146,6 +153,9 @@ router.post('/checkout-session', async (req, res) => {
 
     const order = await loadBuyerOrder(req, res);
     if (!order) return;
+    if (order.status === CANCELLED) {
+      return res.status(409).json({ success: false, message: 'This order was cancelled', order: publicOrder(order) });
+    }
     if (order.paymentStatus === 'paid') {
       return res.status(409).json({ success: false, message: 'This order is already paid', order: publicOrder(order) });
     }
@@ -321,6 +331,10 @@ const webhookHandler = async (req, res) => {
   try {
     if (event.type === 'checkout.session.completed' || event.type === 'checkout.session.async_payment_succeeded') {
       await markPaidFromSession(event.data.object);
+    }
+    // A refund that was still pending (e.g. FPX) finished or failed.
+    if (event.type === 'refund.updated' || event.type === 'charge.refund.updated') {
+      await applyRefundUpdate(event.data.object);
     }
     return res.json({ received: true });
   } catch (error) {
