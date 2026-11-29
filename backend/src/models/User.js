@@ -120,6 +120,19 @@ const userSchema = new mongoose.Schema(
     },
     // 'ocr', 'legacy' (verified before 22 Nov 2026) or an admin's user id
     verifiedBy: { type: String, default: '' },
+    // Counts the user's document resubmissions (Profile > Verification).
+    // An admin decision names the submission it is for, so one submission
+    // can only be decided once; a resubmission after a rejection is a new
+    // request with a new number. Missing on older accounts = 0.
+    verificationAttempt: { type: Number, default: 0 },
+    // Set by an admin. A suspended account can't log in and every login
+    // token it had stops working (tokenVersion is bumped too).
+    suspension: {
+      active: { type: Boolean, default: false },
+      reason: { type: String, default: '' },
+      at: { type: Date, default: null },
+      by: { type: String, default: '' }, // admin's email
+    },
     // Live selfie check for Personal (MyKad) accounts - see utils/faceMatch.js.
     //   checking  waiting for / running the background check
     //   verified  live + face matched the MyKAD photo

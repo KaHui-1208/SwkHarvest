@@ -264,15 +264,88 @@ class ApiService {
     return (body['user'] as Map?)?.cast<String, dynamic>() ?? {};
   }
 
-  /// Admin: approve or reject an account. A reason is needed to reject.
-  static Future<Map<String, dynamic>> adminDecide(String id, {required bool approve, String reason = ''}) {
+  /// Admin: approve or reject one pending submission. A reason is needed to
+  /// reject. [attempt] is the submission number the admin was looking at
+  /// (the server refuses the decision if the user resubmitted since, if it
+  /// was already rejected, or if it is already approved and locked).
+  static Future<Map<String, dynamic>> adminDecide(String id, {required bool approve, String reason = '', int? attempt}) {
     return _chatRequest(
       () => _client.post(
         Uri.parse('$baseUrl/admin/verifications/$id/${approve ? 'approve' : 'reject'}'),
         headers: {'Content-Type': 'application/json'},
-        body: jsonEncode({'reason': reason}),
+        body: jsonEncode({'reason': reason, 'attempt': ?attempt}),
       ),
       'Could not save the decision',
+    );
+  }
+
+  /// Admin: all accounts, newest first. Returns { users, total, page, pageSize }.
+  static Future<Map<String, dynamic>> adminUsers({String q = '', String? status, bool? suspended, int page = 1}) {
+    final query = <String, String>{
+      if (q.trim().isNotEmpty) 'q': q.trim(),
+      'status': ?status,
+      if (suspended != null) 'suspended': '$suspended',
+      'page': '$page',
+    };
+    return _chatRequest(
+      () => _client.get(Uri.parse('$baseUrl/admin/users').replace(queryParameters: query)),
+      'Could not load the accounts',
+    );
+  }
+
+  /// Admin: one account with activity counts and its audit history.
+  static Future<Map<String, dynamic>> adminUser(String id) async {
+    final body = await _chatRequest(
+      () => _client.get(Uri.parse('$baseUrl/admin/users/$id')),
+      'Could not load the account',
+    );
+    return (body['user'] as Map?)?.cast<String, dynamic>() ?? {};
+  }
+
+  /// Admin: edits profile fields (name, phoneNumber, division, role,
+  /// entityName). Verification fields can't be edited.
+  static Future<Map<String, dynamic>> adminEditUser(String id, Map<String, String> fields, {String reason = ''}) {
+    return _chatRequest(
+      () => _client.patch(
+        Uri.parse('$baseUrl/admin/users/$id'),
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode({...fields, 'reason': reason}),
+      ),
+      'Could not update the account',
+    );
+  }
+
+  /// Admin: suspends (blocks login, signs out everywhere) or reactivates.
+  static Future<Map<String, dynamic>> adminSetSuspended(String id, {required bool suspend, String reason = ''}) {
+    return _chatRequest(
+      () => _client.post(
+        Uri.parse('$baseUrl/admin/users/$id/${suspend ? 'suspend' : 'unsuspend'}'),
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode({'reason': reason}),
+      ),
+      suspend ? 'Could not suspend the account' : 'Could not reactivate the account',
+    );
+  }
+
+  /// Admin: permanently deletes an account. [confirmEmail] must be its email.
+  static Future<Map<String, dynamic>> adminDeleteUser(String id, {required String reason, required String confirmEmail}) {
+    return _chatRequest(
+      () => _client.delete(
+        Uri.parse('$baseUrl/admin/users/$id'),
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode({'reason': reason, 'confirmEmail': confirmEmail}),
+      ),
+      'Could not delete the account',
+    );
+  }
+
+  /// Admin: the audit history of admin actions, newest first.
+  /// Returns { entries, total, page, pageSize }.
+  static Future<Map<String, dynamic>> adminAudit({String? action, String? target, int page = 1}) {
+    final query = <String, String>{'action': ?action, 'target': ?target, 'page': '$page'};
+    return _chatRequest(
+      () => _client.get(Uri.parse('$baseUrl/admin/audit').replace(queryParameters: query)),
+      'Could not load the audit history',
     );
   }
 

@@ -53,10 +53,16 @@ const cleanPrice = (value) => {
 // posts pinned first, then newest first.
 router.get('/', async (req, res) => {
   try {
-    const requests = await Request.find({ expiresAt: { $gt: new Date() } }).sort({
+    const all = await Request.find({ expiresAt: { $gt: new Date() } }).sort({
       isEmergency: -1,
       createdAt: -1,
     });
+    // Requests of suspended accounts are left out.
+    const suspended = new Set(
+      (await User.find({ email: { $in: [...new Set(all.map((r) => r.buyerEmail))] }, 'suspension.active': true }).select('email'))
+        .map((u) => u.email)
+    );
+    const requests = all.filter((r) => !suspended.has(r.buyerEmail));
 
     return res.json({
       success: true,

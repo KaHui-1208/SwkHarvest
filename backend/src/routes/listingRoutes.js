@@ -83,12 +83,15 @@ const publicListing = (listing) => ({
 });
 
 // publicListing + the seller's "Verified" badge (looked up in one query).
+// Listings of suspended sellers are left out (models/User.js `suspension`).
 const withSellerVerified = async (listings) => {
   const emails = [...new Set(listings.map((l) => l.farmerEmail))];
-  const verified = new Set(
-    (await User.find({ email: { $in: emails }, verified: true }).select('email')).map((u) => u.email)
-  );
-  return listings.map((l) => ({ ...publicListing(l), sellerVerified: verified.has(l.farmerEmail) }));
+  const sellers = await User.find({ email: { $in: emails } }).select('email verified suspension');
+  const verified = new Set(sellers.filter((u) => u.verified === true).map((u) => u.email));
+  const suspended = new Set(sellers.filter((u) => u.suspension && u.suspension.active).map((u) => u.email));
+  return listings
+    .filter((l) => !suspended.has(l.farmerEmail))
+    .map((l) => ({ ...publicListing(l), sellerVerified: verified.has(l.farmerEmail) }));
 };
 
 // Reads the pickup point from a request body. Coordinates are kept only when

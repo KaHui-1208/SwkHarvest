@@ -10,6 +10,7 @@ import 'package:pdf/widgets.dart' as pw;
 import 'package:printing/printing.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'address_book_screen.dart';
+import 'admin_accounts_screen.dart';
 import 'admin_review_screen.dart';
 import 'chat_screen.dart';
 import 'feedback_directory_screen.dart';
@@ -9718,6 +9719,13 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
             'Admin: Review Verifications',
             'Approve or reject MyKad / SSM documents',
             onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const AdminReviewScreen())),
+          ),
+        if (_myAccount['isAdmin'] == true)
+          _buildProfileItem(
+            LucideIcons.users,
+            'Admin: Manage Accounts',
+            'View, edit, suspend or delete accounts · audit history',
+            onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const AdminAccountsScreen())),
           ),
         _buildProfileItem(LucideIcons.calendar, 'Member Since', memberSince),
         _buildProfileItem(

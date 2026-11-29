@@ -3,10 +3,9 @@ const express = require('express');
 const User = require('../models/User');
 const Listing = require('../models/Listing');
 const Order = require('../models/Order');
-const Request = require('../models/Request');
-const Conversation = require('../models/Conversation');
 
 const { normalisePhone } = require('../utils/phone');
+const { propagateName } = require('../utils/userName');
 
 const MAX_ADDRESSES = 10;
 const ADDRESS_LABELS = ['Home', 'Work', 'Farm', 'Other'];
@@ -206,6 +205,8 @@ router.put('/me/verification', async (req, res) => {
 
     const { verificationHistory, ...fields } = identity;
     Object.assign(user, fields);
+    // A new submission: any admin decision now has to be about this one.
+    user.verificationAttempt = (user.verificationAttempt || 0) + 1;
     if (isBusiness) {
       user.businessCertificate = { data: dataOf(req.body.businessCertificate), fileName: 'ssm_certificate' };
     } else {
@@ -289,14 +290,7 @@ router.put('/me', async (req, res) => {
     }
     await user.save();
 
-    if (user.name !== oldName) {
-      const key = `names.${email.replace(/\./g, '․')}`; // same key encoding as chatRoutes
-      await Promise.all([
-        Listing.updateMany({ farmerEmail: email }, { $set: { farmerName: user.name } }),
-        Request.updateMany({ buyerEmail: email }, { $set: { buyerName: user.name } }),
-        Conversation.updateMany({ participants: email }, { $set: { [key]: user.name } }),
-      ]);
-    }
+    if (user.name !== oldName) await propagateName(email, user.name);
 
     return res.json({ success: true, message: 'Profile updated', user: ownAccount(user) });
   } catch (error) {

@@ -44,11 +44,20 @@ const requireAuth = async (req, res, next) => {
   }
 
   try {
-    const user = await User.findById(payload.sub).select('email name tokenVersion verified verificationStatus isAdmin');
+    const user = await User.findById(payload.sub).select('email name tokenVersion verified verificationStatus isAdmin suspension');
     if (!user || (user.tokenVersion || 0) !== (payload.tv || 0)) {
       return res
         .status(401)
         .json({ success: false, code: 'AUTH_EXPIRED', message: 'Your session has ended. Please log in again' });
+    }
+    // Suspending also bumps tokenVersion; this catches any token signed
+    // after that (e.g. through a password reset).
+    if (user.suspension && user.suspension.active) {
+      return res.status(401).json({
+        success: false,
+        code: 'ACCOUNT_SUSPENDED',
+        message: 'This account has been suspended. Contact SwkHarvest support for help.',
+      });
     }
     req.user = user;
 

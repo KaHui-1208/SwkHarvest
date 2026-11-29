@@ -192,6 +192,10 @@ class _ReviewDetailScreenState extends State<_ReviewDetailScreen> {
   @override
   void initState() {
     super.initState();
+    _reload();
+  }
+
+  void _reload() {
     ApiService.adminVerification(widget.userId).then((u) {
       if (mounted) setState(() => _user = u);
     }).catchError((Object e) {
@@ -246,7 +250,12 @@ class _ReviewDetailScreenState extends State<_ReviewDetailScreen> {
     }
     setState(() => _busy = true);
     try {
-      await ApiService.adminDecide(widget.userId, approve: approve, reason: reason);
+      await ApiService.adminDecide(
+        widget.userId,
+        approve: approve,
+        reason: reason,
+        attempt: (_user?['verificationAttempt'] as num?)?.toInt(),
+      );
       if (!mounted) return;
       showCenterNotice(
         context,
@@ -260,6 +269,8 @@ class _ReviewDetailScreenState extends State<_ReviewDetailScreen> {
         context,
         SnackBar(content: Text(tr(e is ApiException ? e.message : 'Could not save the decision.')), backgroundColor: Colors.red),
       );
+      // Already decided / resubmitted meanwhile: show the current state.
+      if (e is ApiException && e.statusCode == 409) _reload();
     }
   }
 
@@ -380,34 +391,58 @@ class _ReviewDetailScreenState extends State<_ReviewDetailScreen> {
             ),
           const SizedBox(height: 12),
         ],
-        Row(
-          children: [
-            Expanded(
-              child: SizedBox(
-                height: 48,
-                child: OutlinedButton.icon(
-                  onPressed: _busy || status == 'rejected' ? null : () => _decide(false),
-                  icon: const Icon(LucideIcons.x, size: 16, color: Colors.red),
-                  label: Text(tr('Reject'), style: TextStyle(color: Colors.red, fontWeight: FontWeight.bold)),
-                  style: OutlinedButton.styleFrom(side: const BorderSide(color: Colors.red)),
+        // One decision per submission: only a pending submission can be
+        // approved or rejected (the server enforces this too).
+        if (u['canDecide'] == true)
+          Row(
+            children: [
+              Expanded(
+                child: SizedBox(
+                  height: 48,
+                  child: OutlinedButton.icon(
+                    onPressed: _busy ? null : () => _decide(false),
+                    icon: const Icon(LucideIcons.x, size: 16, color: Colors.red),
+                    label: Text(tr('Reject'), style: TextStyle(color: Colors.red, fontWeight: FontWeight.bold)),
+                    style: OutlinedButton.styleFrom(side: const BorderSide(color: Colors.red)),
+                  ),
                 ),
               ),
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: SizedBox(
-                height: 48,
-                child: ElevatedButton.icon(
-                  onPressed: _busy || status == 'verified' ? null : () => _decide(true),
-                  icon: const Icon(LucideIcons.check, size: 16),
-                  label: Text(tr('Approve'), style: TextStyle(fontWeight: FontWeight.bold)),
-                  style: ElevatedButton.styleFrom(backgroundColor: _green, foregroundColor: Colors.white, elevation: 0),
+              const SizedBox(width: 12),
+              Expanded(
+                child: SizedBox(
+                  height: 48,
+                  child: ElevatedButton.icon(
+                    onPressed: _busy ? null : () => _decide(true),
+                    icon: const Icon(LucideIcons.check, size: 16),
+                    label: Text(tr('Approve'), style: TextStyle(fontWeight: FontWeight.bold)),
+                    style: ElevatedButton.styleFrom(backgroundColor: _green, foregroundColor: Colors.white, elevation: 0),
+                  ),
                 ),
               ),
-            ),
-          ],
-        ),
+            ],
+          )
+        else
+          _decisionLockedNotice(status),
       ],
+    );
+  }
+
+  Widget _decisionLockedNotice(String status) {
+    final (icon, color, text) = switch (status) {
+      'verified' => (LucideIcons.lock, _green, 'Verified. An approved verification is locked and cannot be changed.'),
+      'rejected' => (LucideIcons.clock, const Color(0xFF92400E), 'Rejected. Waiting for the user to resubmit corrected documents.'),
+      _ => (LucideIcons.info, _muted, 'No documents waiting for review.'),
+    };
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(color: color.withValues(alpha: 0.08), borderRadius: BorderRadius.circular(10)),
+      child: Row(
+        children: [
+          Icon(icon, size: 18, color: color),
+          const SizedBox(width: 10),
+          Expanded(child: Text(tr(text), style: TextStyle(fontSize: 12, color: color, fontWeight: FontWeight.w600))),
+        ],
+      ),
     );
   }
 

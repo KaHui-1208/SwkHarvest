@@ -711,6 +711,16 @@ router.post('/login', async (req, res) => {
         .json({ success: false, message: 'Invalid email/phone number or password' });
     }
 
+    // Only after the password check, so this can't be used to find out
+    // whether an account exists.
+    if (user.suspension && user.suspension.active) {
+      return res.status(403).json({
+        success: false,
+        code: 'ACCOUNT_SUSPENDED',
+        message: `This account has been suspended${user.suspension.reason ? `: ${user.suspension.reason}` : ''}. Contact SwkHarvest support for help.`,
+      });
+    }
+
     return res.json({
       success: true,
       message: 'Login successful',
