@@ -61,6 +61,7 @@ const publicListing = (listing) => ({
   category: listing.category,
   price: listing.price,
   stock: listing.stock,
+  soldOut: !(listing.stock > 0),
   rating: listing.rating,
   tags: listing.tags,
   imageUrl: listing.imageUrl,
@@ -123,7 +124,11 @@ const FARM_PIN_REQUIRED_MESSAGE =
 // marketplace / Browse Crops view (a farmer's own posts are included).
 router.get('/', async (req, res) => {
   try {
-    const listings = await Listing.find({}).sort({ createdAt: -1 });
+    // Sold-out listings (stock 0) disappear from the Marketplace on their
+    // own. They are hidden, not deleted: when a buyer cancels, the stock goes
+    // back on the listing (orderRoutes.js) and it shows up again. The farmer
+    // still sees them under My Listings and can add stock.
+    const listings = await Listing.find({ stock: { $gt: 0 } }).sort({ createdAt: -1 });
 
     // Limited-time listings disappear from the Marketplace once they end
     // (the farmer still sees them under My Listings and can repost them).
@@ -243,7 +248,12 @@ router.get('/mine', async (req, res) => {
       return res.status(400).json({ success: false, message: 'email is required' });
     }
 
-    const listings = await Listing.find({ farmerEmail: email }).sort({ createdAt: -1 });
+    // Other people looking at this farmer's profile don't see sold-out
+    // listings; the farmer sees all of their own.
+    const own = req.user && req.user.email === email;
+    const listings = await Listing.find(own ? { farmerEmail: email } : { farmerEmail: email, stock: { $gt: 0 } }).sort({
+      createdAt: -1,
+    });
 
     return res.json({
       success: true,

@@ -69,10 +69,15 @@ class ChatScreen extends StatefulWidget {
   final String? currentUserEmail;
   final String? currentUserName;
 
+  /// Called with the total unread messages each time the inbox reloads
+  /// (for the badge on the bottom Messages icon).
+  final ValueChanged<int>? onUnreadChanged;
+
   const ChatScreen({
     super.key,
     this.currentUserEmail,
     this.currentUserName,
+    this.onUnreadChanged,
   });
 
   @override
@@ -118,6 +123,7 @@ class _ChatScreenState extends State<ChatScreen> {
         _isLoading = false;
         _error = null;
       });
+      widget.onUnreadChanged?.call(list.fold<int>(0, (sum, c) => sum + ((c['unreadCount'] as num?)?.toInt() ?? 0)));
     } catch (e) {
       if (!mounted || silent) return;
       setState(() {

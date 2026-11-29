@@ -195,9 +195,30 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
   List<Map<String, dynamic>> _notifications = [];
   Timer? _notificationsTimer;
 
+  // Unread chat messages, shown as a badge on the bottom Messages icon.
+  // Refreshed with the notifications (every 15 s, on app resume and on a
+  // push), and live from the inbox while the Messages tab is open.
+  int _unreadMessages = 0;
+
+  void _setUnreadMessages(int count) {
+    if (mounted && count != _unreadMessages) setState(() => _unreadMessages = count);
+  }
+
+  Future<void> _loadUnreadMessages() async {
+    final email = widget.userEmail?.toLowerCase().trim() ?? '';
+    if (email.isEmpty) return;
+    try {
+      final list = await ApiService.getConversations(email);
+      _setUnreadMessages(list.fold<int>(0, (sum, c) => sum + ((c['unreadCount'] as num?)?.toInt() ?? 0)));
+    } catch (_) {
+      // Keep the last count; the next refresh tries again.
+    }
+  }
+
   Future<void> _loadNotifications() async {
     final email = widget.userEmail?.toLowerCase().trim() ?? '';
     if (email.isEmpty) return;
+    _loadUnreadMessages();
     try {
       final items = await ApiService.getNotifications(email);
       if (!mounted) return;
@@ -1348,7 +1369,12 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
             label: tr('Orders'),
           ),
           BottomNavigationBarItem(
-            icon: Icon(LucideIcons.messageSquare),
+            icon: Badge(
+              isLabelVisible: _unreadMessages > 0,
+              label: Text(_unreadMessages > 99 ? '99+' : '$_unreadMessages'),
+              backgroundColor: const Color(0xFFDC2626),
+              child: const Icon(LucideIcons.messageSquare),
+            ),
             label: tr('Messages'),
           ),
           BottomNavigationBarItem(
@@ -1367,6 +1393,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                       ? ChatScreen(
                           currentUserEmail: widget.userEmail,
                           currentUserName: _myName,
+                          onUnreadChanged: _setUnreadMessages,
                         )
                       : _buildProfileScreen(),
           if (_showNotifications) ...[
@@ -3659,7 +3686,10 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                             ],
                           ),
                           const SizedBox(height: 6),
-                          Text(trf('Stock remaining: {0} kg', [myCrop['stock']]), style: const TextStyle(color: Colors.grey, fontSize: 11)),
+                          ((myCrop['stock'] as num?) ?? 0) <= 0
+                              ? Text(tr('Sold out · hidden from Marketplace until stock is added or an order is cancelled'),
+                                  style: const TextStyle(color: Color(0xFFDC2626), fontSize: 11, fontWeight: FontWeight.w600))
+                              : Text(trf('Stock remaining: {0} kg', [myCrop['stock']]), style: const TextStyle(color: Colors.grey, fontSize: 11)),
                           const SizedBox(height: 6),
                           _buildFulfillmentChips(myCrop),
                            if (myCrop['isLimitedTime'] == true) ...[
