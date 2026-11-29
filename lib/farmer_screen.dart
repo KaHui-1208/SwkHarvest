@@ -19,6 +19,7 @@ import 'login_screen.dart';
 import 'notification_screen.dart';
 import 'registration_screen.dart';
 import 'services/api_service.dart';
+import 'services/chat_translator.dart';
 import 'services/push_service.dart';
 import 'services/session.dart';
 import 'user_profile_screen.dart';
@@ -9737,6 +9738,16 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
           onTap: _editMyPhone,
         ),
         _buildProfileItem(LucideIcons.map, 'Home Division', userLoc, onTap: _editMyDivision),
+        if (ChatTranslator.available)
+          ValueListenableBuilder<String>(
+            valueListenable: ChatTranslator.chatLanguage,
+            builder: (context, code, _) => _buildProfileItem(
+              LucideIcons.languages,
+              'Chat language',
+              trf('{0} · messages are translated on your phone', [ChatTranslator.choices[code] ?? code]),
+              onTap: () => pickChatLanguage(context),
+            ),
+          ),
         _buildProfileItem(
           isBusiness ? LucideIcons.fileCheck : LucideIcons.shieldCheck,
           isBusiness ? 'Business Registration' : 'Identity',

@@ -7,6 +7,7 @@ import 'address_book_screen.dart';
 import 'deal_proposal.dart';
 import 'location_picker_screen.dart';
 import 'services/api_service.dart';
+import 'services/chat_translator.dart';
 import 'user_profile_screen.dart';
 import 'widgets/center_notice.dart';
 import 'l10n/app_lang.dart';
@@ -453,6 +454,131 @@ class _ChatConversationScreenState extends State<ChatConversationScreen> {
   // name in Propose Deal.
   String? _requestTitle;
 
+  // Chat translation (services/chat_translator.dart), per message id.
+  final Map<String, String> _translated = {}; // id -> translated text
+  final Map<String, String> _translatedFrom = {}; // id -> source language
+  final Set<String> _showTranslation = {}; // ids showing the translation
+  final Set<String> _translating = {};
+  final Set<String> _autoTried = {}; // ids auto-translate already looked at
+  final Map<String, Future<bool>> _downloadAsks = {}; // one notice per pack
+  bool get _autoTranslate => _conversationId != null && ChatTranslator.isAuto(_conversationId!);
+
+  static String _msgKey(Map<String, dynamic> msg) => (msg['id'] ?? msg['createdAt'] ?? msg.hashCode).toString();
+
+  // Typed messages from the other person can be translated (cards and
+  // locations already follow EN | 中文).
+  bool _canTranslate(Map<String, dynamic> msg, bool isMe) {
+    if (isMe || !ChatTranslator.available) return false;
+    final type = (msg['type'] ?? 'text').toString();
+    final text = (msg['text'] ?? '').toString();
+    return type == 'text' && RegExp(r'[^\s\d\p{P}\p{S}]', unicode: true).hasMatch(text);
+  }
+
+  /// First use of a language: ask before the one-time ~30 MB download.
+  Future<bool> _askDownload(List<String> codes) {
+    final key = (List.of(codes)..sort()).join(',');
+    return _downloadAsks.putIfAbsent(key, () async {
+      final names = codes.map(ChatTranslator.languageName).join(' + ');
+      final ok = await showDialog<bool>(
+        context: context,
+        builder: (c) => AlertDialog(
+          title: Text(tr('Download language pack?')),
+          content: Text(trf(
+            'To translate on your phone, the {0} language pack (about 30 MB each) needs to be downloaded once. After that, translation works offline and your messages never leave your phone.',
+            [names],
+          )),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(c, false), child: Text(tr('Not now'))),
+            TextButton(
+              onPressed: () => Navigator.pop(c, true),
+              child: Text(tr('Download'), style: const TextStyle(color: _green, fontWeight: FontWeight.bold)),
+            ),
+          ],
+        ),
+      );
+      if (ok != true) {
+        _downloadAsks.remove(key); // ask again next time it's tapped
+        return false;
+      }
+      if (mounted) showCenterNotice(context, SnackBar(content: Text(trf('Downloading {0}...', [names]))));
+      final done = await ChatTranslator.download(codes);
+      if (!done) {
+        _downloadAsks.remove(key);
+        if (mounted) {
+          showCenterNotice(context, SnackBar(content: Text(tr('Download failed. Check your internet connection and try again.')), backgroundColor: Colors.red));
+        }
+      }
+      return done;
+    });
+  }
+
+  Future<void> _translate(Map<String, dynamic> msg, {bool auto = false}) async {
+    final key = _msgKey(msg);
+    final text = (msg['text'] ?? '').toString();
+    // Already translated: just show it again.
+    if (_translated.containsKey(key)) {
+      setState(() => _showTranslation.add(key));
+      return;
+    }
+    if (_translating.contains(key)) return;
+    void say(String m) {
+      if (!auto && mounted) showCenterNotice(context, SnackBar(content: Text(tr(m))));
+    }
+
+    setState(() => _translating.add(key));
+    try {
+      final to = ChatTranslator.chatLanguage.value;
+      final from = await ChatTranslator.detect(text);
+      if (from == 'und') return say("Couldn't tell which language this is.");
+      if (from == to) return say('This message is already in your chat language.');
+      if (!ChatTranslator.canTranslate(from)) {
+        return say(trf("{0} can't be translated on the phone yet.", [ChatTranslator.languageName(from)]));
+      }
+      final missing = await ChatTranslator.missingModels(from, to);
+      if (missing.isNotEmpty) {
+        if (!mounted || !await _askDownload(missing)) {
+          // Declined: stop auto-translating this chat (it would keep asking).
+          if (auto && _conversationId != null) await ChatTranslator.setAuto(_conversationId!, false);
+          return;
+        }
+      }
+      final result = await ChatTranslator.translate(text, from: from, to: to);
+      if (!mounted || result.trim().isEmpty) return;
+      setState(() {
+        _translated[key] = result;
+        _translatedFrom[key] = from;
+        _showTranslation.add(key);
+      });
+    } catch (_) {
+      say('Could not translate this message. Please try again.');
+    } finally {
+      if (mounted) setState(() => _translating.remove(key));
+    }
+  }
+
+  void _onChatLanguageChanged() {
+    if (!mounted) return;
+    // Old translations are in the previous language.
+    setState(() {
+      _translated.clear();
+      _translatedFrom.clear();
+      _showTranslation.clear();
+      _autoTried.clear();
+    });
+  }
+
+  Future<void> _toggleAutoTranslate() async {
+    final id = _conversationId;
+    if (id == null) return;
+    final on = !ChatTranslator.isAuto(id);
+    await ChatTranslator.setAuto(id, on);
+    if (!mounted) return;
+    setState(() {
+      _autoTried.clear();
+      if (!on) _showTranslation.clear();
+    });
+  }
+
   void _readRequest(Map<String, dynamic> conversation) {
     final request = conversation['request'];
     _requestTitle = request is Map ? request['title']?.toString() : null;
@@ -465,6 +591,7 @@ class _ChatConversationScreenState extends State<ChatConversationScreen> {
     super.initState();
     _conversationId = widget.conversationId;
     _contactName = widget.contactName.isNotEmpty ? widget.contactName : widget.contactEmail;
+    ChatTranslator.chatLanguage.addListener(_onChatLanguageChanged);
     if (widget.initialMessage != null) _input.text = widget.initialMessage!;
     _input.addListener(() => setState(() {}));
     _open();
@@ -472,6 +599,7 @@ class _ChatConversationScreenState extends State<ChatConversationScreen> {
 
   @override
   void dispose() {
+    ChatTranslator.chatLanguage.removeListener(_onChatLanguageChanged);
     _poller?.cancel();
     _input.dispose();
     _scroll.dispose();
@@ -802,6 +930,29 @@ class _ChatConversationScreenState extends State<ChatConversationScreen> {
             ),
           ),
         ),
+        actions: [
+          if (ChatTranslator.available)
+            PopupMenuButton<String>(
+              tooltip: tr('Translation'),
+              icon: Icon(LucideIcons.languages, color: _autoTranslate ? _green : const Color(0xFF0F172A)),
+              onSelected: (v) {
+                if (v == 'auto') _toggleAutoTranslate();
+                if (v == 'lang') pickChatLanguage(context);
+              },
+              itemBuilder: (_) => [
+                CheckedPopupMenuItem(
+                  value: 'auto',
+                  checked: _autoTranslate,
+                  enabled: _conversationId != null,
+                  child: Text(tr('Auto-translate this chat')),
+                ),
+                PopupMenuItem(
+                  value: 'lang',
+                  child: Text(trf('Chat language: {0}', [ChatTranslator.choices[ChatTranslator.chatLanguage.value]])),
+                ),
+              ],
+            ),
+        ],
       ),
       body: Column(
         children: [
@@ -967,15 +1118,7 @@ class _ChatConversationScreenState extends State<ChatConversationScreen> {
       ),
       child: isLocation
           ? _buildLocationContent(msg['location'] as Map, meta)
-          : Wrap(
-              alignment: WrapAlignment.end,
-              crossAxisAlignment: WrapCrossAlignment.end,
-              spacing: 8,
-              children: [
-                Text(tr(msg['text']?.toString() ?? ''), style: const TextStyle(color: Color(0xFF111B21), fontSize: 14)),
-                meta,
-              ],
-            ),
+          : _buildTextContent(msg, isMe, isPending, meta),
     );
 
     return Align(
@@ -983,6 +1126,55 @@ class _ChatConversationScreenState extends State<ChatConversationScreen> {
       child: failed
           ? GestureDetector(onTap: () => _retry(msg), child: Tooltip(message: tr('Tap to retry'), child: bubble))
           : bubble,
+    );
+  }
+
+  // Message text, with "Translate" / "Show original" under messages from
+  // the other person (services/chat_translator.dart).
+  Widget _buildTextContent(Map<String, dynamic> msg, bool isMe, bool isPending, Widget meta) {
+    final original = Text(tr(msg['text']?.toString() ?? ''), style: const TextStyle(color: Color(0xFF111B21), fontSize: 14));
+    if (isPending || !_canTranslate(msg, isMe)) {
+      return Wrap(
+        alignment: WrapAlignment.end,
+        crossAxisAlignment: WrapCrossAlignment.end,
+        spacing: 8,
+        children: [original, meta],
+      );
+    }
+    final key = _msgKey(msg);
+    if (_autoTranslate && _autoTried.add(key)) {
+      Future.microtask(() => _translate(msg, auto: true));
+    }
+    final showing = _showTranslation.contains(key) && _translated.containsKey(key);
+    final busy = _translating.contains(key);
+    const linkStyle = TextStyle(fontSize: 11, color: Color(0xFF1D4ED8), fontWeight: FontWeight.w600);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        showing
+            ? Text(_translated[key]!, style: const TextStyle(color: Color(0xFF111B21), fontSize: 14))
+            : original,
+        const SizedBox(height: 3),
+        Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (busy)
+              Text(tr('Translating...'), style: const TextStyle(fontSize: 11, color: Color(0xFF667781)))
+            else if (showing) ...[
+              Text(trf('Translated from {0} · ', [tr(ChatTranslator.languageName(_translatedFrom[key] ?? ''))]),
+                  style: const TextStyle(fontSize: 11, color: Color(0xFF667781))),
+              GestureDetector(
+                onTap: () => setState(() => _showTranslation.remove(key)),
+                child: Text(tr('Show original'), style: linkStyle),
+              ),
+            ] else
+              GestureDetector(onTap: () => _translate(msg), child: Text(tr('Translate'), style: linkStyle)),
+            const SizedBox(width: 10),
+            meta,
+          ],
+        ),
+      ],
     );
   }
 
