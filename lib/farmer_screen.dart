@@ -3,6 +3,7 @@ import 'dart:convert';
 
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show ScrollDirection;
 import 'package:image_picker/image_picker.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:pdf/pdf.dart';
@@ -1428,11 +1429,50 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
     );
   }
 
+  // Marketplace top area (tab row + search / filters / banner) slides away
+  // while the user scrolls down the list and comes back as soon as they
+  // scroll up, or reach the top ("quick return").
+  bool _marketHeaderHidden = false;
+  int _marketHeaderTab = -1; // a different tab shows it again
+
+  void _setMarketHeaderHidden(bool hidden) {
+    if (hidden != _marketHeaderHidden) setState(() => _marketHeaderHidden = hidden);
+  }
+
+  bool _onMarketScroll(ScrollNotification n) {
+    // Only the tab's own vertical list (not card carousels / chip rows).
+    if (n.depth != 0 || n.metrics.axis != Axis.vertical) return false;
+    if (n.metrics.pixels <= n.metrics.minScrollExtent) {
+      _setMarketHeaderHidden(false);
+    } else if (n is UserScrollNotification) {
+      if (n.direction == ScrollDirection.reverse) _setMarketHeaderHidden(true); // finger moving up
+      if (n.direction == ScrollDirection.forward) _setMarketHeaderHidden(false); // finger moving down
+    }
+    return false;
+  }
+
+  /// Wraps a part of the Marketplace top area that hides on scroll.
+  Widget _hideOnScroll(Widget child) => ClipRect(
+        child: AnimatedAlign(
+          duration: const Duration(milliseconds: 220),
+          curve: Curves.easeOut,
+          alignment: Alignment.bottomCenter,
+          heightFactor: _marketHeaderHidden ? 0 : 1,
+          child: child,
+        ),
+      );
+
   Widget _buildFarmerMyCrops() {
-    return Column(
+    if (_marketHeaderTab != _farmerSubsectionIndex) {
+      _marketHeaderTab = _farmerSubsectionIndex;
+      _marketHeaderHidden = false;
+    }
+    return NotificationListener<ScrollNotification>(
+      onNotification: _onMarketScroll,
+      child: Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Container(
+        _hideOnScroll(Container(
           color: Colors.white,
           child: Row(
             children: [
@@ -1542,7 +1582,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
               ),
             ],
           ),
-        ),
+        )),
         Expanded(
           child: BackToTopButton(
             controller: _marketScroll,
@@ -1555,6 +1595,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
           ),
         ),
       ],
+      ),
     );
   }
 
@@ -1719,6 +1760,9 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        _hideOnScroll(Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
         Container(
           margin: const EdgeInsets.fromLTRB(16, 16, 16, 8),
           padding: const EdgeInsets.all(16.0),
@@ -1796,6 +1840,8 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
             ],
           ),
         ),
+        ],
+        )),
 
         Expanded(
           child: _isLoadingMarketplace
@@ -3867,6 +3913,9 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          _hideOnScroll(Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
             color: const Color(0xFFEFF6FF),
@@ -4058,6 +4107,8 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
             ),
           ),
 
+          ],
+          )),
           Expanded(
             child: _isLoadingRequests
                 ? const Center(child: CircularProgressIndicator())
