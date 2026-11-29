@@ -885,6 +885,40 @@ class ApiService {
     return list is List ? list.whereType<Map<String, dynamic>>().toList() : [];
   }
 
+  /// Moves a chat to / from the user's Archived list (only for this user).
+  static Future<Map<String, dynamic>> archiveConversation(String conversationId, String email, {required bool archived}) {
+    return _chatRequest(
+      () => _client.post(
+        Uri.parse('$baseUrl/chats/$conversationId/archive'),
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode({'email': email, 'archived': archived}),
+      ),
+      'Could not update the chat',
+    );
+  }
+
+  /// Pins / unpins a chat at the top of the user's inbox (max 3, only for
+  /// this user). Returns { conversation }.
+  static Future<Map<String, dynamic>> pinConversation(String conversationId, String email, {required bool pinned}) {
+    return _chatRequest(
+      () => _client.post(
+        Uri.parse('$baseUrl/chats/$conversationId/pin'),
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode({'email': email, 'pinned': pinned}),
+      ),
+      'Could not update the chat',
+    );
+  }
+
+  /// Deletes a chat for this user only (the other person keeps it). It comes
+  /// back, with only the new messages, if a new message arrives.
+  static Future<Map<String, dynamic>> deleteConversation(String conversationId, String email) {
+    return _chatRequest(
+      () => _client.delete(Uri.parse('$baseUrl/chats/$conversationId?email=${Uri.encodeQueryComponent(email)}')),
+      'Could not delete the chat',
+    );
+  }
+
   /// Opens (or creates) the chat between [email] and [otherEmail].
   static Future<Map<String, dynamic>> startConversation({
     required String email,

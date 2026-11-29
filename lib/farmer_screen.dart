@@ -210,7 +210,10 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
     if (email.isEmpty) return;
     try {
       final list = await ApiService.getConversations(email);
-      _setUnreadMessages(list.fold<int>(0, (sum, c) => sum + ((c['unreadCount'] as num?)?.toInt() ?? 0)));
+      // Archived chats don't count (a new message un-archives them anyway).
+      _setUnreadMessages(list
+          .where((c) => c['archived'] != true)
+          .fold<int>(0, (sum, c) => sum + ((c['unreadCount'] as num?)?.toInt() ?? 0)));
     } catch (_) {
       // Keep the last count; the next refresh tries again.
     }

@@ -40,6 +40,30 @@ const conversationSchema = new mongoose.Schema(
       of: Number,
       default: {},
     },
+    // Per participant, keyed by email (only affects that person's view):
+    //   archived   moved to their "Archived" list; a new message in the chat
+    //              brings it back to the inbox
+    //   clearedAt  when they deleted the chat: older messages are hidden
+    //              from them, and the chat is hidden until a newer message
+    // Messages are never removed (deals and orders point at them, and the
+    // other person keeps their copy).
+    archived: {
+      type: Map,
+      of: Boolean,
+      default: {},
+    },
+    clearedAt: {
+      type: Map,
+      of: Date,
+      default: {},
+    },
+    // When they pinned the chat to the top of their inbox (unset = not
+    // pinned). At most MAX_PINNED per person (utils/chatVisibility.js).
+    pinnedAt: {
+      type: Map,
+      of: Date,
+      default: {},
+    },
   },
   { timestamps: true }
 );

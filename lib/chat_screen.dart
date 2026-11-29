@@ -20,6 +20,31 @@ const _navbarColor = Color(0xFFEDFAEA);
 // Shared helpers
 // ---------------------------------------------------------------------------
 
+int _unreadOf(Iterable<Map<String, dynamic>> chats) =>
+    chats.fold<int>(0, (sum, c) => sum + ((c['unreadCount'] as num?)?.toInt() ?? 0));
+
+/// Asks before deleting a chat. Deleting only affects this user.
+Future<bool> _confirmDeleteChat(BuildContext context, String otherName) async {
+  final ok = await showDialog<bool>(
+    context: context,
+    builder: (c) => AlertDialog(
+      title: Text(tr('Delete this chat?')),
+      content: Text(trf(
+        'The chat and its messages are removed from your Messages only. {0} keeps their copy. Orders from deals in this chat are not affected (see Orders). If {0} sends a new message, the chat comes back with only the new messages.',
+        [otherName],
+      )),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(c, false), child: Text(tr('Cancel'))),
+        TextButton(
+          onPressed: () => Navigator.pop(c, true),
+          child: Text(tr('Delete'), style: const TextStyle(color: Colors.red, fontWeight: FontWeight.bold)),
+        ),
+      ],
+    ),
+  );
+  return ok == true;
+}
+
 DateTime? _parseTime(dynamic value) =>
     value == null ? null : DateTime.tryParse(value.toString())?.toLocal();
 
@@ -91,8 +116,100 @@ class _ChatScreenState extends State<ChatScreen> {
   String? _error;
   String _search = '';
   Timer? _poller;
+  // Showing the Archived list instead of the inbox.
+  bool _showArchived = false;
 
   String get _me => (widget.currentUserEmail ?? '').toLowerCase().trim();
+
+  Future<void> _setArchived(Map<String, dynamic> c, bool archived) async {
+    final id = c['id']?.toString();
+    if (id == null) return;
+    setState(() {
+      c['archived'] = archived; // move it right away
+      if (archived) c['pinned'] = false; // archiving unpins
+    });
+    _reportUnread();
+    try {
+      await ApiService.archiveConversation(id, _me, archived: archived);
+      if (!mounted) return;
+      showCenterNotice(context, SnackBar(content: Text(tr(archived ? 'Chat archived.' : 'Chat moved back to your inbox.'))));
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => c['archived'] = !archived);
+      showCenterNotice(context, SnackBar(content: Text(tr(e is ApiException ? e.message : 'Could not update the chat.')), backgroundColor: Colors.red));
+    }
+    _load(silent: true);
+  }
+
+  Future<void> _delete(Map<String, dynamic> c) async {
+    final id = c['id']?.toString();
+    if (id == null) return;
+    final name = (c['otherName'] ?? c['otherEmail'] ?? '').toString();
+    if (!await _confirmDeleteChat(context, name)) return;
+    try {
+      await ApiService.deleteConversation(id, _me);
+      if (!mounted) return;
+      setState(() => _conversations.removeWhere((x) => x['id']?.toString() == id));
+      _reportUnread();
+      showCenterNotice(context, SnackBar(content: Text(tr('Chat deleted.'))));
+    } catch (e) {
+      if (!mounted) return;
+      showCenterNotice(context, SnackBar(content: Text(tr(e is ApiException ? e.message : 'Could not delete the chat.')), backgroundColor: Colors.red));
+    }
+  }
+
+  // Badge on the bottom Messages icon: archived chats don't count.
+  void _reportUnread() =>
+      widget.onUnreadChanged?.call(_unreadOf(_conversations.where((c) => c['archived'] != true)));
+
+  Future<void> _setPinned(Map<String, dynamic> c, bool pinned) async {
+    final id = c['id']?.toString();
+    if (id == null) return;
+    try {
+      await ApiService.pinConversation(id, _me, pinned: pinned);
+      if (!mounted) return;
+      showCenterNotice(context, SnackBar(content: Text(tr(pinned ? 'Chat pinned.' : 'Chat unpinned.'))));
+    } catch (e) {
+      if (!mounted) return;
+      showCenterNotice(context, SnackBar(content: Text(tr(e is ApiException ? e.message : 'Could not update the chat.')), backgroundColor: Colors.red));
+    }
+    await _load(silent: true); // the server puts pinned chats on top
+  }
+
+  // Long-press menu on a chat.
+  Future<void> _chatActions(Map<String, dynamic> c) async {
+    final archived = c['archived'] == true;
+    final pinned = c['pinned'] == true;
+    final action = await showModalBottomSheet<String>(
+      context: context,
+      builder: (ctx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (!archived)
+              ListTile(
+                leading: Icon(pinned ? LucideIcons.pinOff : LucideIcons.pin),
+                title: Text(tr(pinned ? 'Unpin chat' : 'Pin chat')),
+                onTap: () => Navigator.pop(ctx, 'pin'),
+              ),
+            ListTile(
+              leading: Icon(archived ? LucideIcons.archiveRestore : LucideIcons.archive),
+              title: Text(tr(archived ? 'Unarchive chat' : 'Archive chat')),
+              onTap: () => Navigator.pop(ctx, 'archive'),
+            ),
+            ListTile(
+              leading: const Icon(LucideIcons.trash2, color: Colors.red),
+              title: Text(tr('Delete chat'), style: const TextStyle(color: Colors.red)),
+              onTap: () => Navigator.pop(ctx, 'delete'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (action == 'pin') await _setPinned(c, !pinned);
+    if (action == 'archive') await _setArchived(c, !archived);
+    if (action == 'delete') await _delete(c);
+  }
 
   @override
   void initState() {
@@ -123,8 +240,10 @@ class _ChatScreenState extends State<ChatScreen> {
         _conversations = list;
         _isLoading = false;
         _error = null;
+        // Nothing left in Archived: back to the inbox.
+        if (_showArchived && !list.any((c) => c['archived'] == true)) _showArchived = false;
       });
-      widget.onUnreadChanged?.call(list.fold<int>(0, (sum, c) => sum + ((c['unreadCount'] as num?)?.toInt() ?? 0)));
+      _reportUnread();
     } catch (e) {
       if (!mounted || silent) return;
       setState(() {
@@ -203,6 +322,7 @@ class _ChatScreenState extends State<ChatScreen> {
 
     final q = _search.toLowerCase();
     final visible = _conversations.where((c) {
+      if ((c['archived'] == true) != _showArchived) return false;
       if (q.isEmpty) return true;
       return (c['otherName'] ?? '').toString().toLowerCase().contains(q) ||
           (c['otherEmail'] ?? '').toString().toLowerCase().contains(q) ||
@@ -215,12 +335,19 @@ class _ChatScreenState extends State<ChatScreen> {
         backgroundColor: _navbarColor,
         surfaceTintColor: _navbarColor,
         elevation: 0.5,
+        leading: _showArchived
+            ? IconButton(
+                icon: const Icon(LucideIcons.arrowLeft, color: Color(0xFF0F172A)),
+                tooltip: tr('Back to inbox'),
+                onPressed: () => setState(() => _showArchived = false),
+              )
+            : null,
         title: Row(
           children: [
-            Icon(LucideIcons.messageSquare, color: _green),
+            Icon(_showArchived ? LucideIcons.archive : LucideIcons.messageSquare, color: _green),
             SizedBox(width: 8),
             Text(
-              tr('Harvest Messages'),
+              tr(_showArchived ? 'Archived chats' : 'Harvest Messages'),
               style: TextStyle(fontWeight: FontWeight.w800, color: Color(0xFF0F172A), fontSize: 18),
             ),
           ],
@@ -286,29 +413,58 @@ class _ChatScreenState extends State<ChatScreen> {
         ),
       );
     }
+    final archivedChats = _conversations.where((c) => c['archived'] == true).toList();
+    // "Archived (n)" row at the top of the inbox.
+    final archivedRow = !_showArchived && archivedChats.isNotEmpty
+        ? InkWell(
+            onTap: () => setState(() => _showArchived = true),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+              child: Row(
+                children: [
+                  const SizedBox(width: 46, child: Icon(LucideIcons.archive, color: _green, size: 20)),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Text(trf('Archived ({0})', [archivedChats.length]),
+                        style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14, color: Color(0xFF0F172A))),
+                  ),
+                  if (_unreadOf(archivedChats) > 0)
+                    Text(trf('{0} unread', [_unreadOf(archivedChats)]),
+                        style: const TextStyle(fontSize: 11, color: _green, fontWeight: FontWeight.bold)),
+                ],
+              ),
+            ),
+          )
+        : null;
+
     if (visible.isEmpty) {
-      return Center(
+      final empty = Center(
         child: Padding(
           padding: const EdgeInsets.all(32),
           child: Text(
             tr(_conversations.isEmpty
                 ? 'No chats yet.\nTap the chat icon on a listing, or + to start one.'
-                : 'No chats match your search.'),
+                : _search.isEmpty
+                    ? 'No chats here. Long-press a chat to archive or delete it.'
+                    : 'No chats match your search.'),
             textAlign: TextAlign.center,
             style: const TextStyle(color: Colors.grey, fontSize: 12),
           ),
         ),
       );
+      return archivedRow == null ? empty : Column(children: [archivedRow, Expanded(child: empty)]);
     }
 
+    final offset = archivedRow == null ? 0 : 1;
     return RefreshIndicator(
       color: _green,
       onRefresh: _load,
       child: ListView.separated(
-        itemCount: visible.length,
+        itemCount: visible.length + offset,
         separatorBuilder: (_, _) => const Divider(height: 1, indent: 76, color: Color(0xFFF1F5F9)),
-        itemBuilder: (context, index) {
-          final c = visible[index];
+        itemBuilder: (context, i) {
+          if (i < offset) return archivedRow!;
+          final c = visible[i - offset];
           final name = (c['otherName'] ?? c['otherEmail'] ?? '').toString();
           final unread = (c['unreadCount'] as num?)?.toInt() ?? 0;
           final hasUnread = unread > 0;
@@ -317,6 +473,7 @@ class _ChatScreenState extends State<ChatScreen> {
 
           return InkWell(
             onTap: () => _openConversation(c),
+            onLongPress: () => _chatActions(c),
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
               child: Row(
@@ -345,6 +502,11 @@ class _ChatScreenState extends State<ChatScreen> {
                                 style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14.5, color: Color(0xFF0F172A)),
                               ),
                             ),
+                            if (c['pinned'] == true && !_showArchived)
+                              const Padding(
+                                padding: EdgeInsets.only(right: 4),
+                                child: Icon(LucideIcons.pin, size: 12, color: Colors.grey),
+                              ),
                             Text(
                               tr(_inboxTime(_parseTime(c['lastMessageAt']))),
                               style: TextStyle(
@@ -579,7 +741,64 @@ class _ChatConversationScreenState extends State<ChatConversationScreen> {
     });
   }
 
+  // This chat is in the user's Archived list / pinned to the top.
+  bool _archived = false;
+  bool _pinned = false;
+
+  Future<void> _togglePinned() async {
+    final id = _conversationId;
+    if (id == null) return;
+    final pinned = !_pinned;
+    try {
+      await ApiService.pinConversation(id, _me, pinned: pinned);
+      if (!mounted) return;
+      setState(() {
+        _pinned = pinned;
+        if (pinned) _archived = false; // pinning moves it back to the inbox
+      });
+      showCenterNotice(context, SnackBar(content: Text(tr(pinned ? 'Chat pinned.' : 'Chat unpinned.'))));
+    } catch (e) {
+      if (!mounted) return;
+      showCenterNotice(context, SnackBar(content: Text(tr(e is ApiException ? e.message : 'Could not update the chat.')), backgroundColor: Colors.red));
+    }
+  }
+
+  Future<void> _toggleArchived() async {
+    final id = _conversationId;
+    if (id == null) return;
+    final archived = !_archived;
+    try {
+      await ApiService.archiveConversation(id, _me, archived: archived);
+      if (!mounted) return;
+      setState(() {
+        _archived = archived;
+        if (archived) _pinned = false; // archiving unpins
+      });
+      showCenterNotice(context, SnackBar(content: Text(tr(archived ? 'Chat archived.' : 'Chat moved back to your inbox.'))));
+    } catch (e) {
+      if (!mounted) return;
+      showCenterNotice(context, SnackBar(content: Text(tr(e is ApiException ? e.message : 'Could not update the chat.')), backgroundColor: Colors.red));
+    }
+  }
+
+  Future<void> _deleteChat() async {
+    final id = _conversationId;
+    if (id == null) return;
+    if (!await _confirmDeleteChat(context, _contactName)) return;
+    try {
+      await ApiService.deleteConversation(id, _me);
+      if (!mounted) return;
+      showCenterNotice(context, SnackBar(content: Text(tr('Chat deleted.'))));
+      Navigator.pop(context);
+    } catch (e) {
+      if (!mounted) return;
+      showCenterNotice(context, SnackBar(content: Text(tr(e is ApiException ? e.message : 'Could not delete the chat.')), backgroundColor: Colors.red));
+    }
+  }
+
   void _readRequest(Map<String, dynamic> conversation) {
+    _archived = conversation['archived'] == true;
+    _pinned = conversation['pinned'] == true;
     final request = conversation['request'];
     _requestTitle = request is Map ? request['title']?.toString() : null;
   }
@@ -952,6 +1171,21 @@ class _ChatConversationScreenState extends State<ChatConversationScreen> {
                 ),
               ],
             ),
+          PopupMenuButton<String>(
+            tooltip: tr('More'),
+            icon: const Icon(LucideIcons.ellipsisVertical, color: Color(0xFF0F172A)),
+            enabled: _conversationId != null,
+            onSelected: (v) {
+              if (v == 'pin') _togglePinned();
+              if (v == 'archive') _toggleArchived();
+              if (v == 'delete') _deleteChat();
+            },
+            itemBuilder: (_) => [
+              PopupMenuItem(value: 'pin', child: Text(tr(_pinned ? 'Unpin chat' : 'Pin chat'))),
+              PopupMenuItem(value: 'archive', child: Text(tr(_archived ? 'Unarchive chat' : 'Archive chat'))),
+              PopupMenuItem(value: 'delete', child: Text(tr('Delete chat'), style: const TextStyle(color: Colors.red))),
+            ],
+          ),
         ],
       ),
       body: Column(

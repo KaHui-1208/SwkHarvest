@@ -9,6 +9,7 @@ const { createOrderFromDeal, dealSides, publicOrder } = require('./orderRoutes')
 const { notify, rm } = require('../utils/notify');
 const Notification = require('../models/Notification');
 const { requireVerified } = require('../utils/verification');
+const { isHiddenFor, isArchivedFor, messageFilterFor, pinnedAtFor, inboxOrder, MAX_PINNED } = require('../utils/chatVisibility');
 
 const router = express.Router();
 
@@ -25,6 +26,9 @@ const publicConversation = (conversation, me) => {
     lastSenderEmail: conversation.lastSenderEmail,
     lastMessageAt: conversation.lastMessageAt,
     unreadCount: conversation.unread.get(me) || 0,
+    archived: isArchivedFor(conversation, me),
+    pinned: Boolean(pinnedAtFor(conversation, me)),
+    pinnedAt: pinnedAtFor(conversation, me),
     request: conversation.request?.title
       ? { id: conversation.request.id, title: conversation.request.title }
       : null,
@@ -91,6 +95,12 @@ const bumpConversation = async (conversation, senderEmail, preview, at) => {
   conversation.lastSenderEmail = senderEmail;
   conversation.lastMessageAt = at;
   conversation.unread.set(mapKey(other), (conversation.unread.get(mapKey(other)) || 0) + 1);
+  // A new message brings an archived chat back to both inboxes, so nobody
+  // misses a reply, deal or checkout.
+  if (!conversation.archived) conversation.archived = new Map();
+  for (const p of conversation.participants) {
+    if (conversation.archived.get(mapKey(p))) conversation.archived.set(mapKey(p), false);
+  }
   await conversation.save();
 };
 
@@ -123,7 +133,13 @@ const withPlainMaps = (conversation) => {
   conversation.names.forEach((v, k) => names.set(fromKey(k), v));
   const unread = new Map();
   conversation.unread.forEach((v, k) => unread.set(fromKey(k), v));
-  return { ...conversation.toObject(), _id: conversation._id, names, unread };
+  const archived = new Map();
+  if (conversation.archived) conversation.archived.forEach((v, k) => archived.set(fromKey(k), v));
+  const clearedAt = new Map();
+  if (conversation.clearedAt) conversation.clearedAt.forEach((v, k) => clearedAt.set(fromKey(k), v));
+  const pinnedAt = new Map();
+  if (conversation.pinnedAt) conversation.pinnedAt.forEach((v, k) => v && pinnedAt.set(fromKey(k), v));
+  return { ...conversation.toObject(), _id: conversation._id, names, unread, archived, clearedAt, pinnedAt };
 };
 
 // GET /api/chats?email=me@example.com
@@ -142,7 +158,13 @@ router.get('/', async (req, res) => {
 
     return res.json({
       success: true,
-      conversations: conversations.map((c) => publicConversation(withPlainMaps(c), email)),
+      // Chats this user deleted stay hidden until a newer message arrives.
+      // Pinned chats first, then by latest message.
+      conversations: conversations
+        .map(withPlainMaps)
+        .filter((c) => !isHiddenFor(c, email))
+        .sort(inboxOrder(email))
+        .map((c) => publicConversation(c, email)),
     });
   } catch (error) {
     console.error('Fetch conversations failed:', error.message);
@@ -239,7 +261,8 @@ router.get('/:id/messages', async (req, res) => {
       { $set: { isRead: true } }
     );
 
-    const messages = await Message.find({ conversation: conversation._id }).sort({ createdAt: 1 });
+    // Messages from before this user deleted the chat are hidden from them.
+    const messages = await Message.find(messageFilterFor(withPlainMaps(conversation), email)).sort({ createdAt: 1 });
 
     return res.json({
       success: true,
@@ -249,6 +272,115 @@ router.get('/:id/messages', async (req, res) => {
   } catch (error) {
     console.error('Fetch messages failed:', error.message);
     return res.status(500).json({ success: false, message: 'Failed to load messages, please try again' });
+  }
+});
+
+// POST /api/chats/:id/archive  { email, archived: true | false }
+// Moves the chat to / from this user's Archived list (the other person's
+// inbox is not affected). A new message unarchives it automatically.
+router.post('/:id/archive', async (req, res) => {
+  try {
+    const email = normEmail(req.body.email);
+    if (!email) return res.status(400).json({ success: false, message: 'email is required' });
+    const conversation = await loadOwnConversation(req.params.id, email, res);
+    if (!conversation) return;
+    const archived = req.body.archived !== false;
+    // Archiving also unpins (pins are for the inbox).
+    await Conversation.updateOne(
+      { _id: conversation._id },
+      archived
+        ? { $set: { [`archived.${mapKey(email)}`]: true }, $unset: { [`pinnedAt.${mapKey(email)}`]: '' } }
+        : { $set: { [`archived.${mapKey(email)}`]: false } }
+    );
+    conversation.archived.set(mapKey(email), archived);
+    if (archived && conversation.pinnedAt) conversation.pinnedAt.delete(mapKey(email));
+    return res.json({
+      success: true,
+      message: archived ? 'Chat archived' : 'Chat moved back to your inbox',
+      conversation: publicConversation(withPlainMaps(conversation), email),
+    });
+  } catch (error) {
+    console.error('Archive chat failed:', error.message);
+    return res.status(500).json({ success: false, message: 'Could not update the chat, please try again' });
+  }
+});
+
+// POST /api/chats/:id/pin  { email, pinned: true | false }
+// Pins the chat to the top of this user's inbox (up to MAX_PINNED). Pinning
+// an archived chat moves it back to the inbox.
+router.post('/:id/pin', async (req, res) => {
+  try {
+    const email = normEmail(req.body.email);
+    if (!email) return res.status(400).json({ success: false, message: 'email is required' });
+    const conversation = await loadOwnConversation(req.params.id, email, res);
+    if (!conversation) return;
+    const key = mapKey(email);
+    const pinned = req.body.pinned !== false;
+
+    if (pinned && !pinnedAtFor(withPlainMaps(conversation), email)) {
+      // Count only pins that are still in the inbox (not deleted / archived).
+      const others = await Conversation.find({
+        _id: { $ne: conversation._id },
+        participants: email,
+        [`pinnedAt.${key}`]: { $exists: true, $ne: null },
+      });
+      const count = others
+        .map(withPlainMaps)
+        .filter((c) => !isHiddenFor(c, email) && !isArchivedFor(c, email)).length;
+      if (count >= MAX_PINNED) {
+        return res.status(409).json({
+          success: false,
+          code: 'PIN_LIMIT',
+          message: `You can pin up to ${MAX_PINNED} chats. Unpin one first.`,
+        });
+      }
+    }
+
+    await Conversation.updateOne(
+      { _id: conversation._id },
+      pinned
+        ? { $set: { [`pinnedAt.${key}`]: new Date(), [`archived.${key}`]: false } }
+        : { $unset: { [`pinnedAt.${key}`]: '' } }
+    );
+    const fresh = await Conversation.findById(conversation._id);
+    return res.json({
+      success: true,
+      message: pinned ? 'Chat pinned' : 'Chat unpinned',
+      conversation: publicConversation(withPlainMaps(fresh), email),
+    });
+  } catch (error) {
+    console.error('Pin chat failed:', error.message);
+    return res.status(500).json({ success: false, message: 'Could not update the chat, please try again' });
+  }
+});
+
+// DELETE /api/chats/:id?email=me@example.com
+// Deletes the chat for this user only: it leaves their inbox and its
+// messages are hidden from them. The other person keeps the full chat, and
+// the messages stay in the database (deals and orders point at them). If a
+// new message arrives, the chat comes back with only the new messages.
+router.delete('/:id', async (req, res) => {
+  try {
+    const email = normEmail(req.query.email);
+    if (!email) return res.status(400).json({ success: false, message: 'email is required' });
+    const conversation = await loadOwnConversation(req.params.id, email, res);
+    if (!conversation) return;
+    const key = mapKey(email);
+    await Conversation.updateOne(
+      { _id: conversation._id },
+      {
+        $set: { [`clearedAt.${key}`]: new Date(), [`archived.${key}`]: false, [`unread.${key}`]: 0 },
+        $unset: { [`pinnedAt.${key}`]: '' },
+      }
+    );
+    await Notification.updateMany(
+      { userEmail: email, groupKey: `chat:${conversation._id}`, isRead: false },
+      { $set: { isRead: true } }
+    );
+    return res.json({ success: true, message: 'Chat deleted' });
+  } catch (error) {
+    console.error('Delete chat failed:', error.message);
+    return res.status(500).json({ success: false, message: 'Could not delete the chat, please try again' });
   }
 });
 
