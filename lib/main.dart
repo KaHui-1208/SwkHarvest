@@ -3,6 +3,7 @@ import 'package:google_fonts/google_fonts.dart';
 import 'l10n/app_lang.dart';
 import 'login_screen.dart';
 import 'services/api_service.dart';
+import 'services/chat_translator.dart';
 import 'services/session.dart';
 import 'widgets/center_notice.dart';
 
@@ -10,6 +11,7 @@ Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   // ENG | 中文: use the language the user picked last time.
   await AppLang.load();
+  await ChatTranslator.load();
 
   // A request said the login is no longer valid (expired after 30 days, or
   // the password was reset on another device): back to the login screen.
