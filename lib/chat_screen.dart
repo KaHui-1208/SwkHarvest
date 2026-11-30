@@ -622,7 +622,6 @@ class _ChatConversationScreenState extends State<ChatConversationScreen> {
   final Set<String> _showTranslation = {}; // ids showing the translation
   final Set<String> _translating = {};
   final Set<String> _autoTried = {}; // ids auto-translate already looked at
-  final Map<String, Future<bool>> _downloadAsks = {}; // one notice per pack
   bool get _autoTranslate => _conversationId != null && ChatTranslator.isAuto(_conversationId!);
 
   static String _msgKey(Map<String, dynamic> msg) => (msg['id'] ?? msg['createdAt'] ?? msg.hashCode).toString();
@@ -634,44 +633,6 @@ class _ChatConversationScreenState extends State<ChatConversationScreen> {
     final type = (msg['type'] ?? 'text').toString();
     final text = (msg['text'] ?? '').toString();
     return type == 'text' && RegExp(r'[^\s\d\p{P}\p{S}]', unicode: true).hasMatch(text);
-  }
-
-  /// First use of a language: ask before the one-time ~30 MB download.
-  Future<bool> _askDownload(List<String> codes) {
-    final key = (List.of(codes)..sort()).join(',');
-    return _downloadAsks.putIfAbsent(key, () async {
-      final names = codes.map(ChatTranslator.languageName).join(' + ');
-      final ok = await showDialog<bool>(
-        context: context,
-        builder: (c) => AlertDialog(
-          title: Text(tr('Download language pack?')),
-          content: Text(trf(
-            'To translate on your phone, the {0} language pack (about 30 MB each) needs to be downloaded once. After that, translation works offline and your messages never leave your phone.',
-            [names],
-          )),
-          actions: [
-            TextButton(onPressed: () => Navigator.pop(c, false), child: Text(tr('Not now'))),
-            TextButton(
-              onPressed: () => Navigator.pop(c, true),
-              child: Text(tr('Download'), style: const TextStyle(color: _green, fontWeight: FontWeight.bold)),
-            ),
-          ],
-        ),
-      );
-      if (ok != true) {
-        _downloadAsks.remove(key); // ask again next time it's tapped
-        return false;
-      }
-      if (mounted) showCenterNotice(context, SnackBar(content: Text(trf('Downloading {0}...', [names]))));
-      final done = await ChatTranslator.download(codes);
-      if (!done) {
-        _downloadAsks.remove(key);
-        if (mounted) {
-          showCenterNotice(context, SnackBar(content: Text(tr('Download failed. Check your internet connection and try again.')), backgroundColor: Colors.red));
-        }
-      }
-      return done;
-    });
   }
 
   Future<void> _translate(Map<String, dynamic> msg, {bool auto = false}) async {
@@ -690,15 +651,17 @@ class _ChatConversationScreenState extends State<ChatConversationScreen> {
     setState(() => _translating.add(key));
     try {
       final to = ChatTranslator.chatLanguage.value;
-      final from = await ChatTranslator.detect(text);
-      if (from == 'und') return say("Couldn't tell which language this is.");
-      if (from == to) return say('This message is already in your chat language.');
-      if (!ChatTranslator.canTranslate(from)) {
-        return say(trf("{0} can't be translated on the phone yet.", [ChatTranslator.languageName(from)]));
+      final sure = await ChatTranslator.detect(text);
+      if (sure == to) return say('This message is already in your chat language.');
+      if (sure != 'und' && !ChatTranslator.canTranslate(sure)) {
+        return say(trf("{0} can't be translated on the phone yet.", [ChatTranslator.languageName(sure)]));
       }
+      // Short messages ("ok boss", "berapa?") get a best guess.
+      final from = await ChatTranslator.guessSource(text, to);
+      if (from == null) return say('This message is already in your chat language.');
       final missing = await ChatTranslator.missingModels(from, to);
       if (missing.isNotEmpty) {
-        if (!mounted || !await _askDownload(missing)) {
+        if (!mounted || !await askLanguageDownload(context, missing)) {
           // Declined: stop auto-translating this chat (it would keep asking).
           if (auto && _conversationId != null) await ChatTranslator.setAuto(_conversationId!, false);
           return;

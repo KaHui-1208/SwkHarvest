@@ -27,6 +27,7 @@ import 'user_profile_screen.dart';
 import 'verification_screen.dart';
 import 'sarawak_divisions.dart';
 import 'widgets/filter_panel.dart';
+import 'widgets/listing_translation.dart';
 import 'widgets/center_notice.dart';
 import 'widgets/responsive_grid.dart';
 import 'l10n/app_lang.dart';
@@ -1179,19 +1180,31 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
   /// Resolves a listing's stored image (an http(s) URL from the marketplace
   /// mock data, or a `data:` base64 URL from a real device upload) into an
   /// [ImageProvider], or null when there is no image to show.
+  ///
+  /// Cached: decoding the base64 on every rebuild (and handing Flutter a new
+  /// MemoryImage, which also misses its image cache) made scrolling and the
+  /// hide-on-scroll header lag.
   ImageProvider? _listingImageProvider(String? value) {
     if (value == null || value.isEmpty) return null;
+    final cached = _listingImages[value];
+    if (cached != null) return cached;
+    ImageProvider? provider;
     if (value.startsWith('data:')) {
       final comma = value.indexOf(',');
       final base64Part = comma != -1 ? value.substring(comma + 1) : value;
       try {
-        return MemoryImage(base64Decode(base64Part));
+        provider = MemoryImage(base64Decode(base64Part));
       } catch (_) {
         return null;
       }
+    } else {
+      provider = NetworkImage(value);
     }
-    return NetworkImage(value);
+    if (_listingImages.length >= 300) _listingImages.remove(_listingImages.keys.first); // oldest out
+    return _listingImages[value] = provider;
   }
+
+  final Map<String, ImageProvider> _listingImages = {};
 
   /// Confirms with the farmer, then deletes a harvest listing from the
   /// backend database and removes it from the on-screen list.
@@ -1454,8 +1467,8 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
   /// Wraps a part of the Marketplace top area that hides on scroll.
   Widget _hideOnScroll(Widget child) => ClipRect(
         child: AnimatedAlign(
-          duration: const Duration(milliseconds: 220),
-          curve: Curves.easeOut,
+          duration: const Duration(milliseconds: 150),
+          curve: Curves.easeOutCubic,
           alignment: Alignment.bottomCenter,
           heightFactor: _marketHeaderHidden ? 0 : 1,
           child: child,
@@ -2471,6 +2484,10 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
 
   Widget _buildMarketplaceCropCard(Map<String, dynamic> crop) {
     final isOwn = _isOwnListing(crop);
+    // Seller-typed texts the buyer can translate (widgets/listing_translation.dart).
+    final tags = crop['tags'] is List ? (crop['tags'] as List).take(2).map((t) => t.toString()).toList() : <String>[];
+    final texts = [(crop['name'] ?? '').toString(), ...tags];
+    final listingId = crop['id']?.toString();
     return Container(
       margin: const EdgeInsets.only(bottom: 12),
       decoration: BoxDecoration(
@@ -2519,8 +2536,10 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                       Row(
                         children: [
                           Expanded(
-                            child: Text(
-                              tr(crop['name']),
+                            child: TranslatedText(
+                              texts,
+                              0,
+                              id: listingId,
                               style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13.5, color: Color(0xFF0F172A)),
                             ),
                           ),
@@ -2630,18 +2649,18 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                               style: const TextStyle(fontSize: 9, fontWeight: FontWeight.bold, color: Color(0xFF475569)),
                             ),
                           ),
-                          if (crop['tags'] is List)
-                            for (final tag in (crop['tags'] as List).take(2))
+                          for (var t = 0; t < tags.length; t++)
                               Container(
                                 padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2.5),
                                 decoration: BoxDecoration(
                                   color: const Color(0xFFD1FAE5),
                                   borderRadius: BorderRadius.circular(6),
                                 ),
-                                child: Text(tr(tag.toString()), style: const TextStyle(color: Color(0xFF065F46), fontSize: 9, fontWeight: FontWeight.bold)),
+                                child: TranslatedText(texts, 1 + t, id: listingId, style: const TextStyle(color: Color(0xFF065F46), fontSize: 9, fontWeight: FontWeight.bold)),
                               ),
                         ],
                       ),
+                      if (!isOwn) TranslateLink(texts, id: listingId),
                       const SizedBox(height: 8),
                       Wrap(
                         spacing: 12,
@@ -4163,6 +4182,8 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                     itemBuilder: (context, index) {
                       final req = filteredRequests[index];
                       final isMine = _isMyRequest(req);
+                      final reqTexts = [(req['title'] ?? '').toString(), (req['details'] ?? '').toString()];
+                      final reqId = req['id'] == null ? null : 'req:${req['id']}';
 
                       return Container(
                         margin: const EdgeInsets.only(bottom: 12),
@@ -4227,10 +4248,13 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                               ],
                             ),
                             const SizedBox(height: 10),
-                            Text(
-                              tr(req['title'] ?? ''),
+                            TranslatedText(
+                              reqTexts,
+                              0,
+                              id: reqId,
                               style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14, color: Color(0xFF0F172A)),
                             ),
+                            if (!isMine) TranslateLink(reqTexts, id: reqId),
                             const SizedBox(height: 4),
                             Row(
                               children: [
@@ -4301,8 +4325,10 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                                 color: const Color(0xFFF8FAFC),
                                 borderRadius: BorderRadius.circular(8),
                               ),
-                              child: Text(
-                                tr(req['details'] ?? ''),
+                              child: TranslatedText(
+                                reqTexts,
+                                1,
+                                id: reqId,
                                 style: const TextStyle(fontSize: 11.5, height: 1.4, color: Color(0xFF475569)),
                               ),
                             ),

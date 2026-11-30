@@ -5,6 +5,7 @@ import 'package:google_mlkit_language_id/google_mlkit_language_id.dart';
 import 'package:google_mlkit_translation/google_mlkit_translation.dart';
 
 import '../l10n/app_lang.dart';
+import '../widgets/center_notice.dart';
 
 /// Chat translation on the phone (Google ML Kit, HOSTING_OPTIONS.txt
 /// section 9 option A). Free, no key, no backend: the text never leaves the
@@ -103,6 +104,40 @@ class ChatTranslator {
         }
       });
 
+  static LanguageIdentifier? _guesser;
+  static final _guessed = <String, Future<String?>>{};
+
+  /// The likely source language of [text] for a reader of [to], also for
+  /// short texts ("Durian", "Sayur manis") that [detect] gives up on. Null
+  /// when it is most likely already in [to].
+  static Future<String?> guessSource(String text, String to) => _guessed.putIfAbsent('$to|$text', () async {
+        final sure = await detect(text);
+        if (sure != 'und') return sure == to || !canTranslate(sure) ? null : sure;
+        // Not sure: look at ML Kit's low-confidence candidates.
+        try {
+          _guesser ??= LanguageIdentifier(confidenceThreshold: 0.01);
+          final all = await _guesser!.identifyPossibleLanguages(text);
+          final options = all.where((l) => !l.languageTag.contains('-') && canTranslate(l.languageTag)).toList()
+            ..sort((a, b) => b.confidence.compareTo(a.confidence));
+          if (options.isNotEmpty && options.first.languageTag == to && options.first.confidence >= 0.5) return null;
+          final others = options.where((l) => l.languageTag != to).toList();
+          // Prefer the languages people here write in.
+          final local = others.where((l) => choices.containsKey(l.languageTag));
+          if (local.isNotEmpty) return local.first.languageTag;
+          if (others.isNotEmpty) return others.first.languageTag;
+        } catch (_) {}
+        // Last resort: the script it's written in.
+        final String guess;
+        if (RegExp(r'[一-鿿]').hasMatch(text)) {
+          guess = 'zh';
+        } else if (RegExp(r'[஀-௿]').hasMatch(text)) {
+          guess = 'ta';
+        } else {
+          guess = to == 'ms' ? 'en' : 'ms'; // Latin letters: Malay is most common here
+        }
+        return guess == to ? null : guess;
+      });
+
   /// Whether ML Kit can translate from / into this language.
   static bool canTranslate(String code) => BCP47Code.fromRawValue(code) != null;
 
@@ -159,6 +194,47 @@ class ChatTranslator {
     });
     return future;
   }
+}
+
+final Map<String, Future<bool>> _downloadAsks = {}; // one prompt per pack at a time
+
+/// First use of a language: asks before the one-time ~30 MB download, then
+/// downloads. Shared by chat messages and marketplace listings.
+Future<bool> askLanguageDownload(BuildContext context, List<String> codes) {
+  final key = (List.of(codes)..sort()).join(',');
+  return _downloadAsks.putIfAbsent(key, () async {
+    final names = codes.map(ChatTranslator.languageName).join(' + ');
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: Text(tr('Download language pack?')),
+        content: Text(trf(
+          'To translate on your phone, the {0} language pack (about 30 MB each) needs to be downloaded once. After that, translation works offline and your messages never leave your phone.',
+          [names],
+        )),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(c, false), child: Text(tr('Not now'))),
+          TextButton(
+            onPressed: () => Navigator.pop(c, true),
+            child: Text(tr('Download'), style: const TextStyle(color: Color(0xFF059669), fontWeight: FontWeight.bold)),
+          ),
+        ],
+      ),
+    );
+    if (ok != true) {
+      _downloadAsks.remove(key); // ask again next time it's tapped
+      return false;
+    }
+    if (context.mounted) showCenterNotice(context, SnackBar(content: Text(trf('Downloading {0}...', [names]))));
+    final done = await ChatTranslator.download(codes);
+    if (!done) {
+      _downloadAsks.remove(key);
+      if (context.mounted) {
+        showCenterNotice(context, SnackBar(content: Text(tr('Download failed. Check your internet connection and try again.')), backgroundColor: Colors.red));
+      }
+    }
+    return done;
+  });
 }
 
 /// "Chat language" picker, used on the Profile tab and in a chat's menu.
