@@ -1474,4 +1474,6 @@ const Map<String, String> zhStrings = {
   'the camera could not pass the automatic check': '相机无法通过自动验证',
   'Selfie (for help request)': '自拍（帮助请求）',
   'Your verification is still being checked. You will get a notification when it is done.': '您的验证仍在审核中，完成后会通知您。',
+  'Choose how you will pay': '请选择付款方式',
+  'Needs an order total of at least RM 2.00': '订单总额至少需要 RM 2.00',
 };

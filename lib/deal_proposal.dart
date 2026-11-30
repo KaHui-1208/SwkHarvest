@@ -559,7 +559,8 @@ class CheckoutCard extends StatefulWidget {
 }
 
 class _CheckoutCardState extends State<CheckoutCard> {
-  String _payment = 'cash';
+  // Nothing chosen yet: the buyer picks online (Stripe) or cash.
+  String? _payment;
   final _address = TextEditingController();
   double? _lat;
   double? _lng;
@@ -586,6 +587,11 @@ class _CheckoutCardState extends State<CheckoutCard> {
 
   Future<void> _confirm() async {
     final address = _address.text.trim();
+    final payment = _payment;
+    if (payment == null) {
+      setState(() => _error = tr('Choose how you will pay'));
+      return;
+    }
     if (_isDelivery && address.isEmpty) {
       setState(() => _error = tr('Enter the delivery address'));
       return;
@@ -595,7 +601,7 @@ class _CheckoutCardState extends State<CheckoutCard> {
       _error = null;
     });
     try {
-      await widget.onConfirm!(paymentOption: _payment, address: address, lat: _lat, lng: _lng);
+      await widget.onConfirm!(paymentOption: payment, address: address, lat: _lat, lng: _lng);
     } catch (e) {
       if (mounted) setState(() => _error = tr(e.toString()));
     } finally {
@@ -603,10 +609,15 @@ class _CheckoutCardState extends State<CheckoutCard> {
     }
   }
 
-  Widget _option(String value, IconData icon, String title, String subtitle) {
-    final selected = _payment == value;
-    return InkWell(
-      onTap: _saving ? null : () => setState(() => _payment = value),
+  Widget _option(String value, IconData icon, String title, String subtitle, {bool enabled = true}) {
+    final selected = enabled && _payment == value;
+    final tile = InkWell(
+      onTap: _saving || !enabled
+          ? null
+          : () => setState(() {
+                _payment = value;
+                _error = null;
+              }),
       borderRadius: BorderRadius.circular(8),
       child: Container(
         margin: const EdgeInsets.only(bottom: 6),
@@ -635,13 +646,14 @@ class _CheckoutCardState extends State<CheckoutCard> {
         ),
       ),
     );
+    return enabled ? tile : Opacity(opacity: 0.5, child: tile);
   }
 
   @override
   Widget build(BuildContext context) {
     final c = widget.checkout;
     final confirmed = c['status'] == 'confirmed';
-    final total = c['totalPrice'] as num? ?? 0;
+    final total = num.tryParse('${c['totalPrice'] ?? ''}') ?? 0;
     final date = DateTime.tryParse(c['date']?.toString() ?? '')?.toLocal();
     final cashLabel = _isDelivery ? 'Cash on Delivery' : 'Cash at Pickup';
 
@@ -729,8 +741,15 @@ class _CheckoutCardState extends State<CheckoutCard> {
       children.addAll([
         Text(tr('1. How will you pay?'), style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: _slate)),
         const SizedBox(height: 6),
+        // Both are always shown; Stripe can't charge less than RM 2.00.
+        _option(
+          'online',
+          LucideIcons.creditCard,
+          'Online payment (Stripe)',
+          total >= 2 ? 'Card / FPX with Stripe, held until you confirm' : 'Needs an order total of at least RM 2.00',
+          enabled: total >= 2,
+        ),
         _option('cash', LucideIcons.banknote, cashLabel, _isDelivery ? 'Pay the seller when the order arrives' : 'Pay the seller when you collect'),
-        if (total >= 2) _option('online', LucideIcons.creditCard, 'Online payment', 'Card / FPX with Stripe, held until you confirm'),
         if (_isDelivery) ...[
           const SizedBox(height: 6),
           Text(tr('2. Where should it be delivered?'), style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: _slate)),
