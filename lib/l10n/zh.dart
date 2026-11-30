@@ -1476,4 +1476,5 @@ const Map<String, String> zhStrings = {
   'Your verification is still being checked. You will get a notification when it is done.': '您的验证仍在审核中，完成后会通知您。',
   'Choose how you will pay': '请选择付款方式',
   'Needs an order total of at least RM 2.00': '订单总额至少需要 RM 2.00',
+  'Could not refresh. Check your internet connection.': '刷新失败，请检查网络连接。',
 };

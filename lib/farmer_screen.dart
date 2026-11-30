@@ -1019,11 +1019,15 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
   }
 
   // Loads every live sourcing request from the backend database.
-  Future<void> _loadRequests() async {
-    setState(() {
-      _isLoadingRequests = true;
-      _requestsError = null;
-    });
+  /// [quiet]: pull-to-refresh - keeps the list on screen instead of the
+  /// full-screen spinner, and a failure only shows a notice.
+  Future<void> _loadRequests({bool quiet = false}) async {
+    if (!quiet) {
+      setState(() {
+        _isLoadingRequests = true;
+        _requestsError = null;
+      });
+    }
 
     try {
       final requests = await ApiService.getRequests();
@@ -1031,15 +1035,38 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
       setState(() {
         _buyerRequests = requests;
         _isLoadingRequests = false;
+        _requestsError = null;
       });
     } catch (e) {
       if (!mounted) return;
+      if (quiet && _requestsError == null) return _refreshFailed(e);
       setState(() {
         _requestsError = e.toString();
         _isLoadingRequests = false;
       });
     }
   }
+
+  void _refreshFailed(Object e) => showCenterNotice(
+        context,
+        SnackBar(content: Text(tr(e is ApiException ? e.message : 'Could not refresh. Check your internet connection.')), backgroundColor: Colors.red),
+      );
+
+  /// Pull-to-refresh for a screen that isn't a list (loading error, nothing
+  /// found): makes it scrollable so it can be pulled down too.
+  Widget _refreshableMessage(Future<void> Function() onRefresh, Widget child) => LayoutBuilder(
+        builder: (context, constraints) => RefreshIndicator(
+          color: const Color(0xFF059669),
+          onRefresh: onRefresh,
+          child: ListView(
+            physics: const AlwaysScrollableScrollPhysics(),
+            children: [ConstrainedBox(constraints: BoxConstraints(minHeight: constraints.maxHeight), child: child)],
+          ),
+        ),
+      );
+
+  Future<void> _refreshMarketplace() => _loadMarketplaceListings(quiet: true);
+  Future<void> _refreshRequests() => _loadRequests(quiet: true);
 
   // Post time limits for sourcing requests, in hours. 1 hour is the
   // "Emergency" post. Must match ALLOWED_DURATION_HOURS in requestRoutes.js.
@@ -1109,17 +1136,21 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
   }
 
   // Loads this farmer's harvest listings from the backend database.
-  Future<void> _loadMyListings() async {
+  /// [quiet]: pull-to-refresh - keeps the list on screen (no spinner), and
+  /// a failure only shows a notice.
+  Future<void> _loadMyListings({bool quiet = false}) async {
     final email = widget.userEmail;
     if (email == null || email.isEmpty) {
       setState(() => _isLoadingMyListings = false);
       return;
     }
 
-    setState(() {
-      _isLoadingMyListings = true;
-      _myListingsError = null;
-    });
+    if (!quiet) {
+      setState(() {
+        _isLoadingMyListings = true;
+        _myListingsError = null;
+      });
+    }
 
     try {
       final listings = await ApiService.getMyListings(email);
@@ -1127,9 +1158,11 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
       setState(() {
         _myListings = listings;
         _isLoadingMyListings = false;
+        _myListingsError = null;
       });
     } catch (e) {
       if (!mounted) return;
+      if (quiet && _myListingsError == null) return _refreshFailed(e);
       setState(() {
         _myListingsError = e.toString();
         _isLoadingMyListings = false;
@@ -1139,11 +1172,13 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
 
   // Loads every farmer's published listings (Browse Crops marketplace) from
   // the backend database — the current farmer's own posts are included.
-  Future<void> _loadMarketplaceListings() async {
-    setState(() {
-      _isLoadingMarketplace = true;
-      _marketplaceError = null;
-    });
+  Future<void> _loadMarketplaceListings({bool quiet = false}) async {
+    if (!quiet) {
+      setState(() {
+        _isLoadingMarketplace = true;
+        _marketplaceError = null;
+      });
+    }
 
     try {
       final listings = await ApiService.getAllListings();
@@ -1151,9 +1186,11 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
       setState(() {
         _marketplaceListings = listings;
         _isLoadingMarketplace = false;
+        _marketplaceError = null;
       });
     } catch (e) {
       if (!mounted) return;
+      if (quiet && _marketplaceError == null) return _refreshFailed(e);
       setState(() {
         _marketplaceError = e.toString();
         _isLoadingMarketplace = false;
@@ -1931,7 +1968,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
           child: _isLoadingMarketplace
               ? const Center(child: CircularProgressIndicator(color: Color(0xFF059669)))
               : _marketplaceError != null
-                  ? Center(
+                  ? _refreshableMessage(_refreshMarketplace, Center(
                       child: Padding(
                         padding: const EdgeInsets.all(32.0),
                         child: Column(
@@ -1957,9 +1994,9 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                           ],
                         ),
                       ),
-                    )
+                    ))
                   : filteredCrops.isEmpty
-              ? Center(
+              ? _refreshableMessage(_refreshMarketplace, Center(
                   child: Padding(
                     padding: const EdgeInsets.all(32.0),
                     child: Column(
@@ -1984,7 +2021,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                       ],
                     ),
                   ),
-                )
+                ))
               : Builder(builder: (context) {
                   // Guests see the first few matches; the rest need a login.
                   final shown = _isGuest && filteredCrops.length > _guestViewLimit
@@ -1993,6 +2030,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                   final hidden = filteredCrops.length - shown.length;
                   return _responsiveGridList(
                     itemCount: shown.length,
+                    onRefresh: _refreshMarketplace,
                     itemBuilder: (context, index) => _buildMarketplaceCropCard(shown[index]),
                     footer: hidden > 0 ? _buildGuestMoreCard(hidden) : null,
                   );
@@ -2475,14 +2513,17 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
     required IndexedWidgetBuilder itemBuilder,
     Widget? footer,
     bool equalHeight = true,
+    Future<void> Function()? onRefresh,
   }) {
     const gap = 12.0;
     return LayoutBuilder(builder: (context, constraints) {
       const padding = EdgeInsets.symmetric(horizontal: 16, vertical: 8);
       final cols = _gridColumns(constraints.maxWidth - padding.horizontal);
       final rows = (itemCount / cols).ceil();
-      return ListView.builder(
+      final list = ListView.builder(
         controller: _marketScroll, // used by Browse Crops and Requests
+        // Scrollable even when short, so it can always be pulled to refresh.
+        physics: onRefresh != null ? const AlwaysScrollableScrollPhysics() : null,
         padding: padding,
         itemCount: rows + (footer != null ? 1 : 0),
         itemBuilder: (context, row) {
@@ -2503,6 +2544,8 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
           return equalHeight ? IntrinsicHeight(child: cells) : cells;
         },
       );
+      if (onRefresh == null) return list;
+      return RefreshIndicator(color: const Color(0xFF059669), onRefresh: onRefresh, child: list);
     });
   }
 
@@ -3724,8 +3767,13 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
   }
 
   Widget _buildFarmerCropsList() {
-    return ListView(
+    // Pull down to reload the listings and the order / earnings numbers.
+    return RefreshIndicator(
+      color: const Color(0xFF059669),
+      onRefresh: () => Future.wait([_loadMyListings(quiet: true), _loadOrders()]),
+      child: ListView(
       controller: _marketScroll,
+      physics: const AlwaysScrollableScrollPhysics(),
       padding: const EdgeInsets.all(16.0),
       children: [
         Text(
@@ -3953,6 +4001,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
             }).toList(),
           ),
       ],
+      ),
     );
   }
 
@@ -4230,7 +4279,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
             child: _isLoadingRequests
                 ? const Center(child: CircularProgressIndicator())
                 : _requestsError != null
-                ? Center(
+                ? _refreshableMessage(_refreshRequests, Center(
                     child: Padding(
                       padding: const EdgeInsets.all(32.0),
                       child: Column(
@@ -4242,9 +4291,9 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                         ],
                       ),
                     ),
-                  )
+                  ))
                 : filteredRequests.isEmpty
-                ? Center(
+                ? _refreshableMessage(_refreshRequests, Center(
                     child: Padding(
                       padding: const EdgeInsets.all(32.0),
                       child: Column(
@@ -4274,9 +4323,10 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                         ],
                       ),
                     ),
-                  )
+                  ))
                 : _responsiveGridList(
                     itemCount: filteredRequests.length,
+                    onRefresh: _refreshRequests,
                     itemBuilder: (context, index) {
                       final req = filteredRequests[index];
                       final isMine = _isMyRequest(req);
