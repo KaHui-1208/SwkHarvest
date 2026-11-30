@@ -348,7 +348,7 @@ const checkIdentity = async ({ type, idNumber, front, back, certificate, name, e
     //                AND the card shows the MyKad words or the user's name
     //                (OCR often misses one of them, rarely both)
     //   unverified = anything else; the user can rescan from Profile and
-    //                meanwhile can browse / chat / buy but not sell.
+    //                meanwhile can browse / chat but not buy or sell.
     const RESCAN = 'Rescan your MyKAD in Profile > Identity: lay it flat in good light, fill the frame and avoid glare.';
     if (!read) {
       status = 'unverified';
@@ -644,7 +644,7 @@ router.post('/register', async (req, res) => {
           : faceChecking
             ? 'Registration successful. We are checking your face against your MyKAD - you will get a notification in a minute or two.'
             : identity.verificationStatus === 'pending'
-            ? 'Registration successful. Your documents are waiting for an admin check.'
+            ? 'Registration successful. We are checking your documents - you will get a notification soon.'
             : `Registration successful, but your account is not verified yet. ${identity.verificationNote}`,
       user: publicUser(user),
     });

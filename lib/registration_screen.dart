@@ -595,7 +595,7 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
                 'verified' => trf('Your {0} SwkHarvest account has been created.', [_role == "personal" ? tr("Personal (MyKad verified)") : tr("Business (SSM verified)")]),
                 'pending' when (result['user'] as Map?)?['faceVerificationStatus'] == 'checking' =>
                   'Your SwkHarvest account has been created. We are checking your face against your MyKAD - you will get a notification in a minute or two.',
-                'pending' => 'Your SwkHarvest account has been created and is waiting for an admin check (Pending admin review).',
+                'pending' => 'Your SwkHarvest account has been created. We are checking your documents - you will get a notification soon.',
                 _ => trf('Your SwkHarvest account has been created, but it is not verified yet. ' '{0}', [(result['user'] as Map?)?['verificationNote'] ?? '']),
               })),
             ],
@@ -1268,10 +1268,10 @@ class _RegistrationScreenState extends State<RegistrationScreen> {
                   child: Text(
                     tr(_role == 'personal'
                         ? 'We could not read your MyKAD. Rescan it: lay it flat in good light, fill the frame and avoid glare. '
-                            'Or type the 12-digit number above and continue: your account will be "Not verified" (you can browse, chat and buy) '
+                            'Or type the 12-digit number above and continue: your account will be "Not verified" (you can browse and chat, but not buy or sell) '
                             'until you rescan it in Profile > Identity.'
                         : 'We could not read your certificate. Rescan it: lay it flat in good light, fill the frame and avoid glare. '
-                            'Or continue: your account will be "Not verified" (you can browse, chat and buy) '
+                            'Or continue: your account will be "Not verified" (you can browse and chat, but not buy or sell) '
                             'until you rescan it in Profile > Business Registration.'),
                     style: const TextStyle(fontSize: 11, color: Color(0xFF92400E), height: 1.4),
                   ),

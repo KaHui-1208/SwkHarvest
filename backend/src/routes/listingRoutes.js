@@ -272,6 +272,7 @@ router.get('/mine', async (req, res) => {
 // must match the listing's owner.
 router.put('/:id', async (req, res) => {
   try {
+    if (!requireVerified(req, res, 'edit listings')) return;
     const {
       name,
       price,

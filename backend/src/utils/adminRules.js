@@ -26,6 +26,11 @@ const checkDecision = (user, attempt) => {
   if (status !== 'pending') {
     return fail(409, 'NOTHING_TO_REVIEW', 'This account has no documents waiting for review.');
   }
+  // Verification is automatic: while the face check is running the system
+  // decides, not an admin (utils/faceJobs.js).
+  if (user.faceVerification && user.faceVerification.status === 'checking') {
+    return fail(409, 'AUTO_CHECKING', 'The system is checking this face automatically. The result will be ready in a minute or two.');
+  }
   if (attempt !== undefined && attempt !== null && attempt !== '' && Number(attempt) !== attemptOf(user)) {
     return fail(409, 'STALE_SUBMISSION', 'The user has resubmitted their documents since you opened this. Reload and review the new submission.');
   }
@@ -40,6 +45,8 @@ const pendingFilter = (user) => {
     _id: user._id,
     verificationStatus: 'pending',
     verificationAttempt: attempt === 0 ? { $in: [0, null] } : attempt,
+    // Not while the automatic face check is deciding.
+    'faceVerification.status': { $ne: 'checking' },
   };
 };
 
@@ -105,4 +112,37 @@ const buildEdit = (target, body) => {
   return { ok: true, set: Object.fromEntries(changes.map((c) => [c.field, c.to])), changes };
 };
 
-module.exports = { checkDecision, pendingFilter, checkAccountAction, buildEdit, attemptOf, EDITABLE };
+// "Ask an admin for help" (Profile > Verification): for users whose camera
+// can't pass the automatic check. Puts the account in the admin queue
+// ('pending') once per submission:
+//   - not when verified, already waiting, or the face check is running
+//   - the documents must be on file (MyKAD front + back, or SSM certificate)
+//   - after an admin rejected this submission, rescan first (new attempt)
+const canAskAdmin = (user) => {
+  const status = (user && user.verificationStatus) || 'unverified';
+  if (!user || user.verified === true || status === 'verified') {
+    return fail(409, 'ALREADY_VERIFIED', 'Your account is already verified.');
+  }
+  if (user.faceVerification && user.faceVerification.status === 'checking') {
+    return fail(409, 'AUTO_CHECKING', 'We are still checking your face automatically. Wait for the result first.');
+  }
+  if (status === 'pending') {
+    return fail(409, 'ALREADY_WAITING', 'An admin is already checking your documents. You will get a notification when it is done.');
+  }
+  const has = (doc) => Boolean(doc && doc.data);
+  const docs = user.accountType === 'business'
+    ? has(user.businessCertificate)
+    : has(user.identityCardFront) && has(user.identityCardBack);
+  if (!docs) {
+    return fail(400, 'NO_DOCUMENTS', user.accountType === 'business'
+      ? 'Scan your SSM certificate first, then ask an admin for help.'
+      : 'Scan the front and back of your MyKAD first, then ask an admin for help.');
+  }
+  const help = user.adminHelp;
+  if (status === 'rejected' && help && help.attempt != null && Number(help.attempt) === attemptOf(user)) {
+    return fail(409, 'ADMIN_REJECTED', 'An admin already checked these documents and rejected them. Rescan your documents first.');
+  }
+  return OK;
+};
+
+module.exports = { checkDecision, pendingFilter, checkAccountAction, buildEdit, attemptOf, canAskAdmin, EDITABLE };

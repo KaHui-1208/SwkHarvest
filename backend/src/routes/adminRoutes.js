@@ -50,7 +50,7 @@ const summary = (u) => ({
   verificationAttempt: attemptOf(u),
   // What the admin can still do with the verification (the app hides the
   // buttons otherwise; the server enforces it either way).
-  canDecide: (u.verificationStatus || 'unverified') === 'pending',
+  canDecide: (u.verificationStatus || 'unverified') === 'pending' && !(u.faceVerification && u.faceVerification.status === 'checking'),
   verificationLocked: (u.verificationStatus || '') === 'verified',
   role: u.role,
   isAdmin: u.isAdmin === true,
@@ -66,6 +66,10 @@ const summary = (u) => ({
     livenessPassed: Boolean(u.faceVerification && u.faceVerification.livenessPassed),
     checkedAt: u.faceVerification ? u.faceVerification.checkedAt : null,
   },
+  // "Ask an admin for help": the user's note (camera problems etc.).
+  helpRequest: u.adminHelp && u.adminHelp.at && Number(u.adminHelp.attempt) === attemptOf(u)
+    ? { note: u.adminHelp.note || '', at: u.adminHelp.at }
+    : null,
   createdAt: u.createdAt,
   updatedAt: u.updatedAt,
 });
@@ -186,7 +190,7 @@ const decide = async (req, res, status) => {
     notify(updated.email, status === 'verified'
       ? {
           title: 'Your account is verified',
-          message: 'You can now post listings and requests and make deals.',
+          message: 'You can now buy, chat, post listings and requests and make deals.',
           type: 'success',
         }
       : {

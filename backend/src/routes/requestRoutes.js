@@ -142,6 +142,7 @@ router.post('/', async (req, res) => {
 // `buyerEmail` must match the request's owner.
 router.put('/:id', async (req, res) => {
   try {
+    if (!requireVerified(req, res, 'edit requests')) return;
     const {
       title,
       category,

@@ -152,12 +152,88 @@ const ownAccount = (user) => ({
   verificationNote: user.verificationNote || '',
   faceVerificationStatus: (user.faceVerification && user.faceVerification.status) || 'none',
   faceVerificationNote: (user.faceVerification && user.faceVerification.note) || '',
+  // Waiting for an admin after "Ask an admin for help".
+  waitingForAdmin:
+    user.verificationStatus === 'pending' && !(user.faceVerification && user.faceVerification.status === 'checking'),
+  canAskAdmin: require('../utils/adminRules').canAskAdmin(user).ok,
   isAdmin: user.isAdmin === true,
   profilePhoto: user.profilePhoto || '',
   memberSince: user.createdAt,
   rating: user.rating,
   ratingCount: user.ratingCount || 0,
   addresses: (user.addresses || []).map(publicAddress),
+});
+
+// POST /api/users/me/verification/help  { note?, selfie? }
+// For users whose camera can't pass the automatic check: sends the
+// documents already on file (plus, for MyKAD, a plain selfie) to the admin
+// queue. An admin then approves or rejects (routes/adminRoutes.js).
+const MAX_HELP_SELFIE_BYTES = 3 * 1024 * 1024;
+router.post('/me/verification/help', async (req, res) => {
+  try {
+    const { canAskAdmin } = require('../utils/adminRules');
+    const { notifyAdmins } = require('../utils/verification');
+    const user = await User.findById(req.user._id);
+    if (!user) return res.status(404).json({ success: false, message: 'Account not found' });
+    const allowed = canAskAdmin(user);
+    if (!allowed.ok) return res.status(allowed.status).json({ success: false, code: allowed.code, message: allowed.message });
+
+    const note = String(req.body.note || '').trim().slice(0, 300);
+    const selfie = String(req.body.selfie || '');
+    const isBusiness = user.accountType === 'business';
+    if (!isBusiness) {
+      if (!/^data:image\/(jpeg|jpg|png|webp);base64,/i.test(selfie)) {
+        return res.status(400).json({ success: false, message: 'Take a selfie so the admin can compare it with your MyKAD.' });
+      }
+      if (Buffer.byteLength(selfie) > MAX_HELP_SELFIE_BYTES) {
+        return res.status(400).json({ success: false, message: 'The selfie is too large. Please take it again.' });
+      }
+    }
+
+    const now = new Date();
+    const verificationNote = 'Waiting for an admin to check your documents. You will get a notification when it is done.';
+    const updated = await User.findOneAndUpdate(
+      // Same state as checked above (no double request, no race with a rescan).
+      { _id: user._id, verificationStatus: user.verificationStatus, verificationAttempt: user.verificationAttempt },
+      {
+        $set: {
+          verificationStatus: 'pending',
+          verificationNote,
+          verified: false,
+          verifiedAt: null,
+          verifiedBy: '',
+          // The admin compares this with the MyKAD photo; deleted once decided.
+          faceSelfie: isBusiness ? '' : selfie,
+          faceSideA: '',
+          faceSideB: '',
+          adminHelp: { attempt: Number(user.verificationAttempt) || 0, note, at: now },
+        },
+        $push: {
+          verificationHistory: {
+            status: 'pending',
+            note: note ? `Asked an admin for help: ${note}` : 'Asked an admin for help.',
+            by: 'user',
+            at: now,
+          },
+        },
+      },
+      { new: true }
+    );
+    if (!updated) return res.status(409).json({ success: false, message: 'Your verification changed just now. Reload and try again.' });
+
+    notifyAdmins(
+      'Account asks for verification help',
+      `${updated.name} (${updated.email}) could not pass the automatic check${note ? `: ${note}` : '.'}`
+    );
+    return res.json({
+      success: true,
+      message: 'Sent to an admin. You will get a notification when they have checked your documents.',
+      account: ownAccount(updated),
+    });
+  } catch (error) {
+    console.error('Verification help request failed:', error.message);
+    return res.status(500).json({ success: false, message: 'Could not send your request, please try again' });
+  }
 });
 
 // PUT /api/users/me/verification

@@ -1,21 +1,27 @@
 // What unverified users may not do (requirements Part D 5.6).
 //
-// Unverified / pending / rejected accounts can browse, chat and buy, but
-// can NOT post listings, post requests, send deal proposals or accept deals
-// (so they can't sell or get paid). Routes call requireVerified(); the app
+// Unverified / pending / rejected accounts (MyKad + face check, or SSM, not
+// passed yet) can only VIEW: browse listings and requests, read their old
+// chats and orders. They can NOT chat (except with SwkHarvest support, to
+// get help verifying), buy, pay, sell, post or edit listings / requests,
+// send or accept deals, update orders or leave reviews. Cancelling an order
+// and deleting their own posts stay allowed (backing out). Routes call requireVerified(); the app
 // gets code 'VERIFY_REQUIRED' and can send the user to Profile > Verification.
 
 const STATUS_HINT = {
-  pending: 'Your documents are waiting for an admin check.',
-  rejected: 'Your documents were rejected. Rescan them in Profile > Verification.',
+  pending: 'Your verification is still being checked. You will get a notification when it is done.',
+  rejected: 'Your face check did not match your MyKAD. Do the check again in Profile > Verification.',
   unverified: 'Verify your MyKad / SSM in Profile > Verification.',
 };
 
 // `req.user` comes from requireAuth. Returns true when allowed; otherwise
 // replies 403 and returns false.
+// Admins (SwkHarvest support) are always allowed.
+const isVerified = (user) => Boolean(user && (user.verified === true || user.isAdmin === true));
+
 const requireVerified = (req, res, action) => {
   const user = req.user;
-  if (user && user.verified === true) return true;
+  if (isVerified(user)) return true;
   const status = (user && user.verificationStatus) || 'unverified';
   res.status(403).json({
     success: false,
@@ -24,6 +30,16 @@ const requireVerified = (req, res, action) => {
     message: `Only verified accounts can ${action}. ${STATUS_HINT[status] || STATUS_HINT.unverified}`,
   });
   return false;
+};
+
+// Chatting: verified accounts, or anyone talking to SwkHarvest support (an
+// admin), so an unverified user can still ask for help with verifying.
+const requireVerifiedToChat = async (req, res, otherEmails) => {
+  if (isVerified(req.user)) return true;
+  const User = require('../models/User');
+  const others = otherEmails.filter(Boolean);
+  if (others.length && (await User.exists({ email: { $in: others }, isAdmin: true }))) return true;
+  return requireVerified(req, res, 'chat with other users');
 };
 
 // Bell + push to every admin, e.g. when a new account needs checking.
@@ -44,4 +60,4 @@ const requireAdmin = (req, res, next) => {
   return res.status(403).json({ success: false, message: 'Admins only' });
 };
 
-module.exports = { requireVerified, requireAdmin, notifyAdmins };
+module.exports = { isVerified, requireVerified, requireVerifiedToChat, requireAdmin, notifyAdmins };

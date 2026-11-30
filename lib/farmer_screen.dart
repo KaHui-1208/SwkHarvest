@@ -28,6 +28,7 @@ import 'verification_screen.dart';
 import 'sarawak_divisions.dart';
 import 'widgets/filter_panel.dart';
 import 'widgets/listing_translation.dart';
+import 'widgets/photo_viewer.dart';
 import 'widgets/center_notice.dart';
 import 'widgets/responsive_grid.dart';
 import 'l10n/app_lang.dart';
@@ -82,6 +83,76 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
 
   /// For guests: shows the "log in or register" sheet and returns true, so
   /// the caller stops. Returns false (does nothing) for logged-in users.
+  bool get _canTrade => _myAccount['verified'] == true || _myAccount['isAdmin'] == true;
+
+  /// Unverified accounts can only view (MyKad + face check, or SSM, not
+  /// passed): no buying and no chatting. Returns true when the user is NOT
+  /// allowed (and has been shown why), like [_requireLogin]. [chat] picks
+  /// the wording. The server checks this again (utils/verification.js).
+  Future<bool> _requireVerified({bool chat = false}) async {
+    if (!_canTrade) await _loadMyAccount(); // may have just passed
+    if (!mounted) return true;
+    if (_canTrade) return false;
+    final status = (_myAccount['verificationStatus'] ?? 'unverified').toString();
+    final checking = status == 'pending';
+    final message = _myAccount['faceVerificationStatus'] == 'checking'
+        ? 'We are still checking your face against your MyKAD. You can buy and chat once it passes - you will get a notification in a minute or two.'
+        : checking
+            ? 'An admin is checking your documents. You can buy and chat once they approve - you will get a notification.'
+            : status == 'rejected'
+                ? 'Your verification did not pass. Do the check again, or ask an admin for help in Profile > Verification.'
+                : 'To keep buyers and sellers safe, unverified accounts can only view. Verify your MyKAD and face (or SSM) to buy and chat. You can still message SwkHarvest Support.';
+    await showModalBottomSheet<void>(
+      context: context,
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
+      builder: (sheet) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(24, 24, 24, 16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Icon(checking ? LucideIcons.scanFace : LucideIcons.shieldAlert, size: 36, color: const Color(0xFF059669)),
+              const SizedBox(height: 12),
+              Text(
+                tr(checking ? 'Verification in progress' : chat ? 'Verify your account to chat' : 'Verify your account to buy'),
+                textAlign: TextAlign.center,
+                style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: Color(0xFF0F172A)),
+              ),
+              const SizedBox(height: 8),
+              Text(
+                tr(message),
+                textAlign: TextAlign.center,
+                style: const TextStyle(fontSize: 13, color: Color(0xFF64748B)),
+              ),
+              const SizedBox(height: 20),
+              if (!checking)
+                ElevatedButton(
+                  onPressed: () {
+                    Navigator.pop(sheet);
+                    _openVerification();
+                  },
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: const Color(0xFF059669),
+                    foregroundColor: Colors.white,
+                    elevation: 0,
+                    padding: const EdgeInsets.symmetric(vertical: 14),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                  ),
+                  child: Text(tr('Verify now'), style: const TextStyle(fontWeight: FontWeight.bold)),
+                ),
+              TextButton(
+                onPressed: () => Navigator.pop(sheet),
+                child: Text(tr(checking ? 'OK' : 'Not now'), style: const TextStyle(color: Color(0xFF64748B))),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    return true;
+  }
+
   bool _requireLogin([String? reason]) {
     if (!_isGuest) return false;
     showModalBottomSheet<void>(
@@ -2340,12 +2411,15 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
   }
 
   // Opens the in-app chat with another user.
-  void _openChatWith({
+  /// [support]: the SwkHarvest Support chat, open to unverified users too
+  /// (so they can get help verifying).
+  Future<void> _openChatWith({
     required String contactEmail,
     required String contactName,
     String? initialMessage,
     String? requestId,
-  }) {
+    bool support = false,
+  }) async {
     final me = widget.userEmail ?? '';
     if (me.isEmpty) {
       showCenterNotice(context, 
@@ -2353,6 +2427,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
       );
       return;
     }
+    if (!support && (await _requireVerified(chat: true) || !mounted)) return;
     Navigator.push(
       context,
       MaterialPageRoute(
@@ -2508,24 +2583,46 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
               children: [
                 Builder(builder: (context) {
                   final thumb = _listingImageProvider(crop['imageUrl'] as String?);
-                  return Container(
-                    width: 55,
-                    height: 55,
-                    decoration: BoxDecoration(
-                      color: const Color(0xFFECFDF5),
-                      borderRadius: BorderRadius.circular(12),
-                      image: thumb != null
-                          ? DecorationImage(
-                              image: thumb,
-                              fit: BoxFit.cover,
-                            )
-                          : null,
+                  if (thumb == null) {
+                    return Container(
+                      width: 55,
+                      height: 55,
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFECFDF5),
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: const Center(
+                        child: Icon(LucideIcons.leaf, color: Color(0xFF059669), size: 24),
+                      ),
+                    );
+                  }
+                  // Tap the photo to see it full screen and zoom in.
+                  final heroTag = crop['id'] == null ? null : 'crop-photo-${crop['id']}';
+                  Widget image = ClipRRect(
+                    borderRadius: BorderRadius.circular(12),
+                    child: Image(image: thumb, width: 55, height: 55, fit: BoxFit.cover),
+                  );
+                  if (heroTag != null) image = Hero(tag: heroTag, child: image);
+                  return Semantics(
+                    button: true,
+                    label: tr('View photo'),
+                    child: GestureDetector(
+                      onTap: () => showPhotoViewer(context, thumb, title: tr((crop['name'] ?? '').toString()), heroTag: heroTag),
+                      child: Stack(
+                        children: [
+                          image,
+                          Positioned(
+                            right: 3,
+                            bottom: 3,
+                            child: Container(
+                              padding: const EdgeInsets.all(2),
+                              decoration: BoxDecoration(color: Colors.black45, borderRadius: BorderRadius.circular(4)),
+                              child: const Icon(Icons.zoom_in, size: 12, color: Colors.white),
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
-                    child: thumb == null
-                        ? const Center(
-                            child: Icon(LucideIcons.leaf, color: Color(0xFF059669), size: 24),
-                          )
-                        : null,
                   );
                 }),
                 const SizedBox(width: 12),
@@ -2738,8 +2835,9 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                 Expanded(
                   flex: 3,
                   child: ElevatedButton(
-                    onPressed: () {
+                    onPressed: () async {
                       if (_requireLogin('Log in or register to order this crop.')) return;
+                      if (await _requireVerified() || !mounted) return;
                       _showOrderPlacementSheet(context, crop);
                     },
                     style: ElevatedButton.styleFrom(
@@ -9682,7 +9780,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
     final String statusLabel = switch (status) {
       'verified' => 'Verified',
       'pending' when _myAccount['faceVerificationStatus'] == 'checking' => 'Checking your face...',
-      'pending' => 'Pending admin review',
+      'pending' => 'Waiting for admin review',
       'rejected' => 'Verification failed',
       _ => 'Not verified',
     };
@@ -10029,7 +10127,7 @@ class _FarmerScreenState extends State<FarmerScreen> with WidgetsBindingObserver
                       final support = await ApiService.getSupportContact();
                       if (!mounted) return;
                       if (support.email.isEmpty) throw Exception('Support is not available right now');
-                      _openChatWith(contactEmail: support.email, contactName: tr('SwkHarvest Support'));
+                      _openChatWith(contactEmail: support.email, contactName: tr('SwkHarvest Support'), support: true);
                     } catch (e) {
                       if (!mounted) return;
                       showCenterNotice(

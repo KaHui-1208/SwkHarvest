@@ -8,7 +8,7 @@ const Order = require('../models/Order');
 const { createOrderFromDeal, dealSides, publicOrder } = require('./orderRoutes');
 const { notify, rm } = require('../utils/notify');
 const Notification = require('../models/Notification');
-const { requireVerified } = require('../utils/verification');
+const { requireVerified, requireVerifiedToChat } = require('../utils/verification');
 const { isHiddenFor, isArchivedFor, messageFilterFor, pinnedAtFor, inboxOrder, MAX_PINNED } = require('../utils/chatVisibility');
 
 const router = express.Router();
@@ -187,6 +187,7 @@ router.post('/start', async (req, res) => {
     if (email === otherEmail) {
       return res.status(400).json({ success: false, message: 'You cannot chat with yourself' });
     }
+    if (!(await requireVerifiedToChat(req, res, [otherEmail]))) return;
 
     const participants = [email, otherEmail].sort();
     let conversation = await Conversation.findOne({ participants: { $all: participants, $size: 2 } });
@@ -400,6 +401,7 @@ router.post('/:id/messages', async (req, res) => {
 
     const conversation = await loadOwnConversation(req.params.id, email, res);
     if (!conversation) return;
+    if (!(await requireVerifiedToChat(req, res, conversation.participants.filter((p) => p !== email)))) return;
 
     let location;
     let deal;
@@ -417,8 +419,8 @@ router.post('/:id/messages', async (req, res) => {
         const request = await Request.findById(linked.id).select('buyerEmail');
         if (request) proposerRole = request.buyerEmail === email ? 'buyer' : 'seller';
       }
-      // Only verified accounts can SELL; anyone can offer to buy.
-      if (proposerRole === 'seller' && !requireVerified(req, res, 'send deal proposals to sell')) return;
+      // Only verified accounts can buy or sell.
+      if (!requireVerified(req, res, proposerRole === 'seller' ? 'send deal proposals to sell' : 'send offers to buy')) return;
       deal = { ...(linked ? { ...parsed.deal, requestId: linked.id } : parsed.deal), proposerRole };
     } else if (isLocation) {
       const lat = Number(req.body.location?.lat);
@@ -519,10 +521,10 @@ router.post('/:id/messages/:messageId/respond', async (req, res) => {
     if (message.senderEmail === email) {
       return res.status(403).json({ success: false, message: 'You cannot answer your own deal' });
     }
-    // Accepting makes an order. Whoever ends up SELLING must be verified
-    // (here: the responder, when the proposer offered to buy).
+    // Accepting makes an order: the responder must be verified whether they
+    // end up buying or selling.
     const sides = dealSides(message, email);
-    if (action === 'accept' && sides.sellerEmail === email && !requireVerified(req, res, 'accept offers to buy from you')) return;
+    if (action === 'accept' && !requireVerified(req, res, sides.sellerEmail === email ? 'accept offers to buy from you' : 'buy')) return;
 
     // Only flip a deal that is still pending, so two taps can't both win.
     const status = action === 'accept' ? 'accepted' : 'rejected';
@@ -627,6 +629,7 @@ router.post('/:id/messages/:messageId/checkout', async (req, res) => {
     if (paymentOption !== 'online' && paymentOption !== 'cash') {
       return res.status(400).json({ success: false, message: 'Choose online payment or cash' });
     }
+    if (!requireVerified(req, res, 'buy')) return;
 
     const conversation = await loadOwnConversation(req.params.id, email, res);
     if (!conversation) return;

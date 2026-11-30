@@ -14,7 +14,7 @@ const _muted = Color(0xFF64748B);
 
 const _statuses = ['pending', 'rejected', 'verified', 'unverified'];
 const _statusLabels = {
-  'pending': 'Pending admin review',
+  'pending': 'Pending',
   'rejected': 'Failed',
   'verified': 'Verified',
   'unverified': 'Unverified',
@@ -306,7 +306,7 @@ class _ReviewDetailScreenState extends State<_ReviewDetailScreen> {
     // The live photos are only kept until a decision is made.
     final livePhotos = business
         ? const <(String, Uint8List?)>[]
-        : [('Live selfie', _bytes(u['faceSelfie'])), ('Head turn 1', _bytes(u['faceSideA'])), ('Head turn 2', _bytes(u['faceSideB']))]
+        : [(u['helpRequest'] is Map ? 'Selfie (for help request)' : 'Live selfie', _bytes(u['faceSelfie'])), ('Head turn 1', _bytes(u['faceSideA'])), ('Head turn 2', _bytes(u['faceSideB']))]
             .where((p) => p.$2 != null)
             .toList();
 
@@ -321,6 +321,23 @@ class _ReviewDetailScreenState extends State<_ReviewDetailScreen> {
         _row('Division', u['division']),
         _row('Status', _statusLabels[status] ?? status),
         _row('Note', u['verificationNote']),
+        // The user asked for help because their camera can't pass the check.
+        if (u['helpRequest'] is Map) ...[
+          const SizedBox(height: 4),
+          Container(
+            padding: const EdgeInsets.all(10),
+            decoration: BoxDecoration(color: const Color(0xFFEFF6FF), borderRadius: BorderRadius.circular(8)),
+            child: Text(
+              trf('Asked for help: {0}', [
+                ((u['helpRequest'] as Map)['note'] ?? '').toString().isEmpty
+                    ? tr('the camera could not pass the automatic check')
+                    : (u['helpRequest'] as Map)['note'],
+              ]),
+              style: const TextStyle(fontSize: 12, color: Color(0xFF1E40AF), height: 1.4),
+            ),
+          ),
+          const SizedBox(height: 4),
+        ],
         if (!business && faceStatus != 'none') ...[
           _row('Face check', const {
                 'checking': 'Checking...',

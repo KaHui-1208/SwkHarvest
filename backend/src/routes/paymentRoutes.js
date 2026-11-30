@@ -7,6 +7,7 @@ const { publicOrder, sellerShareOf, isCompleted } = require('./orderRoutes');
 const { resultPage } = require('../utils/resultPage');
 const { notify, rm } = require('../utils/notify');
 const { CANCELLED } = require('../utils/orderCancel');
+const { requireVerified } = require('../utils/verification');
 const { refundOrder, applyRefundUpdate } = require('../utils/refund');
 
 const router = express.Router();
@@ -148,6 +149,7 @@ const loadBuyerOrder = async (req, res) => {
 // create two payments.
 router.post('/checkout-session', async (req, res) => {
   try {
+    if (!requireVerified(req, res, 'pay')) return;
     const stripe = getStripe();
     if (!stripe) return notConfigured(res);
 

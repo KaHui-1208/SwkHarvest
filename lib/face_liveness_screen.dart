@@ -448,7 +448,7 @@ class _FaceLivenessScreenState extends State<FaceLivenessScreen> {
             _consentPoint(LucideIcons.userCheck, 'Three photos of your face are taken and compared with the photo on your MyKAD.'),
             _consentPoint(LucideIcons.server, 'The check runs on SwkHarvest\'s own server. Your photos are not shared with anyone else.'),
             _consentPoint(LucideIcons.trash2, 'The check is automatic and the photos are deleted as soon as it is finished.'),
-            _consentPoint(LucideIcons.shieldCheck, 'Used only to verify your account (PDPA 2010). You can stop at any time; you can still browse and buy, but you can\'t sell until you are verified.'),
+            _consentPoint(LucideIcons.shieldCheck, 'Used only to verify your account (PDPA 2010). You can stop at any time; you can still browse and chat, but you can\'t buy or sell until you are verified.'),
             const SizedBox(height: 8),
             InkWell(
               onTap: () => setState(() => _agreeTicked = !_agreeTicked),

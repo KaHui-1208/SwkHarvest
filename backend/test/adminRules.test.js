@@ -2,7 +2,7 @@
 const test = require('node:test');
 const assert = require('node:assert');
 
-const { checkDecision, pendingFilter, checkAccountAction, buildEdit } = require('../src/utils/adminRules');
+const { checkDecision, pendingFilter, checkAccountAction, buildEdit, canAskAdmin } = require('../src/utils/adminRules');
 
 const user = (extra = {}) => ({ _id: 'u1', verificationStatus: 'pending', verificationAttempt: 2, accountType: 'personal', name: 'Ali', ...extra });
 
@@ -26,6 +26,30 @@ test('a rejected submission cannot be rejected or approved again until the user 
   assert.strictEqual(checkDecision(user({ verificationStatus: 'pending', verificationAttempt: 3 }), 3).ok, true);
 });
 
+test('an admin cannot decide while the automatic face check is running', () => {
+  const r = checkDecision(user({ faceVerification: { status: 'checking' } }));
+  assert.strictEqual(r.ok, false);
+  assert.strictEqual(r.code, 'AUTO_CHECKING');
+  assert.strictEqual(checkDecision(user({ faceVerification: { status: 'none' } })).ok, true);
+});
+
+test('ask an admin for help: only once per submission, with documents on file', () => {
+  const docs = { identityCardFront: { data: 'x' }, identityCardBack: { data: 'y' } };
+  const base = { verificationStatus: 'unverified', verificationAttempt: 2, accountType: 'personal', ...docs };
+  assert.strictEqual(canAskAdmin(base).ok, true);
+  assert.strictEqual(canAskAdmin({ ...base, verificationStatus: 'rejected' }).ok, true); // face check failed
+  assert.strictEqual(canAskAdmin({ ...base, verified: true, verificationStatus: 'verified' }).code, 'ALREADY_VERIFIED');
+  assert.strictEqual(canAskAdmin({ ...base, verificationStatus: 'pending' }).code, 'ALREADY_WAITING');
+  assert.strictEqual(canAskAdmin({ ...base, faceVerification: { status: 'checking' } }).code, 'AUTO_CHECKING');
+  assert.strictEqual(canAskAdmin({ ...base, identityCardBack: { data: '' } }).code, 'NO_DOCUMENTS');
+  assert.strictEqual(canAskAdmin({ verificationStatus: 'unverified', accountType: 'business' }).code, 'NO_DOCUMENTS');
+  assert.strictEqual(canAskAdmin({ verificationStatus: 'unverified', accountType: 'business', businessCertificate: { data: 'z' } }).ok, true);
+  // An admin rejected this submission: rescan (new attempt) before asking again.
+  const rejected = { ...base, verificationStatus: 'rejected', adminHelp: { attempt: 2 } };
+  assert.strictEqual(canAskAdmin(rejected).code, 'ADMIN_REJECTED');
+  assert.strictEqual(canAskAdmin({ ...rejected, verificationAttempt: 3 }).ok, true);
+});
+
 test('nothing to review on an unverified account', () => {
   assert.strictEqual(checkDecision(user({ verificationStatus: 'unverified' })).code, 'NOTHING_TO_REVIEW');
   assert.strictEqual(checkDecision(user({ verificationStatus: undefined })).code, 'NOTHING_TO_REVIEW');
@@ -36,7 +60,12 @@ test('a decision for an older submission is refused', () => {
 });
 
 test('the update only matches the same pending submission', () => {
-  assert.deepStrictEqual(pendingFilter(user()), { _id: 'u1', verificationStatus: 'pending', verificationAttempt: 2 });
+  assert.deepStrictEqual(pendingFilter(user()), {
+    _id: 'u1',
+    verificationStatus: 'pending',
+    verificationAttempt: 2,
+    'faceVerification.status': { $ne: 'checking' },
+  });
   // Older accounts have no counter stored yet.
   assert.deepStrictEqual(pendingFilter(user({ verificationAttempt: undefined })).verificationAttempt, { $in: [0, null] });
 });

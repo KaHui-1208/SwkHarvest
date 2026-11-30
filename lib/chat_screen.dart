@@ -9,6 +9,7 @@ import 'location_picker_screen.dart';
 import 'services/api_service.dart';
 import 'services/chat_translator.dart';
 import 'user_profile_screen.dart';
+import 'verification_screen.dart';
 import 'widgets/center_notice.dart';
 import 'l10n/app_lang.dart';
 
@@ -615,6 +616,10 @@ class _ChatConversationScreenState extends State<ChatConversationScreen> {
   // Title of the sourcing request this chat is linked to; locks the item
   // name in Propose Deal.
   String? _requestTitle;
+  // Unverified accounts can only view chats (except with SwkHarvest
+  // Support). Null until known; the server checks again on every send.
+  bool? _canChat;
+  Map<String, dynamic> _myAccount = {};
 
   // Chat translation (services/chat_translator.dart), per message id.
   final Map<String, String> _translated = {}; // id -> translated text
@@ -777,6 +782,66 @@ class _ChatConversationScreenState extends State<ChatConversationScreen> {
     if (widget.initialMessage != null) _input.text = widget.initialMessage!;
     _input.addListener(() => setState(() {}));
     _open();
+    _checkCanChat();
+  }
+
+  Future<void> _checkCanChat() async {
+    try {
+      final account = await ApiService.getMyAccount(_me);
+      var ok = account['verified'] == true || account['isAdmin'] == true;
+      if (!ok) {
+        try {
+          final support = await ApiService.getSupportContact();
+          ok = support.email.toLowerCase() == widget.contactEmail.toLowerCase();
+        } catch (_) {}
+      }
+      if (!mounted) return;
+      setState(() {
+        _myAccount = account;
+        _canChat = ok;
+      });
+    } catch (_) {
+      // Unknown: leave the box; the server refuses if not allowed.
+    }
+  }
+
+  Future<void> _openVerification() async {
+    if (_myAccount.isEmpty) return;
+    await Navigator.push(context, MaterialPageRoute(builder: (_) => VerificationScreen(account: _myAccount)));
+    if (mounted) _checkCanChat();
+  }
+
+  Widget _buildViewOnlyNotice() {
+    final checking = _myAccount['verificationStatus'] == 'pending';
+    return SafeArea(
+      top: false,
+      child: Container(
+        decoration: const BoxDecoration(
+          color: Color(0xFFFFFBEB),
+          border: Border(top: BorderSide(color: Color(0xFFFCD34D))),
+        ),
+        padding: const EdgeInsets.fromLTRB(16, 10, 8, 10),
+        child: Row(
+          children: [
+            const Icon(LucideIcons.lock, size: 16, color: Color(0xFFB45309)),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text(
+                tr(checking
+                    ? 'View only: your verification is being checked. You can reply once it passes.'
+                    : 'View only: verify your account to send messages, deals and payments.'),
+                style: const TextStyle(fontSize: 12, color: Color(0xFF92400E), fontWeight: FontWeight.w600),
+              ),
+            ),
+            if (!checking)
+              TextButton(
+                onPressed: _openVerification,
+                child: Text(tr('Verify now'), style: const TextStyle(color: _darkGreen, fontWeight: FontWeight.bold)),
+              ),
+          ],
+        ),
+      ),
+    );
   }
 
   @override
@@ -1154,7 +1219,7 @@ class _ChatConversationScreenState extends State<ChatConversationScreen> {
       body: Column(
         children: [
           Expanded(child: _buildMessages()),
-          _buildComposer(),
+          _canChat == false ? _buildViewOnlyNotice() : _buildComposer(),
         ],
       ),
     );

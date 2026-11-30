@@ -84,10 +84,12 @@ const userSchema = new mongoose.Schema(
       select: false,
     },
     // Set by the server only (never from the app):
-    //   verified    OCR read the same number from the card / certificate
-    //   pending     card could not be read; waiting for an admin check
-    //   rejected    an admin rejected the documents
-    //   unverified  no documents
+    //   verified    passed automatically: OCR matched (and, for MyKAD, the
+    //               face check matched), or approved by an admin
+    //   pending     the automatic face check is still running (faceJobs.js)
+    //   rejected    the face check did not match the MyKAD (or an admin
+    //               rejected it); the user can redo it
+    //   unverified  not passed yet / no documents; rescan in Profile
     verificationStatus: {
       type: String,
       enum: ['unverified', 'pending', 'verified', 'rejected'],
@@ -160,6 +162,14 @@ const userSchema = new mongoose.Schema(
       consentAt: { type: Date, default: null },
       // Engine failures so far for this check (it is retried automatically).
       attempts: { type: Number, default: 0 },
+    },
+    // "Ask an admin for help" (camera can't pass the automatic check): the
+    // submission it was for, the user's note and when. See canAskAdmin in
+    // utils/adminRules.js.
+    adminHelp: {
+      attempt: { type: Number, default: null },
+      note: { type: String, default: '' },
+      at: { type: Date, default: null },
     },
     // Random id of the app's registration form. If the app times out but
     // the server still created the account, pressing "Create Account" again

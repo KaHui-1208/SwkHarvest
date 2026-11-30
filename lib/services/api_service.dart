@@ -246,6 +246,20 @@ class ApiService {
     );
   }
 
+  /// "Ask an admin for help" (camera can't pass the automatic check): sends
+  /// the documents on file, a plain selfie (MyKAD accounts) and a note to
+  /// the admin queue. Returns { message, account }.
+  static Future<Map<String, dynamic>> requestVerificationHelp({String note = '', String? selfie}) {
+    return _chatRequest(
+      () => _client.post(
+        Uri.parse('$baseUrl/users/me/verification/help'),
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode({'note': note, if (selfie != null) 'selfie': selfie}),
+      ),
+      'Could not send your request',
+    );
+  }
+
   /// Admin: accounts with a verification status ('pending', 'rejected',
   /// 'verified', 'unverified'). Returns { counts, users }.
   static Future<Map<String, dynamic>> adminVerifications(String status) {

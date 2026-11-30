@@ -170,7 +170,7 @@ class _VerificationScreenState extends State<VerificationScreen> {
       // The background face check is still running (see backend faceJobs.js).
       'pending' when _faceStatus == 'checking' =>
         (const Color(0xFFEFF6FF), const Color(0xFF1D4ED8), LucideIcons.scanFace, 'Checking your face...'),
-      'pending' => (const Color(0xFFFFFBEB), const Color(0xFFB45309), LucideIcons.clock, 'Pending admin review'),
+      'pending' => (const Color(0xFFFFFBEB), const Color(0xFFB45309), LucideIcons.clock, 'Waiting for admin review'),
       'rejected' => (const Color(0xFFFEF2F2), const Color(0xFFB91C1C), LucideIcons.xCircle, 'Verification failed'),
       _ => (const Color(0xFFF1F5F9), _muted, LucideIcons.shieldAlert, 'Not verified'),
     };
@@ -214,9 +214,13 @@ class _VerificationScreenState extends State<VerificationScreen> {
             ),
             const SizedBox(height: 14),
             Text(
-              tr('Only verified accounts can post listings and requests, send deal proposals and accept deals. ' 'You can still browse, chat and buy.'),
+              tr('Only verified accounts can buy, chat, post listings and requests, send deal proposals and accept deals. ' 'You can still browse.'),
               style: TextStyle(fontSize: 12, color: _muted, height: 1.4),
             ),
+            if (widget.account['canAskAdmin'] == true) ...[
+              const SizedBox(height: 16),
+              _helpCard(),
+            ],
             if (canRescan) ...[
               const SizedBox(height: 24),
               Text(
@@ -273,6 +277,179 @@ class _VerificationScreenState extends State<VerificationScreen> {
         ),
       ),
     );
+  }
+
+  // For users whose camera can't pass the automatic check (blurry MyKAD
+  // photo, face check keeps failing): an admin checks instead.
+  Widget _helpCard() {
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: const Color(0xFFEFF6FF),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: const Color(0xFFBFDBFE)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const Icon(LucideIcons.lifeBuoy, size: 18, color: Color(0xFF1D4ED8)),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(tr("Camera can't verify you?"),
+                    style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: Color(0xFF1E3A8A))),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Text(
+            tr(_isBusiness
+                ? 'If your camera keeps failing, an admin can check your SSM certificate instead.'
+                : 'If your camera keeps failing, an admin can check your MyKAD and a selfie instead.'),
+            style: const TextStyle(fontSize: 12, color: Color(0xFF1E40AF), height: 1.4),
+          ),
+          const SizedBox(height: 8),
+          Align(
+            alignment: Alignment.centerRight,
+            child: OutlinedButton.icon(
+              onPressed: _busy ? null : _askAdmin,
+              icon: const Icon(LucideIcons.send, size: 14),
+              label: Text(tr('Ask an admin for help')),
+              style: OutlinedButton.styleFrom(
+                foregroundColor: const Color(0xFF1D4ED8),
+                side: const BorderSide(color: Color(0xFF93C5FD)),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _askAdmin() async {
+    final noteController = TextEditingController();
+    Uint8List? selfieBytes;
+    String? selfieUrl;
+    final send = await showDialog<bool>(
+      context: context,
+      builder: (c) => StatefulBuilder(
+        builder: (c, setDialog) => AlertDialog(
+          title: Text(tr('Ask an admin for help')),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(
+                  tr(_isBusiness
+                      ? 'An admin will check the SSM certificate you already sent. You will get a notification when it is done.'
+                      : 'An admin will compare a selfie with the MyKAD you already sent. You will get a notification when it is done.'),
+                  style: const TextStyle(fontSize: 12, color: _muted, height: 1.4),
+                ),
+                if (!_isBusiness) ...[
+                  const SizedBox(height: 12),
+                  InkWell(
+                    borderRadius: BorderRadius.circular(10),
+                    onTap: () async {
+                      final picked = await _takeHelpSelfie();
+                      if (picked != null) {
+                        setDialog(() {
+                          selfieBytes = picked.$1;
+                          selfieUrl = picked.$2;
+                        });
+                      }
+                    },
+                    child: Container(
+                      height: 120,
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFF8FAFC),
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(color: selfieBytes != null ? _green : Colors.grey.shade300),
+                      ),
+                      clipBehavior: Clip.antiAlias,
+                      child: selfieBytes != null
+                          ? Image.memory(selfieBytes!, fit: BoxFit.cover, width: double.infinity)
+                          : Column(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              children: [
+                                const Icon(LucideIcons.camera, color: _green),
+                                const SizedBox(height: 6),
+                                Text(tr('Take a selfie'), style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: _green)),
+                                Text(tr('Face the camera in good light'), style: const TextStyle(fontSize: 11, color: _muted)),
+                              ],
+                            ),
+                    ),
+                  ),
+                ],
+                const SizedBox(height: 12),
+                TextField(
+                  controller: noteController,
+                  maxLength: 300,
+                  maxLines: 3,
+                  minLines: 2,
+                  decoration: InputDecoration(
+                    labelText: tr('What went wrong? (optional)'),
+                    hintText: tr('e.g. my phone camera is blurry, the face check keeps failing'),
+                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(c, false), child: Text(tr('Cancel'))),
+            TextButton(
+              onPressed: !_isBusiness && selfieUrl == null ? null : () => Navigator.pop(c, true),
+              child: Text(tr('Send'), style: const TextStyle(fontWeight: FontWeight.bold)),
+            ),
+          ],
+        ),
+      ),
+    );
+    final note = noteController.text.trim();
+    noteController.dispose();
+    if (send != true || !mounted) return;
+    setState(() => _busy = true);
+    try {
+      final res = await ApiService.requestVerificationHelp(note: note, selfie: selfieUrl);
+      if (!mounted) return;
+      showCenterNotice(context, SnackBar(content: Text(tr((res['message'] ?? 'Sent to an admin.').toString())), backgroundColor: _green));
+      Navigator.pop(context, (res['account'] as Map?)?.cast<String, dynamic>() ?? widget.account);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _busy = false);
+      _error(e is ApiException ? e.message : 'Could not send your request. Please try again.');
+    }
+  }
+
+  /// A plain selfie for the admin (front camera; gallery if there is no camera).
+  Future<(Uint8List, String)?> _takeHelpSelfie() async {
+    try {
+      final hasCamera = _picker.supportsImageSource(ImageSource.camera);
+      final picked = await _picker.pickImage(
+        source: hasCamera ? ImageSource.camera : ImageSource.gallery,
+        preferredCameraDevice: CameraDevice.front,
+        maxWidth: 1080,
+        imageQuality: 80,
+      );
+      if (picked == null) return null;
+      final bytes = await picked.readAsBytes();
+      if (bytes.lengthInBytes > 2 * 1024 * 1024) {
+        _error('The selfie is too large. Please take it again.');
+        return null;
+      }
+      final mime = picked.mimeType ?? (picked.name.toLowerCase().endsWith('.png') ? 'image/png' : 'image/jpeg');
+      return (bytes, 'data:$mime;base64,${base64Encode(bytes)}');
+    } on PlatformException catch (e) {
+      _error(e.code == 'camera_access_denied'
+          ? 'Camera access is turned off. Allow the camera for SwkHarvest in your phone Settings.'
+          : 'Could not get the image. Please try again.');
+    } catch (_) {
+      _error('Could not get the image. Please try again.');
+    }
+    return null;
   }
 
   Widget _imageBox(String label, Uint8List? bytes, VoidCallback onTap) {

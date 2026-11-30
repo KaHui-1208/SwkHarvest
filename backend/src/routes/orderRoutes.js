@@ -8,6 +8,7 @@ const User = require('../models/User');
 const { quoteDelivery, deliveryOptions, FareError, ESCROW_FEE } = require('../utils/deliveryFare');
 const { notify, rm } = require('../utils/notify');
 const { isListingExpired } = require('../utils/listingExpiry');
+const { requireVerified } = require('../utils/verification');
 const { normalisePhone } = require('../utils/phone');
 const { CANCEL_REASONS, CANCELLED, checkCancel, needsRefund } = require('../utils/orderCancel');
 const { refundOrder } = require('../utils/refund');
@@ -216,6 +217,8 @@ router.post('/delivery-quote', async (req, res) => {
 // reduced so it can't be oversold.
 router.post('/', async (req, res) => {
   try {
+    // Only verified accounts (MyKad + face, or SSM) can buy.
+    if (!requireVerified(req, res, 'buy')) return;
     const buyerEmail = req.body.buyerEmail ? String(req.body.buyerEmail).toLowerCase().trim() : '';
     const listingId = req.body.listingId ? String(req.body.listingId) : '';
     const quantity = Number(req.body.quantity);
@@ -465,6 +468,7 @@ const notifyStatusChange = async (order, status) => {
 // (self-pickup); that last step releases the seller's held payment.
 router.patch('/:id/status', async (req, res) => {
   try {
+    if (!requireVerified(req, res, 'update orders')) return;
     const email = req.body.email ? String(req.body.email).toLowerCase().trim() : '';
     const nextStatus = req.body.status ? String(req.body.status) : '';
     const proofImage = req.body.proofImage ? String(req.body.proofImage) : '';
@@ -730,6 +734,7 @@ const averageRating = async (match, field) => {
 // order reviews.
 router.post('/:id/review', async (req, res) => {
   try {
+    if (!requireVerified(req, res, 'leave reviews')) return;
     const email = req.body.email ? String(req.body.email).toLowerCase().trim() : '';
     const rating = Number(req.body.rating);
     const feedback = req.body.feedback ? String(req.body.feedback).trim() : '';
